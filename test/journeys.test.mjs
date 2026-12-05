@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,7 @@ import * as engine from '../runtime/engine.mjs';
 import { exportTransfer, inspectTransfer } from '../runtime/handoff.mjs';
 const art = (value) => ({ version: '1', value });
 function setup(t) {
-  const project = mkdtempSync(join(tmpdir(), 'pf-real-'));
+  const project = realpathSync.native(mkdtempSync(join(tmpdir(), 'pf-real-')));
   t.after(() => {
     rmSync(project, { recursive: true, force: true });
     delete process.env.POLYFORGE_AUTHORITY;

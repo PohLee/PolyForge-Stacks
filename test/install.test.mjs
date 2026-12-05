@@ -8,8 +8,9 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hash = (b) => crypto.createHash('sha256').update(b).digest('hex');
+const freshTemp = (prefix) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 function fixture(version = 'one') {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-install-'));
+  const dir = freshTemp('polyforge-install-');
   for (const f of ['bin/polyforge.mjs', 'install/installer.mjs']) {
     fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
     fs.copyFileSync(path.join(root, f), path.join(dir, f));
@@ -46,7 +47,7 @@ function run(pkg, project, ...args) {
 }
 test('project install preserves existing content, checks integrity and routes runtime', () => {
   const pkg = fixture(),
-    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge project '));
+    project = freshTemp('polyforge project ');
   fs.writeFileSync(path.join(project, 'AGENTS.md'), 'Keep this.\r\n');
   let r = run(pkg, project, 'init', '--scope', 'project', '--stacks', 'adlc');
   assert.equal(r.status, 0, r.stderr);
@@ -73,7 +74,7 @@ test('project install preserves existing content, checks integrity and routes ru
 test('update and rollback keep prior immutable releases', () => {
   const first = fixture('one'),
     second = fixture('two'),
-    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-update-'));
+    project = freshTemp('polyforge-update-');
   let r = run(first, project, 'init', '--scope', 'project', '--stacks', 'adlc,creative-team');
   assert.equal(r.status, 0, r.stderr);
   const lockPath = path.join(project, '.agents/polyforge/stack.lock.json'),
@@ -88,7 +89,7 @@ test('update and rollback keep prior immutable releases', () => {
 });
 test('foreign project skill blocks installation and bad package hashes fail', () => {
   const pkg = fixture(),
-    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-conflict-'));
+    project = freshTemp('polyforge-conflict-');
   const p = path.join(project, '.agents/skills/polyforge/SKILL.md');
   fs.mkdirSync(path.dirname(p), { recursive: true });
   fs.writeFileSync(p, 'mine');
@@ -102,8 +103,8 @@ test('foreign project skill blocks installation and bad package hashes fail', ()
 });
 test('global selection can bind a project and change owned harness links', () => {
   const pkg = fixture(),
-    home = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-home-')),
-    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-bound-'));
+    home = freshTemp('polyforge-home-'),
+    project = freshTemp('polyforge-bound-');
   const invoke = (...args) =>
     spawnSync(process.execPath, [path.join(pkg, 'bin/polyforge.mjs'), ...args], {
       cwd: project,
@@ -140,8 +141,8 @@ test('global selection can bind a project and change owned harness links', () =>
 });
 test('explicit copy fallback is managed, detects edits and recovers interrupted writes', () => {
   const pkg = fixture(),
-    home = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-copy-')),
-    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-copy-project-'));
+    home = freshTemp('polyforge-copy-'),
+    project = freshTemp('polyforge-copy-project-');
   const invoke = (...args) =>
     spawnSync(process.execPath, [path.join(pkg, 'bin/polyforge.mjs'), ...args], {
       cwd: project,
@@ -185,7 +186,7 @@ test('explicit copy fallback is managed, detects edits and recovers interrupted 
 test('run dispatch uses the retained release recorded by a checkpoint', () => {
   const first = fixture('one'),
     second = fixture('two'),
-    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-pinned-'));
+    project = freshTemp('polyforge-pinned-');
   let r = run(first, project, 'init', '--scope', 'project', '--stacks', 'adlc');
   assert.equal(r.status, 0, r.stderr);
   const lockPath = path.join(project, '.agents/polyforge/stack.lock.json');
@@ -203,8 +204,8 @@ test('run dispatch uses the retained release recorded by a checkpoint', () => {
 });
 test('forged recovery paths and pre-existing journals are never applied implicitly', () => {
   const pkg = fixture(),
-    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-journal-')),
-    outside = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-sentinel-')), 'important.txt');
+    project = freshTemp('polyforge-journal-'),
+    outside = path.join(freshTemp('polyforge-sentinel-'), 'important.txt');
   fs.writeFileSync(outside, 'keep');
   const base = path.join(project, '.polyforge');
   fs.mkdirSync(base, { recursive: true });
@@ -223,7 +224,7 @@ test('forged recovery paths and pre-existing journals are never applied implicit
 test('rollback preview and forged rollback data cannot change files', () => {
   const first = fixture('one'),
     second = fixture('two'),
-    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-preview-'));
+    project = freshTemp('polyforge-preview-');
   let r = run(first, project, 'init', '--scope', 'project', '--stacks', 'adlc');
   assert.equal(r.status, 0, r.stderr);
   r = run(second, project, 'update', '--scope', 'project');
@@ -245,13 +246,13 @@ test('rollback preview and forged rollback data cannot change files', () => {
 });
 test('symlinked managed ancestors and forged release identities are rejected', () => {
   const pkg = fixture(),
-    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-link-')),
-    outside = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-link-target-'));
+    project = freshTemp('polyforge-link-'),
+    outside = freshTemp('polyforge-link-target-');
   fs.symlinkSync(outside, path.join(project, '.agents'), 'junction');
   let r = run(pkg, project, 'init', '--scope', 'project', '--stacks', 'adlc');
   assert.notEqual(r.status, 0);
   assert.deepEqual(fs.readdirSync(outside), []);
-  const clean = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-lock-'));
+  const clean = freshTemp('polyforge-lock-');
   r = run(pkg, clean, 'init', '--scope', 'project', '--stacks', 'adlc');
   assert.equal(r.status, 0, r.stderr);
   const lockPath = path.join(clean, '.agents/polyforge/stack.lock.json'),
@@ -264,7 +265,7 @@ test('symlinked managed ancestors and forged release identities are rejected', (
 });
 test('same-release init rejects tampering and selected stack guides track rollback', () => {
   const pkg = fixture(),
-    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-guides-'));
+    project = freshTemp('polyforge-guides-');
   let r = run(pkg, project, 'init', '--scope', 'project', '--stacks', 'adlc');
   assert.equal(r.status, 0, r.stderr);
   const lockPath = path.join(project, '.agents/polyforge/stack.lock.json');
@@ -292,7 +293,7 @@ test('same-release init rejects tampering and selected stack guides track rollba
 });
 test('project harness selection is explicit, managed and reversible', () => {
   const pkg = fixture(),
-    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-project-harness-'));
+    project = freshTemp('polyforge-project-harness-');
   let r = run(
     pkg,
     project,
@@ -324,7 +325,7 @@ test('project harness selection is explicit, managed and reversible', () => {
 });
 test('runtime arguments keep caller-relative files and project resolution', () => {
   const pkg = fixture(),
-    parent = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-args-')),
+    parent = freshTemp('polyforge-args-'),
     project = path.join(parent, 'project');
   fs.mkdirSync(project);
   let r = run(pkg, project, 'init', '--scope', 'project', '--stacks', 'adlc');
@@ -387,8 +388,8 @@ test('runtime arguments keep caller-relative files and project resolution', () =
 });
 test('installed global release binds an uninitialized project using existing defaults', () => {
   const pkg = fixture(),
-    home = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-default-home-')),
-    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-default-project-'));
+    home = freshTemp('polyforge-default-home-'),
+    project = freshTemp('polyforge-default-project-');
   const env = { ...process.env, HOME: home, USERPROFILE: home };
   let r = spawnSync(
     process.execPath,

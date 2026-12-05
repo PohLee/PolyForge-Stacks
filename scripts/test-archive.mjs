@@ -1,10 +1,10 @@
 // Exercise exactly what a user receives, outside both source checkouts.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-const tmp = mkdtempSync(join(tmpdir(), 'polyforge-archive-'));
+const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'polyforge-archive-')));
 const npm = process.env.npm_execpath;
 assert(npm, 'Use npm run test:archive');
 const run = (args, cwd) =>

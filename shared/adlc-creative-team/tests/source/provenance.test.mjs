@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, access, mkdtemp, cp, rm } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { resolve, dirname, join } from 'node:path';
@@ -44,7 +45,7 @@ test('serialized roles carry complete local methods without upstream runtime res
 });
 
 test('isolated package imports with filesystem reads confined to shipped files and no network/process permissions',async()=>{
- const temp=await mkdtemp(join(tmpdir(),'creative-offline-'));
+ const temp=realpathSync.native(await mkdtemp(join(tmpdir(),'creative-offline-')));
  try{
   const manifest=JSON.parse(await readFile(join(root,'package.json'),'utf8'));
   for(const entry of manifest.files){
