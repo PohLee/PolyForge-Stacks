@@ -1,0 +1,433 @@
+{
+  "adlc": {
+    "stack": "adlc",
+    "directory": "adlc",
+    "workflows": {
+      "request-triage": {
+        "versions": [
+          "0.2.2"
+        ],
+        "skills": [
+          "request-triage",
+          "incoming-request-advisor",
+          "product-memory"
+        ]
+      },
+      "product-discovery": {
+        "versions": [
+          "0.2.3"
+        ],
+        "skills": [
+          "product-discovery",
+          "autonomous-investigation",
+          "research-brief",
+          "product-direction"
+        ]
+      },
+      "implementation": {
+        "versions": [
+          "0.1.7",
+          "0.1.8",
+          "0.1.9",
+          "0.1.10",
+          "0.1.11"
+        ],
+        "skills": [
+          "engineering-delivery",
+          "ticket-planning",
+          "development-loop"
+        ]
+      },
+      "verification": {
+        "versions": [
+          "0.1.7",
+          "0.1.8",
+          "0.1.9",
+          "0.1.10",
+          "0.1.11"
+        ],
+        "skills": [
+          "verification-review",
+          "application-verification",
+          "security-audit"
+        ]
+      },
+      "small-change": {
+        "versions": [
+          "0.2.1"
+        ],
+        "skills": [
+          "engineering-delivery",
+          "review-handoff"
+        ]
+      },
+      "release-process": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "release-process"
+        ]
+      },
+      "release-observation": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "release-process",
+          "check-execution"
+        ]
+      },
+      "production-monitoring": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "production-monitoring"
+        ]
+      },
+      "requirements-baseline": {
+        "versions": [
+          "0.1.1",
+          "0.1.2",
+          "0.1.3",
+          "0.1.4"
+        ],
+        "skills": [
+          "target-product-workflow",
+          "to-spec",
+          "requirements-handoff"
+        ]
+      },
+      "product-experiment": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "epic-hypothesis-probe"
+        ]
+      },
+      "competitive-watch": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "competitive-intel-watch"
+        ]
+      },
+      "system-architecture": {
+        "versions": [
+          "0.1.1"
+        ],
+        "skills": [
+          "architecture-baseline"
+        ]
+      },
+      "code-delivery": {
+        "versions": [
+          "0.1.0",
+          "0.1.1"
+        ],
+        "skills": [
+          "code-delivery"
+        ]
+      },
+      "technical-design": {
+        "versions": [
+          "0.1.0",
+          "0.1.1",
+          "0.1.2",
+          "0.1.3",
+          "0.1.4",
+          "0.1.5",
+          "0.1.6",
+          "0.1.7",
+          "0.1.8"
+        ],
+        "skills": [
+          "technical-design-review",
+          "engineering-principles"
+        ]
+      },
+      "design-drift": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "design-drift"
+        ]
+      },
+      "system-architecture-workflow": {
+        "versions": [
+          "1.0.1"
+        ],
+        "skills": [
+          "architecture-baseline"
+        ]
+      },
+      "code-delivery-workflow": {
+        "versions": [
+          "1.0.0"
+        ],
+        "skills": [
+          "code-delivery"
+        ]
+      },
+      "architecture-review-composed": {
+        "versions": [
+          "1.0.13"
+        ],
+        "skills": [
+          "architecture-baseline"
+        ]
+      },
+      "external-intel-rerank": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "target-product-workflow",
+          "autonomous-investigation"
+        ]
+      },
+      "bug-fast-lane": {
+        "versions": [
+          "0.1.0",
+          "0.1.1"
+        ],
+        "skills": [
+          "systematic-debugging",
+          "development-loop"
+        ]
+      },
+      "architecture-improvement": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "architecture-baseline",
+          "engineering-principles"
+        ]
+      },
+      "retro-correct": {
+        "versions": [
+          "0.1.1",
+          "0.1.0"
+        ],
+        "skills": [
+          "correction-guardrails",
+          "engineering-principles"
+        ]
+      }
+    }
+  },
+  "creative-team": {
+    "stack": "adlc-creative",
+    "directory": "adlc-creative-team",
+    "workflows": {
+      "creative-intake": {
+        "versions": [
+          "0.1.1"
+        ],
+        "skills": [
+          "creative-intake",
+          "brand-context"
+        ]
+      },
+      "brand-foundation": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "brand-foundation",
+          "brand-verbal-identity"
+        ]
+      },
+      "concept-sprint": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "concept-sprint",
+          "visual-direction-adapter"
+        ]
+      },
+      "concept-to-web-design": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "web-design-expansion",
+          "hallmark-design-review"
+        ]
+      },
+      "saas-feature-design": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "saas-feature-design",
+          "design-handoff"
+        ]
+      },
+      "design-system-evolution": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "design-system-evolution",
+          "implementation-design-documentation"
+        ]
+      },
+      "design-assurance": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "design-assurance",
+          "interface-critique",
+          "interface-technical-audit",
+          "interface-adaptation-hardening"
+        ]
+      },
+      "brand-campaign-assets": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "brand-campaign-assets"
+        ]
+      },
+      "minor-ui-change": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "minor-ui-change"
+        ]
+      },
+      "product-design-discovery": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "product-design-discovery",
+          "research-synthesis"
+        ]
+      },
+      "ui-candidate-sprint": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "ui-candidate-sprint"
+        ]
+      },
+      "ui-prototype-experiment": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "ui-prototype-experiment"
+        ]
+      },
+      "brand-architecture-naming": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "brand-architecture-naming"
+        ]
+      },
+      "logo-concept-design": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "logo-concept-design"
+        ]
+      },
+      "brand-identity-kit": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "brand-identity-kit"
+        ]
+      },
+      "brand-asset-adoption": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "brand-asset-adoption"
+        ]
+      },
+      "brand-guidelines": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "brand-guidelines",
+          "brand-verbal-identity"
+        ]
+      },
+      "brand-packaging-brief": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "brand-packaging-brief"
+        ]
+      },
+      "brand-rollout-plan": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "brand-rollout-measurement"
+        ]
+      },
+      "brand-foundation-contract": {
+        "versions": [
+          "1.0.0"
+        ],
+        "skills": [
+          "brand-foundation"
+        ]
+      },
+      "brand-foundation-composed": {
+        "versions": [
+          "1.0.7"
+        ],
+        "skills": [
+          "brand-foundation"
+        ]
+      },
+      "pre-g2-interaction": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "design-handoff",
+          "product-design-discovery"
+        ]
+      },
+      "g3-visual-contract": {
+        "versions": [
+          "0.1.3",
+          "0.1.2",
+          "0.1.0",
+          "0.1.1"
+        ],
+        "skills": [
+          "design-assurance",
+          "design-handoff",
+          "interface-critique",
+          "interface-technical-audit",
+          "interface-adaptation-hardening"
+        ]
+      }
+    }
+  }
+}

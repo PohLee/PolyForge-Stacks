@@ -1,0 +1,420 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const hash = (b) => crypto.createHash('sha256').update(b).digest('hex');
+function fixture(version = 'one') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-install-'));
+  for (const f of ['bin/polyforge.mjs', 'install/installer.mjs']) {
+    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+    fs.copyFileSync(path.join(root, f), path.join(dir, f));
+  }
+  const files = {
+    'runtime/cli.mjs': 'console.log("runtime works",JSON.stringify(process.argv.slice(2)))\n',
+    'runtime/handoff.mjs': 'console.log("handoff works",JSON.stringify(process.argv.slice(2)))\n',
+    'dist/portable/adlc/definition.json': JSON.stringify({ version }),
+    'dist/portable/adlc-creative/definition.json': JSON.stringify({ version }),
+  };
+  for (const [f, v] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+    fs.writeFileSync(path.join(dir, f), v);
+  }
+  const common = ['bin/polyforge.mjs', 'install/installer.mjs', 'runtime/cli.mjs', 'runtime/handoff.mjs'];
+  const stacks = {};
+  for (const name of ['adlc', 'adlc-creative'])
+    stacks[name] = {
+      files: Object.fromEntries(
+        [...common, `dist/portable/${name}/definition.json`].map((f) => [
+          f,
+          hash(fs.readFileSync(path.join(dir, f))),
+        ]),
+      ),
+    };
+  fs.writeFileSync(path.join(dir, 'dist/portable/manifest.json'), JSON.stringify({ format: 1, stacks }));
+  return dir;
+}
+function run(pkg, project, ...args) {
+  return spawnSync(process.execPath, [path.join(pkg, 'bin/polyforge.mjs'), ...args, '--project', project], {
+    encoding: 'utf8',
+    cwd: project,
+  });
+}
+test('project install preserves existing content, checks integrity and routes runtime', () => {
+  const pkg = fixture(),
+    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge project '));
+  fs.writeFileSync(path.join(project, 'AGENTS.md'), 'Keep this.\r\n');
+  let r = run(pkg, project, 'init', '--scope', 'project', '--stacks', 'adlc');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(fs.readFileSync(path.join(project, 'AGENTS.md'), 'utf8'), /^Keep this\.\r\n/);
+  let lock = JSON.parse(fs.readFileSync(path.join(project, '.agents/polyforge/stack.lock.json')));
+  assert.deepEqual(lock.stacks, ['adlc']);
+  assert.ok(
+    !fs.existsSync(
+      path.join(project, '.agents/polyforge/releases', lock.release, 'dist/portable/adlc-creative'),
+    ),
+  );
+  r = run(pkg, project, 'doctor', '--scope', 'project');
+  assert.equal(r.status, 0, r.stderr);
+  r = run(pkg, project, 'status');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /runtime works/);
+  r = run(pkg, project, 'update', '--scope', 'project', '--dry-run');
+  assert.equal(r.status, 0, r.stderr);
+  fs.appendFileSync(path.join(project, '.agents/skills/polyforge/SKILL.md'), 'user change');
+  r = run(pkg, project, 'update', '--scope', 'project');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /Managed file changed/);
+});
+test('update and rollback keep prior immutable releases', () => {
+  const first = fixture('one'),
+    second = fixture('two'),
+    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-update-'));
+  let r = run(first, project, 'init', '--scope', 'project', '--stacks', 'adlc,creative-team');
+  assert.equal(r.status, 0, r.stderr);
+  const lockPath = path.join(project, '.agents/polyforge/stack.lock.json'),
+    before = JSON.parse(fs.readFileSync(lockPath));
+  r = run(second, project, 'update', '--scope', 'project');
+  assert.equal(r.status, 0, r.stderr);
+  const after = JSON.parse(fs.readFileSync(lockPath));
+  assert.notEqual(after.release, before.release);
+  r = run(second, project, 'update', '--scope', 'project', '--rollback');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(lockPath)).release, before.release);
+});
+test('foreign project skill blocks installation and bad package hashes fail', () => {
+  const pkg = fixture(),
+    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-conflict-'));
+  const p = path.join(project, '.agents/skills/polyforge/SKILL.md');
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, 'mine');
+  let r = run(pkg, project, 'init', '--scope', 'project', '--stacks', 'adlc');
+  assert.notEqual(r.status, 0);
+  assert.equal(fs.readFileSync(p, 'utf8'), 'mine');
+  fs.writeFileSync(path.join(pkg, 'runtime/cli.mjs'), 'tampered');
+  r = run(pkg, project, 'init', '--scope', 'project', '--stacks', 'adlc');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /integrity/);
+});
+test('global selection can bind a project and change owned harness links', () => {
+  const pkg = fixture(),
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-home-')),
+    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-bound-'));
+  const invoke = (...args) =>
+    spawnSync(process.execPath, [path.join(pkg, 'bin/polyforge.mjs'), ...args], {
+      cwd: project,
+      encoding: 'utf8',
+      env: { ...process.env, HOME: home, USERPROFILE: home },
+    });
+  let r = invoke(
+    'init',
+    '--scope',
+    'global',
+    '--stacks',
+    'adlc',
+    '--harnesses',
+    'codex',
+    '--bind',
+    '--project',
+    project,
+  );
+  assert.equal(r.status, 0, r.stderr);
+  const projectLock = path.join(project, '.agents/polyforge/stack.lock.json');
+  let bound = JSON.parse(fs.readFileSync(projectLock));
+  assert.equal(bound.scope, 'global');
+  assert.ok(fs.lstatSync(path.join(home, '.agents/skills/polyforge')).isSymbolicLink());
+  r = invoke('status', '--project', project);
+  assert.equal(r.status, 0, r.stderr);
+  r = invoke('init', '--scope', 'global', '--stacks', 'adlc', '--harnesses', 'claude');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!fs.existsSync(path.join(home, '.agents/skills/polyforge')));
+  assert.ok(fs.lstatSync(path.join(home, '.claude/skills/polyforge')).isSymbolicLink());
+  r = invoke('update', '--scope', 'global', '--rollback');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(fs.lstatSync(path.join(home, '.agents/skills/polyforge')).isSymbolicLink());
+  assert.equal(JSON.parse(fs.readFileSync(projectLock)).release, bound.release);
+});
+test('explicit copy fallback is managed, detects edits and recovers interrupted writes', () => {
+  const pkg = fixture(),
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-copy-')),
+    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-copy-project-'));
+  const invoke = (...args) =>
+    spawnSync(process.execPath, [path.join(pkg, 'bin/polyforge.mjs'), ...args], {
+      cwd: project,
+      encoding: 'utf8',
+      env: { ...process.env, HOME: home, USERPROFILE: home },
+    });
+  let r = invoke(
+    'init',
+    '--scope',
+    'global',
+    '--stacks',
+    'adlc',
+    '--harnesses',
+    'codex',
+    '--link-mode',
+    'copy',
+  );
+  assert.equal(r.status, 0, r.stderr);
+  const skill = path.join(home, '.agents/skills/polyforge/SKILL.md');
+  assert.ok(fs.statSync(skill).isFile());
+  assert.ok(!fs.lstatSync(path.dirname(skill)).isSymbolicLink());
+  r = invoke('doctor', '--scope', 'global');
+  assert.equal(r.status, 0, r.stderr);
+  fs.appendFileSync(skill, 'local edit');
+  r = invoke('update', '--scope', 'global');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /Managed file changed/);
+  const changed = path.join(project, '.agents/polyforge/project.json');
+  fs.mkdirSync(path.dirname(changed), { recursive: true });
+  fs.writeFileSync(changed, 'new');
+  const base = path.join(project, '.polyforge');
+  fs.mkdirSync(base, { recursive: true });
+  fs.writeFileSync(
+    path.join(base, 'transaction.json'),
+    JSON.stringify({ backups: [{ p: changed, data: Buffer.from('old').toString('base64') }] }),
+  );
+  r = invoke('recover', '--scope', 'project', '--project', project);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(fs.readFileSync(changed, 'utf8'), 'old');
+});
+test('run dispatch uses the retained release recorded by a checkpoint', () => {
+  const first = fixture('one'),
+    second = fixture('two'),
+    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-pinned-'));
+  let r = run(first, project, 'init', '--scope', 'project', '--stacks', 'adlc');
+  assert.equal(r.status, 0, r.stderr);
+  const lockPath = path.join(project, '.agents/polyforge/stack.lock.json');
+  const old = JSON.parse(fs.readFileSync(lockPath));
+  r = run(second, project, 'update', '--scope', 'project');
+  assert.equal(r.status, 0, r.stderr);
+  const checkpoint = path.join(project, '.polyforge/local/runs/r1.json');
+  fs.mkdirSync(path.dirname(checkpoint), { recursive: true });
+  fs.writeFileSync(checkpoint, JSON.stringify({ releaseId: old.release }));
+  const oldRuntime = path.join(project, '.agents/polyforge/releases', old.release, 'runtime/cli.mjs');
+  fs.appendFileSync(oldRuntime, 'tampered');
+  r = run(second, project, 'status', '--run', 'r1');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /integrity check failed/);
+});
+test('forged recovery paths and pre-existing journals are never applied implicitly', () => {
+  const pkg = fixture(),
+    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-journal-')),
+    outside = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-sentinel-')), 'important.txt');
+  fs.writeFileSync(outside, 'keep');
+  const base = path.join(project, '.polyforge');
+  fs.mkdirSync(base, { recursive: true });
+  const journal = path.join(base, 'transaction.json');
+  fs.writeFileSync(journal, JSON.stringify({ backups: [{ p: outside, data: null }] }));
+  let r = run(pkg, project, 'init', '--scope', 'project', '--stacks', 'adlc');
+  assert.notEqual(r.status, 0);
+  assert.equal(fs.readFileSync(outside, 'utf8'), 'keep');
+  assert.ok(fs.existsSync(journal));
+  r = run(pkg, project, 'recover', '--scope', 'project');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /Unowned transaction path/);
+  assert.equal(fs.readFileSync(outside, 'utf8'), 'keep');
+  assert.ok(fs.existsSync(journal));
+});
+test('rollback preview and forged rollback data cannot change files', () => {
+  const first = fixture('one'),
+    second = fixture('two'),
+    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-preview-'));
+  let r = run(first, project, 'init', '--scope', 'project', '--stacks', 'adlc');
+  assert.equal(r.status, 0, r.stderr);
+  r = run(second, project, 'update', '--scope', 'project');
+  assert.equal(r.status, 0, r.stderr);
+  const p = path.join(project, '.agents/polyforge/stack.lock.json'),
+    before = fs.readFileSync(p, 'utf8');
+  for (const flag of ['--dry-run', '--check']) {
+    r = run(second, project, 'update', '--scope', 'project', '--rollback', flag);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(fs.readFileSync(p, 'utf8'), before);
+  }
+  const lock = JSON.parse(before);
+  lock.previous.files['AGENTS.md'] = Buffer.from('forged').toString('base64');
+  fs.writeFileSync(p, JSON.stringify(lock));
+  const original = fs.readFileSync(path.join(project, 'AGENTS.md'), 'utf8');
+  r = run(second, project, 'update', '--scope', 'project', '--rollback');
+  assert.notEqual(r.status, 0);
+  assert.equal(fs.readFileSync(path.join(project, 'AGENTS.md'), 'utf8'), original);
+});
+test('symlinked managed ancestors and forged release identities are rejected', () => {
+  const pkg = fixture(),
+    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-link-')),
+    outside = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-link-target-'));
+  fs.symlinkSync(outside, path.join(project, '.agents'), 'junction');
+  let r = run(pkg, project, 'init', '--scope', 'project', '--stacks', 'adlc');
+  assert.notEqual(r.status, 0);
+  assert.deepEqual(fs.readdirSync(outside), []);
+  const clean = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-lock-'));
+  r = run(pkg, clean, 'init', '--scope', 'project', '--stacks', 'adlc');
+  assert.equal(r.status, 0, r.stderr);
+  const lockPath = path.join(clean, '.agents/polyforge/stack.lock.json'),
+    lock = JSON.parse(fs.readFileSync(lockPath));
+  lock.release = '../outside';
+  fs.writeFileSync(lockPath, JSON.stringify(lock));
+  r = run(pkg, clean, 'status');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /Invalid installation lock/);
+});
+test('same-release init rejects tampering and selected stack guides track rollback', () => {
+  const pkg = fixture(),
+    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-guides-'));
+  let r = run(pkg, project, 'init', '--scope', 'project', '--stacks', 'adlc');
+  assert.equal(r.status, 0, r.stderr);
+  const lockPath = path.join(project, '.agents/polyforge/stack.lock.json');
+  let lock = JSON.parse(fs.readFileSync(lockPath));
+  assert.ok(fs.existsSync(path.join(project, '.agents/polyforge/index.md')));
+  assert.ok(fs.existsSync(path.join(project, '.agents/polyforge/stacks/adlc.md')));
+  assert.equal(
+    fs.readFileSync(path.join(project, '.polyforge/local/.gitignore'), 'utf8').trim(),
+    '*\n!.gitignore',
+  );
+  assert.ok(fs.existsSync(path.join(project, 'knowledge/contract')));
+  const content = path.join(project, '.agents/polyforge/releases', lock.release, 'runtime/cli.mjs'),
+    original = fs.readFileSync(content);
+  fs.appendFileSync(content, 'tampered');
+  r = run(pkg, project, 'init', '--scope', 'project', '--stacks', 'adlc');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /integrity/);
+  fs.writeFileSync(content, original);
+  r = run(pkg, project, 'init', '--scope', 'project', '--stacks', 'adlc,adlc-creative');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(fs.existsSync(path.join(project, '.agents/polyforge/stacks/adlc-creative.md')));
+  r = run(pkg, project, 'update', '--scope', 'project', '--rollback');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!fs.existsSync(path.join(project, '.agents/polyforge/stacks/adlc-creative.md')));
+});
+test('project harness selection is explicit, managed and reversible', () => {
+  const pkg = fixture(),
+    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-project-harness-'));
+  let r = run(
+    pkg,
+    project,
+    'init',
+    '--scope',
+    'project',
+    '--stacks',
+    'adlc',
+    '--harnesses',
+    'claude,opencode',
+  );
+  assert.equal(r.status, 0, r.stderr);
+  const claude = path.join(project, '.claude/skills/polyforge/SKILL.md'),
+    open = path.join(project, '.opencode/commands/polyforge.md'),
+    gemini = path.join(project, '.gemini/commands/polyforge.toml');
+  assert.ok(fs.existsSync(claude));
+  assert.ok(fs.existsSync(open));
+  assert.ok(!fs.existsSync(gemini));
+  assert.match(fs.readFileSync(claude, 'utf8'), /docs\/running\.md/);
+  r = run(pkg, project, 'init', '--scope', 'project', '--stacks', 'adlc', '--harnesses', 'gemini');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!fs.existsSync(claude));
+  assert.ok(fs.existsSync(gemini));
+  r = run(pkg, project, 'update', '--scope', 'project', '--rollback');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(fs.existsSync(claude));
+  assert.ok(fs.existsSync(open));
+  assert.ok(!fs.existsSync(gemini));
+});
+test('runtime arguments keep caller-relative files and project resolution', () => {
+  const pkg = fixture(),
+    parent = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-args-')),
+    project = path.join(parent, 'project');
+  fs.mkdirSync(project);
+  let r = run(pkg, project, 'init', '--scope', 'project', '--stacks', 'adlc');
+  assert.equal(r.status, 0, r.stderr);
+  r = spawnSync(
+    process.execPath,
+    [
+      path.join(pkg, 'bin/polyforge.mjs'),
+      'start',
+      '--project',
+      'project',
+      '--inputs',
+      'input.json',
+      '--data',
+      'data.json',
+      '--key',
+      'key.json',
+      '--attestation',
+      'att.json',
+      '--packet',
+      'packet.json',
+    ],
+    { cwd: parent, encoding: 'utf8' },
+  );
+  assert.equal(r.status, 0, r.stderr);
+  const forwarded = JSON.parse(r.stdout.slice(r.stdout.indexOf('[')));
+  assert.equal(forwarded[forwarded.indexOf('--project') + 1], project);
+  for (const [flag, file] of [
+    ['--inputs', 'input.json'],
+    ['--data', 'data.json'],
+    ['--key', 'key.json'],
+    ['--attestation', 'att.json'],
+    ['--packet', 'packet.json'],
+  ])
+    assert.equal(forwarded[forwarded.indexOf(flag) + 1], path.join(parent, file));
+  r = spawnSync(
+    process.execPath,
+    [
+      path.join(pkg, 'bin/polyforge.mjs'),
+      'handoff',
+      '--project',
+      'project',
+      '--file',
+      'relative.json',
+      '--packet',
+      'packet.json',
+    ],
+    { cwd: parent, encoding: 'utf8' },
+  );
+  assert.equal(r.status, 0, r.stderr);
+  const handoff = JSON.parse(r.stdout.slice(r.stdout.indexOf('[')));
+  assert.equal(handoff[handoff.indexOf('--file') + 1], 'relative.json');
+  assert.equal(handoff[handoff.indexOf('--packet') + 1], path.join(parent, 'packet.json'));
+  const lock = JSON.parse(fs.readFileSync(path.join(project, '.agents/polyforge/stack.lock.json')));
+  assert.ok(Object.keys(lock.managed).every((p) => !p.includes('\\')));
+  assert.equal(
+    fs.readFileSync(path.join(project, '.polyforge/local/.gitignore'), 'utf8'),
+    '*\n!.gitignore\n',
+  );
+});
+test('installed global release binds an uninitialized project using existing defaults', () => {
+  const pkg = fixture(),
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-default-home-')),
+    project = fs.mkdtempSync(path.join(os.tmpdir(), 'polyforge-default-project-'));
+  const env = { ...process.env, HOME: home, USERPROFILE: home };
+  let r = spawnSync(
+    process.execPath,
+    [
+      path.join(pkg, 'bin/polyforge.mjs'),
+      'init',
+      '--scope',
+      'global',
+      '--stacks',
+      'adlc',
+      '--harnesses',
+      'codex',
+    ],
+    { cwd: project, encoding: 'utf8', env },
+  );
+  assert.equal(r.status, 0, r.stderr);
+  const global = JSON.parse(fs.readFileSync(path.join(home, '.polyforge/global.lock.json')));
+  const installed = path.join(home, '.polyforge/releases', global.release, 'bin/polyforge.mjs');
+  r = spawnSync(process.execPath, [installed, 'init', '--scope', 'global', '--bind', '--project', project], {
+    cwd: project,
+    encoding: 'utf8',
+    env,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const bound = JSON.parse(fs.readFileSync(path.join(project, '.agents/polyforge/stack.lock.json')));
+  assert.equal(bound.scope, 'global');
+  assert.equal(bound.release, global.release);
+  assert.deepEqual(bound.stacks, ['adlc']);
+});

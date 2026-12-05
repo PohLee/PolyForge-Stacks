@@ -1,0 +1,12 @@
+{
+  "contractId": "PRC-687256771405",
+  "epic": "feat-orders",
+  "backlogItemRef": "github-projects:orders:1",
+  "approvalManifest": {
+    "id": "G2-C1",
+    "revisionId": "r1",
+    "digest": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "supersedes": null,
+  "files": []
+}

@@ -1,0 +1,111 @@
+#!/usr/bin/env node
+import { readFileSync } from 'node:fs';
+import { sign } from 'node:crypto';
+import {
+  start,
+  hook,
+  next,
+  status,
+  submit,
+  review,
+  decide,
+  recover,
+  decisionSigningMessage,
+  attestationSigningMessage,
+  startChild,
+  collectChild,
+  startSigningMessage,
+} from './engine.mjs';
+
+const usage = `PolyForge portable runtime
+  start --stack ID --graph ID --mode manual|assisted|autonomous --inputs FILE [--version VERSION] [--project DIR] [--run ID]
+  next|status|hook|recover --run ID [--project DIR]
+  child-start|child-collect --run ID --node ID [--project DIR]
+  sign-decision|sign-attestation --run ID --data FILE --key FILE --key-id ID
+  sign-start --stack ID --mode MODE --run ID --graph ID --version VERSION --inputs FILE --data FILE --key FILE --key-id ID
+  submit|review|decide --run ID --data FILE [--project DIR]
+
+Inputs and data are JSON files. For decision signing, see docs/running.md.`;
+try {
+  const [command, ...args] = process.argv.slice(2);
+  if (!command || command === 'help' || command === '--help') {
+    console.log(usage);
+    process.exit(0);
+  }
+  const opts = {};
+  for (let i = 0; i < args.length; i += 2) {
+    const key = args[i];
+    if (!key?.startsWith('--') || !args[i + 1] || args[i + 1].startsWith('--'))
+      throw new Error(`Expected option and value: ${key}`);
+    if (Object.hasOwn(opts, key.slice(2))) throw new Error(`Duplicate option: ${key}`);
+    opts[key.slice(2)] = args[i + 1];
+  }
+  const common = { project: opts.project, runId: opts.run };
+  let result;
+  if (command === 'start') {
+    if (!opts.stack || !opts.graph || !opts.mode || !opts.inputs)
+      throw new Error('start requires --stack, --graph, --mode and --inputs');
+    result = start({
+      ...common,
+      stack: opts.stack,
+      graphId: opts.graph,
+      graphVersion: opts.version,
+      mode: opts.mode,
+      inputs: JSON.parse(readFileSync(opts.inputs, 'utf8')),
+      attestation: opts.attestation ? JSON.parse(readFileSync(opts.attestation, 'utf8')) : undefined,
+    });
+  } else if (command === 'sign-start') {
+    if (
+      !opts.run ||
+      !opts.graph ||
+      !opts.version ||
+      !opts.inputs ||
+      !opts.data ||
+      !opts.key ||
+      !opts['key-id']
+    )
+      throw new Error('sign-start requires --run, --graph, --version, --inputs, --data, --key and --key-id');
+    const claims = JSON.parse(readFileSync(opts.data, 'utf8'));
+    const message = startSigningMessage({
+      ...common,
+      mode: opts.mode,
+      stack: opts.stack,
+      graphId: opts.graph,
+      graphVersion: opts.version,
+      inputs: JSON.parse(readFileSync(opts.inputs, 'utf8')),
+      attestation: { claims },
+    });
+    result = {
+      keyId: opts['key-id'],
+      claims,
+      signature: sign(null, Buffer.from(message), readFileSync(opts.key)).toString('base64'),
+    };
+  } else if (['sign-decision', 'sign-attestation'].includes(command)) {
+    if (!opts.run || !opts.data || !opts.key || !opts['key-id'])
+      throw new Error('--run, --data, --key and --key-id are required');
+    const data = JSON.parse(readFileSync(opts.data, 'utf8'));
+    const message = (command === 'sign-decision' ? decisionSigningMessage : attestationSigningMessage)(
+      common,
+      data,
+    );
+    const signature = sign(null, Buffer.from(message), readFileSync(opts.key)).toString('base64');
+    result = {
+      keyId: opts['key-id'],
+      signature,
+      ...(command === 'sign-attestation' ? { claims: data.attestation?.claims } : {}),
+    };
+  } else if (['child-start', 'child-collect'].includes(command)) {
+    if (!opts.run || !opts.node) throw new Error('--run and --node are required');
+    result = (command === 'child-start' ? startChild : collectChild)(common, opts.node);
+  } else if (['next', 'status', 'hook', 'recover'].includes(command)) {
+    if (!opts.run) throw new Error('--run is required');
+    result = { next, status, hook, recover }[command](common);
+  } else if (['submit', 'review', 'decide'].includes(command)) {
+    if (!opts.run || !opts.data) throw new Error('--run and --data are required');
+    result = { submit, review, decide }[command](common, JSON.parse(readFileSync(opts.data, 'utf8')));
+  } else throw new Error(`Unknown command: ${command}`);
+  console.log(JSON.stringify(await result, null, 2));
+} catch (error) {
+  console.error(`PolyForge: ${error.message}`);
+  process.exitCode = 1;
+}

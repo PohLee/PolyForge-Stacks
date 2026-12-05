@@ -1,0 +1,684 @@
+import { createHash } from 'node:crypto';
+import {
+  readProductCouncil,
+  checkCouncilManifest,
+  egmConverged,
+  validateEgmReport,
+  validateCouncilOpinion,
+  validateProductSpecBasis,
+} from '../shared/adlc/product-review.mjs';
+import {
+  validateRunContracts,
+  validateOutputContract,
+  validateDecisionContract,
+} from '../shared/adlc/evidence-contracts.mjs';
+import { validateGrillRecord } from '../shared/adlc/backlog.mjs';
+import {
+  canAgentApproveMerge,
+  samePins,
+  technicalValidators,
+  validateTechnicalInputs,
+  assertVerificationRoute,
+  mergeEvidenceComplete,
+  assertCurrentPull,
+} from '../shared/adlc/runtime/technical-workflow.mjs';
+import { assertAssuranceConsistency, assertAssuranceStartRefs } from '../shared/adlc-creative-team/contracts/assurance.mjs';
+import { validateCreativeArtifact } from '../shared/adlc-creative-team/contracts/validate.mjs';
+import { checkAdmissionRoute, validateAdmissionPlan } from '../shared/adlc/admission.mjs';
+import {
+  validateRequestBrief,
+  validateEvidenceLedger,
+  validateExperimentRecord,
+  validateExperimentRoute,
+  validateRequirementsHandoff,
+  validateCompetitiveDiff,
+  validateCompetitiveRoute,
+  validateInvestmentCase,
+  validateApprovalManifest,
+  validateContractPublicationRequest,
+  judgeVerificationManifest,
+} from '../shared/adlc/product-method-contracts.mjs';
+import { validateContractPins } from '../shared/adlc-creative-team/contracts/contract-pins.mjs';
+
+const productValidators = {
+  product_spec_basis: validateProductSpecBasis,
+  product_council_opinion: validateCouncilOpinion,
+  egm_report: validateEgmReport,
+  grill_record: validateGrillRecord,
+  request_brief: validateRequestBrief,
+  evidence_ledger: validateEvidenceLedger,
+  experiment_record: validateExperimentRecord,
+  requirements_handoff: validateRequirementsHandoff,
+  competitive_diff: validateCompetitiveDiff,
+  investment_case: validateInvestmentCase,
+  approval_manifest: validateApprovalManifest,
+  contract_publication_request: validateContractPublicationRequest,
+  admission_plan: validateAdmissionPlan,
+  contract_pins: validateContractPins,
+};
+const value = (state, payload, name) =>
+  payload?.artifacts?.[name]?.value ??
+  state.artifacts?.[name]?.value ??
+  state.inputs?.[name]?.value ??
+  state.inputs?.[name];
+const sameRef = (a, b) =>
+  !!(
+    a &&
+    b &&
+    (a.id ?? a.artifactId) &&
+    (a.id ?? a.artifactId) === (b.id ?? b.artifactId) &&
+    a.version &&
+    a.version === b.version
+  );
+const contractKind = (node) =>
+  ({
+    'acceptance-matrix': 'acceptance_matrix',
+    'architecture-baseline': 'architecture_baseline',
+    'delivery-report': 'delivery_report',
+    'triage-report': 'triage_report',
+    'work-plan': 'implementation_plan',
+    'work-completion': 'integration_test_report',
+    'technical-design': 'technical_design',
+    'design-comprehension': 'design_comprehension',
+    'design-audit': 'design_audit',
+    'design-drift-report': 'design_drift_report',
+  })[node.outputContract] ?? node.produces?.[0];
+const present = (x) => typeof x === 'string' && !!x.trim();
+const blocking = (findings) =>
+  !Array.isArray(findings) || findings.some((f) => !['P2', 'P3', 'nit'].includes(f?.severity));
+const requireThat = (condition, message) => {
+  if (!condition) throw new Error(message);
+};
+const attested = (payload, ...claims) =>
+  payload.attestationVerified === true &&
+  payload.attestorRoles?.includes('evidence-attestor') &&
+  claims.every((key) => payload.verifiedClaims?.[key] === true);
+function approvedSubject(state, gate, outcome, name) {
+  const decision = (state.decisions ?? []).findLast((d) => d.nodeId === gate);
+  const subject = state.artifacts?.[name]?.value;
+  requireThat(
+    decision?.id &&
+      decision.outcome === outcome &&
+      state.completed?.[gate]?.outcome === outcome &&
+      subject?.id &&
+      subject?.version,
+    'Current approved decision and subject required',
+  );
+  const saved = decision.subjects?.[name];
+  const digest = createHash('sha256').update(JSON.stringify(subject)).digest('hex');
+  requireThat(
+    saved?.version === subject.version && saved?.digest === digest,
+    'Approved subject changed after decision',
+  );
+  return { decision, subject };
+}
+const sha40 = (x) => typeof x === 'string' && /^[a-f0-9]{40}$/.test(x);
+function validMergeRequest(r) {
+  requireThat(
+    present(r?.runId) &&
+      present(r.decisionId) &&
+      /^[^/\s]+\/[^/\s]+$/.test(r.repository ?? '') &&
+      Number.isSafeInteger(r.pullNumber) &&
+      r.pullNumber > 0 &&
+      sha40(r.headSha) &&
+      present(r.manifest?.id) &&
+      present(r.manifest?.revisionId) &&
+      ['low', 'medium', 'high'].includes(r.riskLevel) &&
+      Array.isArray(r.neverAutoMerge),
+    'Merge request requires exact run, decision, PR, manifest and risk',
+  );
+  validateContractPins(r.contract_pins);
+}
+function council(state) {
+  const rows = state.artifactHistory ?? [];
+  const read = (nodeId, kind) => rows.findLast((a) => a.nodeId === nodeId && a.name === kind)?.value;
+  const nodeStates = {};
+  for (const id of [
+    'draft-requirements',
+    'product-council-value',
+    'product-council-behavior',
+    'product-council-evidence',
+  ]) {
+    const row = rows.findLast((a) => a.nodeId === id);
+    if (row && state.completed?.[id])
+      nodeStates[id] = { attempts: [{ actor: { id: row.actor, executionId: row.session } }] };
+  }
+  return readProductCouncil({ nodeStates }, read);
+}
+const isCreative = (definition, graph) =>
+  ['creative-team', 'adlc-creative', 'adlc-creative-team'].includes(
+    definition?.pack?.id ?? definition?.id ?? definition?.stack,
+  ) || ['g3-visual-contract', 'pre-g2-interaction', 'creative-intake'].includes(graph?.id);
+
+function contractView(graph, state) {
+  const nodeStates = {};
+  for (const n of graph.nodes ?? []) {
+    const entries = Object.entries(state.artifacts ?? {}).filter(([, a]) => a.nodeId === n.id);
+    const artifacts = entries.map(([kind, a]) => ({
+      kind,
+      id: a.ref?.id ?? a.ref?.artifactId ?? a.value?.id,
+      version: a.version,
+    }));
+    const kind = n.outputContract
+      ? contractKind(n)
+      : n.produces?.find((k) => entries.some(([name]) => name === k));
+    nodeStates[n.id] = {
+      status: state.completed?.[n.id] ? 'completed' : 'pending',
+      outcome: state.completed?.[n.id]?.outcome,
+      output: entries.find(([name]) => name === kind)?.[1].value,
+      artifacts,
+      attempts: [],
+    };
+  }
+  const run = { id: state.runId, packId: state.packId, graph, input: state.inputs ?? {}, nodeStates };
+  const historyStates = {};
+  for (const record of state.artifactHistory ?? []) {
+    const id = record.ref?.id ?? record.ref?.artifactId ?? record.value?.id;
+    const artifacts = [{ kind: record.name, id, version: record.version }];
+    (historyStates[record.nodeId] ??= { attempts: [] }).attempts.push({ artifacts });
+  }
+  const prior = { ...run, nodeStates: historyStates };
+  return { run, snapshot: { runs: { prior }, decisions: [] } };
+}
+
+/** Validate local facts only. Authentication and external observations belong to a trusted host. */
+export function validateDomain({ definition = {}, graph = {}, node = {}, state = {}, action, payload = {} }) {
+  const errors = [],
+    warnings = [];
+  const run = (fn) => {
+    try {
+      fn();
+    } catch (error) {
+      errors.push(error.message);
+    }
+  };
+  const { run: contractRun, snapshot } = contractView(graph, state);
+  if (action === 'start' && graph.id === 'design-assurance')
+    run(() => assertAssuranceStartRefs(state.inputs?.reviewSubjectRefs));
+  if (action === 'start' && graph.inputContracts?.length)
+    run(() => {
+      const input = state.inputs ?? {};
+      if (input.previous_triage || input.triage_handoff) {
+        requireThat(
+          attested(payload, 'crossRunVerified'),
+          'Cross-run evidence requires a signed local source-run attestation',
+        );
+        const sources = payload.verifiedClaims?.sourceRuns;
+        requireThat(
+          Array.isArray(sources) && sources.length > 0,
+          'Cross-run attestation requires exact source run snapshots',
+        );
+        for (const source of sources) {
+          requireThat(
+            present(source?.id) &&
+              source.project === state.project &&
+              source.graph?.id === 'request-triage' &&
+              source.graph?.version === '0.2.2' &&
+              source.packId === 'adlc' &&
+              source.status === 'completed' &&
+              source.nodeStates &&
+              source.input,
+            'Cross-run source must be a completed, project-matched, exact-version triage run',
+          );
+          if (input.projectId !== undefined)
+            requireThat(source.input.projectId === input.projectId, 'Cross-run project ID mismatch');
+          requireThat(!snapshot.runs[source.id], 'Duplicate source run ID');
+          snapshot.runs[source.id] = source;
+        }
+      }
+      validateRunContracts(snapshot, graph, input);
+    });
+  if (action === 'submit' && node?.outputContract)
+    run(() => {
+      const kind = contractKind(node);
+      const record = payload.artifacts?.[kind];
+      const artifacts = Object.entries(payload.artifacts ?? {}).map(([name, item]) => ({
+        kind: name,
+        id: item.ref?.id ?? item.ref?.artifactId ?? item.value?.id,
+        version: item.version,
+      }));
+      validateOutputContract(snapshot, contractRun, node, record?.value, artifacts);
+    });
+  if (action === 'decide' && node?.decisionContract)
+    run(() => {
+      const evidence = (payload.evidence ?? []).map((name) => ({
+        ...(state.artifacts?.[name]?.value ?? payload.supportingEvidence?.[name] ?? {}),
+        kind: name,
+      }));
+      validateDecisionContract(
+        snapshot,
+        contractRun,
+        node,
+        { kind: payload.kind, roles: payload.roles ?? [] },
+        payload.outcome,
+        evidence,
+      );
+    });
+  if (action === 'submit') {
+    const entries = Object.entries(payload.artifacts ?? {});
+    for (const [kind, record] of entries) {
+      if (productValidators[kind]) run(() => productValidators[kind](record.value));
+    }
+    if (isCreative(definition, graph)) {
+      for (const [kind, record] of entries)
+        run(() => {
+          const result = validateCreativeArtifact(kind, record.value);
+          if (!result.valid) throw new Error(`${kind}: ${result.errors.join('; ')}`);
+        });
+    } else {
+      for (const [kind, record] of entries)
+        if (technicalValidators[kind]) run(() => technicalValidators[kind](record.value));
+    }
+    if (node.id === 'publish-baseline' && graph.id === 'requirements-baseline')
+      run(() => {
+        const r = value(state, payload, 'contract_publication_request');
+        validateContractPublicationRequest(r);
+        const { decision, subject } = approvedSubject(
+          state,
+          'requirements-gate',
+          'accept',
+          'approval_manifest',
+        );
+        requireThat(
+          r.runId === state.runId &&
+            r.decisionId === decision.id &&
+            r.manifest.id === subject.id &&
+            r.manifest.revisionId === subject.version,
+          'Product publication must bind the current G2 decision and manifest',
+        );
+        if (subject.supersedes === null)
+          requireThat(r.contract_pins.length === 0, 'First product publication must not cite prior pins');
+        else
+          requireThat(
+            samePins(r.contract_pins, state.inputs?.contract_pins),
+            'Product publication pins must match the approved baseline',
+          );
+        requireThat(
+          attested(payload, 'currentDocuments', 'publicationReady'),
+          'Product publication requires fresh local document and publication evidence',
+        );
+      });
+    if (node.id === 'publish-technical' && graph.id === 'technical-design')
+      run(() => {
+        const r = value(state, payload, 'technical_publication_request');
+        const { decision, subject } = approvedSubject(state, 'g4', 'accept', 'technical_approval_manifest');
+        requireThat(
+          r?.section === 'technical' &&
+            r.runId === state.runId &&
+            r.decisionId === decision.id &&
+            r.manifest?.id === subject.id &&
+            r.manifest?.revisionId === subject.version &&
+            Number.isSafeInteger(r.pullNumber) &&
+            r.pullNumber > 0,
+          'Technical publication must bind the current G4 decision and manifest',
+        );
+        requireThat(
+          samePins(r.contract_pins, state.inputs?.contract_pins),
+          'Technical publication pins must match the run',
+        );
+        requireThat(
+          attested(payload, 'currentContracts', 'publicationReady'),
+          'Technical publication requires fresh local contract and publication evidence',
+        );
+      });
+    if (node.id === 'request-merge' && graph.id === 'verification')
+      run(() => {
+        const r = value(state, payload, 'implementation_merge_request');
+        validMergeRequest(r);
+        const { decision, subject } = approvedSubject(state, 'g5', 'accept', 'verification_manifest');
+        const pr = state.inputs?.pr_head,
+          context = value(state, {}, 'merge_context');
+        requireThat(
+          r.runId === state.runId &&
+            r.decisionId === decision.id &&
+            r.repository === pr?.repository &&
+            r.pullNumber === pr?.pullNumber &&
+            r.headSha === pr?.headSha &&
+            r.manifest.id === subject.id &&
+            r.manifest.revisionId === subject.version,
+          'Merge request must bind current G5, PR head and verification',
+        );
+        requireThat(
+          samePins(r.contract_pins, state.inputs?.contract_pins) &&
+            context &&
+            r.riskLevel === context.riskLevel &&
+            JSON.stringify(r.neverAutoMerge) === JSON.stringify(context.neverAutoMerge),
+          'Merge request must preserve G5 pins and risk',
+        );
+        if (['0.1.10', '0.1.11'].includes(graph.version))
+          requireThat(
+            r.authorAgentId === context.authorAgentId && r.evidenceComplete === context.evidenceComplete,
+            'Merge request must preserve current author and evidence completeness',
+          );
+        requireThat(
+          attested(payload, 'currentContracts', 'currentPull') &&
+            payload.verifiedClaims.headSha === pr.headSha,
+          'Merge request requires freshly attested current PR and contracts',
+        );
+      });
+    if (node.id === 'collect-delivery-evidence' && graph.id === 'code-delivery' && graph.version !== '0.1.0')
+      run(() => {
+        const r = state.inputs?.implementation_merge_request;
+        validMergeRequest(r);
+        const observation = value(state, payload, 'implementation_merge_observation'),
+          receipt = observation?.receipt;
+        requireThat(
+          receipt &&
+            receipt.repository === r.repository &&
+            receipt.pullNumber === r.pullNumber &&
+            receipt.headSha === r.headSha &&
+            receipt.decisionId === r.decisionId &&
+            receipt.manifestId === r.manifest.id &&
+            receipt.revisionId === r.manifest.revisionId &&
+            sha40(receipt.mergeCommitSha),
+          'Delivery observation must bind an exact merge receipt',
+        );
+        requireThat(
+          samePins(r.contract_pins, state.inputs?.contract_pins),
+          'Delivery pins must match the merge request',
+        );
+        requireThat(
+          attested(payload, 'mergeReceiptVerified', 'currentContracts') &&
+            JSON.stringify(payload.verifiedClaims.mergeReceipt) === JSON.stringify(receipt),
+          'Delivery requires a freshly attested exact merge receipt',
+        );
+      });
+    if (graph.id === 'g3-visual-contract' && node.id === 'publish-design')
+      run(() => {
+        const request = value(state, payload, 'design_publication_request');
+        const manifest = value(state, payload, 'visual_manifest');
+        const audit = value(state, payload, 'visual_audit');
+        const decision = (state.decisions ?? []).findLast((d) => d.nodeId === 'g3');
+        requireThat(
+          request?.runId === state.runId &&
+            decision?.id &&
+            request.decisionId === decision.id &&
+            decision.outcome === 'approve' &&
+            state.completed?.g3?.outcome === 'approve',
+          'Design publication must bind the current G3 decision and run',
+        );
+        requireThat(
+          request.manifest?.id === manifest?.id &&
+            request.manifest?.revisionId === manifest?.version &&
+            request.audit?.id === audit?.id &&
+            request.audit?.revisionId === audit?.version &&
+            sameRef(audit?.manifestRef, manifest),
+          'Design publication must bind the current manifest and its audit',
+        );
+        for (const [name, item] of [
+          ['visual_manifest', manifest],
+          ['visual_audit', audit],
+        ]) {
+          const snap = decision.subjects?.[name];
+          const digest = createHash('sha256').update(JSON.stringify(item)).digest('hex');
+          requireThat(
+            snap?.version === item.version && snap.digest === digest,
+            'Design publication requires exact evidence approved at G3',
+          );
+        }
+        if (['0.1.2', '0.1.3'].includes(graph.version))
+          requireThat(
+            JSON.stringify(request.contract_pins) === JSON.stringify(state.inputs?.contract_pins),
+            'Design publication pins must exactly match the run inputs',
+          );
+      });
+    if (graph.id === 'g3-visual-contract' && node.id === 'design-audit')
+      run(() => {
+        requireThat(
+          sameRef(
+            value(state, payload, 'visual_audit')?.manifestRef,
+            value(state, payload, 'visual_manifest'),
+          ),
+          'Audit must reference the current visual manifest',
+        );
+      });
+  }
+  if (action === 'start' && graph.id === 'g3-visual-contract' && ['0.1.2', '0.1.3'].includes(graph.version))
+    run(() => {
+      const pins = validateContractPins(state.inputs?.contract_pins);
+      requireThat(
+        pins.filter((p) => p.section === 'product').length === 1,
+        'G3 requires exactly one product contract pin',
+      );
+    });
+  if (
+    action === 'start' &&
+    ['technical-design', 'implementation', 'verification', 'code-delivery'].includes(graph.id) &&
+    (!graph.version || graph.requiredRunInputs?.includes('contract_pins'))
+  )
+    run(() => {
+      validateContractPins(value(state, payload, 'contract_pins'));
+      requireThat(
+        value(state, payload, 'contract_pins').some((p) => p.section === 'product'),
+        `${graph.id} requires a product contract pin`,
+      );
+      if (graph.id !== 'technical-design')
+        requireThat(
+          value(state, payload, 'contract_pins').some((p) => p.section === 'technical'),
+          `${graph.id} requires a technical contract pin`,
+        );
+      if (['implementation', 'verification', 'code-delivery'].includes(graph.id)) {
+        validateTechnicalInputs(graph.id, state.inputs ?? {});
+        requireThat(
+          attested(payload, 'currentContracts', 'publicationVerified'),
+          'Start requires locally attested current contracts and publication receipt',
+        );
+      }
+    });
+  if (action === 'decide' && graph.id === 'design-assurance' && node.id === 'assurance-disposition')
+    run(() => {
+      const current = (nodeId, kind) => state.completed?.[nodeId] && state.artifacts?.[kind]?.nodeId === nodeId ? state.artifacts[kind] : null;
+      const subject = current('pin-review-subject', 'review_subject');
+      const visual = current('visual-review', 'visual_review_findings');
+      const behavior = current('behavior-review', 'behavior_review_findings');
+      const report = current('disposition', 'design_review');
+      assertAssuranceConsistency({ subject: subject?.value, visual: visual?.value, behavior: behavior?.value, report: report?.value, outcome: payload.outcome, startRefs: state.inputs?.reviewSubjectRefs, reviewerId: report?.session, sourceReviewerIds: { visual: visual?.session, behavior: behavior?.session } });
+    });
+  if (action === 'decide')
+    run(() => {
+      requireThat(!Object.hasOwn(payload, 'artifacts'), 'Decision evidence must come from the checkpoint');
+      const outcome = payload.outcome;
+      if (
+        node.id === 'triage-disposition' ||
+        (graph.id === 'product-discovery' && node.id === 'discovery-gate')
+      ) {
+        const grill = value(state, payload, 'grill_record');
+        requireThat(grill, 'Triage requires the current grill record');
+        if (grill.status === 'needs-info')
+          requireThat(outcome === 'needs-info', 'Unresolved product direction must route to needs-info');
+      }
+      if (node.id === 'admission-route')
+        checkAdmissionRoute(
+          value(state, payload, 'admission_plan'),
+          state.mode === 'full-auto' ? 'autonomous' : state.mode,
+          outcome,
+        );
+      if (node.id === 'g1' && outcome === 'approve')
+        requireThat(
+          payload.kind === 'human' && payload.authorityVerified === true,
+          'G1 requires verified human approval',
+        );
+      if (node.id === 'experiment-gate')
+        validateExperimentRoute(value(state, payload, 'experiment_record'), outcome);
+      if (node.id === 'watch-route')
+        validateCompetitiveRoute(value(state, payload, 'competitive_diff'), outcome);
+      if (node.id === 'requirements-gate' && outcome === 'accept') {
+        requireThat(
+          payload.kind === 'human' && payload.authorityVerified === true,
+          'G2 requires verified human approval',
+        );
+        const manifest = validateApprovalManifest(value(state, payload, 'approval_manifest'));
+        const review = value(state, payload, 'egm_report');
+        requireThat(review && manifest.egmReportRef === review.id, 'G2 requires the current EGM report');
+        requireThat(
+          Array.isArray(review.deliverables) &&
+            manifest.deliverables.length === review.deliverables.length &&
+            manifest.deliverables.every((row) =>
+              review.deliverables.some(
+                (r) => r.key === row.key && r.revisionId === row.revisionId && r.digest === row.digest,
+              ),
+            ),
+          'G2 deliverables must match the exact EGM review',
+        );
+        if (value(state, payload, 'product_scope')?.requiresInteractionDesign)
+          requireThat(
+            manifest.deliverables.some((row) => row.key === 'interaction-design'),
+            'G2 requires the reviewed interaction-design revision',
+          );
+        if (!egmConverged(review))
+          requireThat(manifest.unresolvedEscalations.length > 0, 'EGM nonconvergence must be escalated');
+        if (graph.version === '0.1.4') checkCouncilManifest(council(state), manifest);
+        requireThat(
+          attested(
+            payload,
+            'currentDocuments',
+            'reviewIndependence',
+            ...(value(state, payload, 'product_scope')?.requiresInteractionDesign
+              ? ['interactionCurrent']
+              : []),
+          ),
+          'G2 requires locally attested current documents, independent reviews and applicable interaction handoff',
+        );
+      }
+      if (node.id === 'product-council-route' && outcome !== 'human') {
+        requireThat(
+          attested(payload, 'reviewIndependence'),
+          'Council reviewer identity and model provenance require local attestation',
+        );
+        requireThat(
+          council(state).verdict === outcome,
+          'Council route must match all three current opinions',
+        );
+      }
+      if (graph.id === 'g3-visual-contract' && node.id === 'g3' && outcome !== 'hold') {
+        const manifest = value(state, payload, 'visual_manifest'),
+          audit = value(state, payload, 'visual_audit');
+        requireThat(sameRef(audit?.manifestRef, manifest), 'G3 audit must reference the current manifest');
+        requireThat(
+          typeof manifest?.behaviorChanged === 'boolean' && typeof audit?.behaviorChanged === 'boolean',
+          'G3 requires explicit behavior comparison',
+        );
+        if (manifest.behaviorChanged || audit.behaviorChanged)
+          requireThat(outcome === 'return-to-g2', 'Changed product behavior must return to G2');
+        if (outcome === 'approve') {
+          requireThat(
+            !manifest.behaviorChanged && !audit.behaviorChanged,
+            'Changed behavior cannot be approved at G3',
+          );
+          requireThat(!blocking(audit.findings), 'G3 audit has blocking or missing findings');
+          const unverified = Array.isArray(audit.unverified)
+            ? audit.unverified.length > 0
+            : !!audit.unverified;
+          if (payload.kind === 'agent')
+            requireThat(
+              state.mode !== 'manual' && manifest.systemScope === 'in-system' && !unverified,
+              'G3 automatic approval requires an in-system clean verified audit and an authorized automation mode',
+            );
+          requireThat(
+            payload.authorityVerified === true &&
+              ((payload.kind === 'human' && payload.roles?.includes('human-owner')) ||
+                (payload.kind === 'agent' && payload.roles?.includes('design-director'))),
+            'G3 approval requires a human owner or design-director agent',
+          );
+          requireThat(
+            attested(payload, 'candidateProvenance', 'reviewIndependence'),
+            'G3 requires locally attested current candidate and independent audit provenance',
+          );
+        }
+      }
+      if (
+        ['g4', 'g5', 'acceptance-gate', 'verification-exception'].includes(node.id) &&
+        ['approve', 'accept'].includes(outcome) &&
+        !(graph.id === 'verification' && graph.version === '0.1.7' && node.id === 'acceptance-gate')
+      ) {
+        requireThat(
+          attested(payload, 'currentContracts', 'reviewIndependence'),
+          node.id + ' requires locally attested current contracts and independent reviews',
+        );
+        if (node.id === 'g5' || node.id === 'acceptance-gate' || node.id === 'verification-exception') {
+          const head = value(state, payload, 'pr_head')?.headSha;
+          const manifest = value(state, payload, 'verification_manifest');
+          requireThat(
+            present(head) &&
+              manifest?.checkoutSha === head &&
+              payload.verifiedClaims?.headSha === head &&
+              attested(payload, 'currentPull'),
+            'Verification and live pull request must match the exact attested head',
+          );
+          judgeVerificationManifest(manifest);
+          const exception = node.id === 'verification-exception';
+          if (exception) {
+            const evidence = (payload.evidence ?? []).map((name) => ({
+              ...(state.artifacts?.[name]?.value ?? payload.supportingEvidence?.[name] ?? {}),
+              kind: name,
+            }));
+            requireThat(
+              payload.kind === 'human' &&
+                payload.roles?.includes('human-owner') &&
+                evidence.some(
+                  (e) =>
+                    e.kind === 'acceptance_exception' &&
+                    present(e.ref) &&
+                    present(e.reason) &&
+                    present(e.risk),
+                ),
+              'A verification exception requires human-owner evidence with reason and risk',
+            );
+          }
+          assertVerificationRoute(manifest, 'accept', exception, true);
+          const scope = value(state, payload, 'verification_scope');
+          if (scope)
+            requireThat(
+              JSON.stringify(manifest.expectedScenarios) === JSON.stringify(scope.expectedScenarios) &&
+                JSON.stringify(manifest.dimensions) === JSON.stringify(scope.dimensions),
+              'Verification must match the approved scope',
+            );
+          if (node.id === 'g5') {
+            const reviews = value(state, payload, 'pr_reviews');
+            if (payload.kind === 'agent') {
+              const claims = payload.verifiedClaims;
+              const risk = value(state, payload, 'merge_context')?.risk;
+              requireThat(
+                risk &&
+                  claims.currentRisk &&
+                  JSON.stringify(risk) === JSON.stringify(claims.currentRisk) &&
+                  claims.pullSnapshot?.authorAgentId === risk.authorAgentId &&
+                  canAgentApproveMerge(
+                    {
+                      kind: 'agent',
+                      id: payload.actor,
+                      roles: payload.roles,
+                      executionId: claims.executionId,
+                    },
+                    state.mode,
+                    risk,
+                  ),
+                'G5 requires a human owner for this PR',
+              );
+            }
+            requireThat(
+              mergeEvidenceComplete(manifest, reviews, head),
+              'G5 requires passing current-head verification and reviews',
+            );
+            assertCurrentPull(
+              {
+                input: {
+                  pr_head: value(state, payload, 'pr_head'),
+                  contract_pins: value(state, payload, 'contract_pins'),
+                },
+              },
+              payload.verifiedClaims.pullSnapshot,
+            );
+          }
+        }
+      }
+    });
+  if (action === 'recover')
+    warnings.push(
+      'External authorization, current candidate, publication receipts and PR state require trusted revalidation before advancement.',
+    );
+  return { ok: errors.length === 0, errors, warnings };
+}
+
+
+

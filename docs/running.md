@@ -1,0 +1,53 @@
+# Run a workflow from a harness
+
+Start in the project root. Read `.agents/polyforge/index.md` and the selected stack guide. Use the **dispatcher** in the locked release, `node <release>/bin/polyforge.mjs`. The examples call this command `polyforge`. It verifies installed files and locates older runs after an update. Never substitute a different release for a missing pin.
+
+## Operator setup
+
+The local operator controls the host, checkout and trust file. Set `POLYFORGE_AUTHORITY` to an absolute path to an operator-protected JSON file outside the checkout. Bind it to the project's absolute path. Grant only the permitted start roles and modes. This grant applies to every process allowed to use this local environment. Example for a human operator on a Unix host (use an escaped absolute Windows path on Windows):
+
+```json
+{
+  "project": "/work/example",
+  "starter": {"id": "operator", "roles": ["human-owner"], "modes": ["manual"]},
+  "keys": [
+    {"id": "owner", "kind": "human", "roles": ["human-owner"], "publicKey": "<Ed25519 public key in PEM format>"},
+    {"id": "observer", "kind": "attestor", "roles": ["evidence-attestor"], "publicKey": "<separate Ed25519 public key in PEM format>"}
+  ],
+  "models": []
+}
+```
+
+For example, an owner can generate an Ed25519 key in a private directory with `openssl genpkey -algorithm Ed25519 -out owner.pem` and export its public part with `openssl pkey -in owner.pem -pubout`. Keep private keys and signing sessions away from agents. The owner must inspect the checkpoint, decision, inputs and evidence in a trusted environment before signing. Never let an untrusted checkout supply the signing executable. Agent keys use kind `agent` and the specific permitted roles. The runtime checks signatures against the selected trust file. Anyone able to replace the executable, trust configuration or stored checkpoints can subvert local checks. Use OS isolation and a trusted supervisor where that boundary matters. Local state cannot authenticate a Paperclip action.
+
+## Execution loop
+
+1. Check for an existing Paperclip assignment or another owner of the delivery. Stay in that run when present. Resolve project overrides only when they preserve the pinned rules.
+2. Select an installed workflow from `dist/portable/<stack>/README.md` in the release. Agree on mode, project, delivery and scope. Read the workflow's inputs, stop conditions and required capabilities. Ask for missing information. Never fabricate approvals or evidence.
+3. Start once, then use `next` after each transition. Follow the returned graph version, active nodes, method files and virtual role instructions. Delegate isolated work to generic sub-agents where required. Keep parallel branches separate. Stop when blocked, held, frozen, waiting for a human or missing a capability.
+4. Save evidence under versioned project paths. Verify the prior version and ownership before writing. Preserve unrelated work. Record failures and unresolved checks. A terminal name describes the route taken. Check the actual host before reporting publication, merge or deployment.
+
+```sh
+polyforge start --stack adlc --graph request-triage --mode manual --inputs request.json --run example
+polyforge next --run example
+polyforge submit --run example --data assessment.json
+polyforge review --run example --data reviewed.json
+polyforge decide --run example --data decision.json
+polyforge status --run example
+```
+
+For this example, `request.json` contains `{"source_request":{"id":"request-42","version":"1"}}`. Provide the actual request and evidence to the worker. The first task requires a triage report, request brief and grill record. See the executable examples in `test/journeys.test.mjs` in the source repository for full payloads. Supply `--version` when choosing among compatible versions. Contracted entry routing can require a specific version.
+
+- A task submission contains `nodeId`, `actor`, `session` and `artifacts` keyed by every declared output. Each record contains `version` and `value`. Include `isolationEvidence` for independent work. A review uses a separate actor and session, `isolationEvidence`, `rationale` and outcome `approve` or `rework`. A supervisor gate requires the authorized signature below.
+- For a model seat, the operator inventories available verified executions in `models`. Each row has `agentId`, `vendor`, `model`, `identity` with `family` and `version`, and eligible `seats`. Submit the assigned actor and exact model with isolation evidence. A trusted observer must sign the exact submission with the executionVerified claim after checking the actual execution. Prefer distinct vendors. Only when unavailable may a different verified family or version qualify. Explicit judge exclusions still apply. Pause if independence cannot be established. A host must check actual execution against the inventory.
+- For a decision provide `nodeId`, `actor` (signing key ID), `outcome`, `rationale` and `evidence` (names from the exact rule in `policy.md`). Additional external evidence can be referenced by `supportingEvidence` entries with `ref`. Never substitute a new candidate at a gate. For rework retain earlier history and rerun the invalidated steps. G1 hold ends automatic progression, including reminders and follow-on work.
+- For composition use `child-start --run PARENT --node NODE`, inspect `children` for the child ID, execute it, then use `child-collect` with the same parent arguments. Contracted workflow inputs are wrapped under `workflowInput`. Collection checks the pinned child, successful terminal and projected schema.
+- For optional event integration invoke `hook --run ID` after a lifecycle event. It returns a read-only instruction such as `inspect` or `held` and never dispatches work. No hook, scheduler or background service is installed. The harness must persist timed reminders, recheck deadlines and obtain explicit authority for external operations.
+
+## Signatures and recovery
+
+Run signing commands from the same project against the same release. An authorized observer first adds `attestation.claims` to the proposed data when [domain checks](domain.md) require fresh facts. Run `sign-attestation --run ID --data proposal.json --key observer.pem --key-id observer` and replace `attestation` with the returned object. For a small change include `claims.checkout` with the independently inspected baseline at start and the diff, scope and checks at submission. Out-of-scope work must use the standard route.
+
+For a signed start use `sign-start --stack STACK --mode MODE --run ID --graph GRAPH --version VERSION --inputs inputs.json --data claims.json --key observer.pem --key-id observer`. Supply the returned JSON file to `start --attestation FILE` with the same arguments. For decisions and signed reviews use `sign-decision --run ID --data proposal.json --key owner.pem --key-id owner`. Add the returned object as `authority` and submit the complete payload. A changed checkpoint requires fresh signatures. A signed claim depends on the signer's verification.
+
+Run state lives in `.polyforge/local/runs`. Back it up privately. `recover --run ID` records recovery against the pinned definition. Recheck current external facts before proceeding. A crash can leave an exclusive lock. Inspect it and confirm the writer has stopped before removing it. Installation recovery is a separate command without `--run`. See [handoff](handoff.md) before switching hosts.

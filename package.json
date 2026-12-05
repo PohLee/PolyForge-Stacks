@@ -1,0 +1,53 @@
+{
+  "name": "@polyforge/stacks",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "SEE LICENSE IN README.md",
+  "engines": {
+    "node": ">=24.11.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check": "node scripts/check-language.mjs && node scripts/build.mjs --check",
+    "test:portable": "node --test test/portable.test.mjs test/assurance.test.mjs test/composition.test.mjs test/domain-contracts.test.mjs test/install.test.mjs test/journeys.test.mjs test/runtime.test.mjs test/distribution.test.mjs shared/adlc-creative-team/tests/source/provenance.test.mjs",
+    "test": "node --test test/*.test.mjs shared/adlc-creative-team/tests/*.test.mjs shared/adlc-creative-team/tests/skills/*.test.mjs shared/adlc-creative-team/tests/source/*.test.mjs",
+    "snapshot": "node scripts/build.mjs --snapshot",
+    "prepack": "node scripts/build.mjs && node scripts/check-language.mjs",
+    "test:archive": "node scripts/test-archive.mjs"
+  },
+  "exports": {
+    ".": "./index.mjs",
+    "./adlc": "./shared/adlc/index.mjs",
+    "./adlc-creative": "./shared/adlc-creative-team/index.mjs"
+  },
+  "bin": {
+    "polyforge": "bin/polyforge.mjs"
+  },
+  "description": "Portable development and creative workflows with shared PolyForge Graph contracts",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PohLee/PolyForge-Stacks.git"
+  },
+  "files": [
+    "bin",
+    "install",
+    "runtime",
+    "dist/portable",
+    "index.mjs",
+    "scripts",
+    "docs",
+    "shared/*.mjs",
+    "shared/*.json",
+    "shared/LICENSE",
+    "shared/adlc/*.mjs",
+    "shared/adlc/roles",
+    "shared/adlc/skills",
+    "shared/adlc/runtime",
+    "shared/adlc/templates",
+    "shared/adlc/policies",
+    "shared/adlc-creative-team",
+    "!shared/adlc-creative-team/tests/**"
+  ]
+}
+

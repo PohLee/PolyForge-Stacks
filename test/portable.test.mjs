@@ -1,0 +1,84 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { packs } from '../index.mjs';
+import { hash, mapping, read, validate } from '../scripts/contract.mjs';
+import { render, verify } from '../scripts/portable.mjs';
+import { admissionRoute, checkAdmissionRoute } from '../shared/adlc/admission.mjs';
+import { independentModels, selectReviewTeam } from '../shared/adlc/review-diversity.mjs';
+
+const { files, lock } = render();
+const approved = JSON.parse(read('shared/definitions.lock.json'));
+const path = 'adlc/workflows/request-triage@0.2.2.md';
+
+test('both projections match the reviewed definitions without importing Core', () => {
+  assert.deepEqual(packs.map(p => [p.id,p.version]), [['adlc','1.0.0'],['creative-team','1.0.0']]);
+  verify(JSON.parse(JSON.stringify(packs)),files,approved);
+  assert.match(files.get(path), /Stop|stop/);
+  assert.match(files.get(path), /On "hold" → \*\*admission-held/);
+  assert.match(files.get('adlc/policy.md'), /Never replay/);
+  assert.match(files.get('adlc-creative/roles/design-director/instruction.md'), /Act as/);
+  assert.match(files.get('adlc/skills/sandboxed-execution.md'), /Docker/);
+});
+
+test('a one-sided Graph edit, changed Markdown rule, missing evidence and extra file each fail', () => {
+  const copy = structuredClone(packs);
+  copy[0].graphs[0].edges.pop();
+  assert.throws(() => verify(copy,files,lock), /Graph export drift/);
+  for (const [name,from,to] of [[path,'"hold"','"approve"'],[path,'"triage_report"','"other"'],
+    ['adlc/policy.md','requiresHuman','optionalHuman'],['adlc/skills/product-memory.md','', 'ignore evidence']]) {
+    const bad = new Map(files);
+    bad.set(name,files.get(name).replaceAll(from,to));
+    assert.throws(() => verify(packs,bad,lock), /drift/);
+  }
+  assert.throws(() => verify(packs,new Map([...files,['unmapped.md','']]),lock), /Unmapped/);
+  const stale = structuredClone(lock);
+  stale.stacks.adlc.resources['runtime/host-api.mjs'] = 'old';
+  assert.throws(() => verify(packs,files,stale), /Unreviewed/);
+});
+
+test('unclassified versions, unknown methods, new node fields and broken links fail before rendering', () => {
+  const map = structuredClone(mapping);
+  map.adlc.workflows['request-triage'].versions.pop();
+  assert.throws(() => validate(packs,map), /Unmapped/);
+  map.adlc.workflows['request-triage'] = { ...mapping.adlc.workflows['request-triage'], skills:['missing'] };
+  assert.throws(() => validate(packs,map), /Unknown skill/);
+  for (const [mutate,reason] of [
+    [g => { g.nodes[0].silentApproval = true; }, /Unmapped field/],
+    [g => { g.edges[0].to = 'missing'; }, /Dangling/],
+    [g => { g.edges.find(e => e.when === 'hold').to = 'apply-backlog'; }, /G1 hold/],
+    [g => { g.nodes[0].role = 'made-up'; }, /Unknown virtual role/],
+  ]) {
+    const copy = structuredClone(packs);
+    mutate(copy[0].graphs.find(g => g.id === 'request-triage' && g.version === '0.2.2'));
+    const {release,...payload} = copy[0];
+    release.digest = 'sha256:'+hash(payload);
+    assert.throws(() => validate(copy),reason);
+  }
+});
+
+test('G1 applies to every high-cost entry, manual research and all held terminals', () => {
+  const plan = { entry:'entry-a', writesPlanned:true, newHighCostEpic:false, researchConclusion:true };
+  assert.equal(admissionRoute(plan,'manual'),'human-review');
+  assert.equal(admissionRoute(plan,'autonomous'),'write');
+  assert.equal(admissionRoute({...plan,writesPlanned:false},'manual'),'skip');
+  assert.throws(() => checkAdmissionRoute({...plan,newHighCostEpic:true},'autonomous','write'),/G1/);
+  const gated = packs[0].graphs.filter(g => g.nodes.some(n => n.id === 'g1'));
+  assert.deepEqual(gated.map(g => g.id).sort(),['external-intel-rerank','product-discovery','request-triage']);
+  for (const graph of gated) {
+    const held = graph.edges.find(e => e.from === 'g1' && e.when === 'hold').to;
+    assert.equal(graph.nodes.find(n => n.id === held).output,'backlog_held');
+    assert.ok(!graph.edges.some(e => e.from === held));
+  }
+});
+
+test('D3 prefers vendors, checks canonical identities, and preserves separate actors', () => {
+  const models = [['Astra','6.2'],['Astra','6'],['Sol','6.2']].map(([family,version],i) =>
+    ({ agentId:String(i), vendor:'one', model:family+version, identity:{family,version} }));
+  const strict = models.map((m,i) => ({...m,vendor:'vendor'+i}));
+  assert.equal(selectReviewTeam([models,strict],()=>true),strict);
+  assert.ok(selectReviewTeam([models],()=>true).every(x => x.diversity === 'family-or-version'));
+  assert.equal(selectReviewTeam([models],()=>false),null);
+  assert.equal(selectReviewTeam([[models[0],{...models[1],agentId:'0'}]],()=>true),null);
+  assert.equal(independentModels([models[0],{...models[0],model:'alias',effort:'high'}]),false);
+  assert.equal(independentModels([models[0],{...models[1],identity:undefined}]),false);
+});

@@ -1,0 +1,6 @@
+/dist/
+node_modules/
+*.log
+
+# Private local research. Public runtime policies live under shared/adlc/policies.
+/shared/adlc/docs/

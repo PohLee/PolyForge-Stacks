@@ -1,0 +1,35 @@
+{
+  "name": "@polyforge/adlc-creative-team",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone ADLC Creative Team Pack for PolyForge Graph Core",
+  "license": "LGPL-2.1-only",
+  "exports": "./index.mjs",
+  "files": [
+    "index.mjs",
+    "version.mjs",
+    "scripts/smoke.mjs",
+    "examples/core-smoke.mjs",
+    "graphs/**",
+    "roles/**",
+    "skills/**",
+    "contracts/**",
+    "runtime/**",
+    "adapters/**",
+    "policies/**",
+    "docs/**",
+    "templates/**",
+    "sources/brand-methods.json",
+    "sources/README.md",
+    "README.md",
+    "third-party-notices.md",
+    "LICENSE",
+    "sources/references.json",
+    "sources/licenses/**"
+  ],
+  "scripts": {
+    "test": "node --test tests/*.test.mjs tests/skills/*.test.mjs tests/source/*.test.mjs",
+    "smoke": "node scripts/smoke.mjs"
+  }
+}

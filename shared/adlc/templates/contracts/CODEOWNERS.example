@@ -1,0 +1,8 @@
+# Copy to .github/CODEOWNERS and substitute your organization's teams.
+/knowledge/contracts/ @example/contract-maintainers
+/knowledge/contracts/**/product/ @example/product
+/knowledge/contracts/**/design/ @example/creative
+/knowledge/contracts/**/technical/ @example/principal-engineering
+/knowledge/contracts/**/contract.lock.json @example/contract-maintainers
+/knowledge/contracts/INDEX.json @example/contract-maintainers
+/.github/ @example/contract-maintainers

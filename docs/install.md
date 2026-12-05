@@ -1,0 +1,30 @@
+# Installing PolyForge
+
+PolyForge installs from the npm package without a background service or a dependency on Paperclip. Node.js is required. The package name and release must be available in the npm registry before `npx` can fetch them. You can also run `node bin/polyforge.mjs` from an unpacked package offline.
+
+```sh
+npx @polyforge/stacks@latest init --scope project --stacks adlc,adlc-creative
+npx @polyforge/stacks@latest init --scope global --stacks adlc --harnesses codex,claude
+```
+
+Run project commands inside the target Git repository, or supply `--project <directory>`. The global command can run outside a repository; add `--bind --project <directory>` to initialize a project against that exact global release. After an existing global installation, run its `bin/polyforge.mjs init --scope global --bind --project <directory>`; this reuses its selected stacks and harnesses. Non-interactive use requires explicit scope, stacks and, for global, harnesses. Without them an interactive terminal prompts for choices. `install` is an alias of `init`. Stack aliases `creative-team` and `adlc-creative-team` resolve to `adlc-creative`.
+
+Project installation creates a generic `.agents/skills/polyforge/SKILL.md`, a marked block in `AGENTS.md`, `.agents/polyforge/` configuration and lock, knowledge directories (including knowledge/contract and knowledge/contracts), selected stack guides under .agents/polyforge/stacks/, and immutable releases in `.agents/polyforge/releases/`. Use `--harnesses claude,opencode,gemini,copilot` to add only those project-specific command or skill entries; Codex uses the generic entry. Global installation stores releases and a default lock in `~/.polyforge/` and links only the selected harness entries. Available harness IDs are `codex`, `claude`, `opencode`, `copilot`, and `gemini`. Codex uses `$polyforge`; Claude and command-oriented entries use `/polyforge`. For Claude project discovery choose --harnesses claude. See the verification record for tested client paths. Reload the client after installation. A client may also discover another client's compatible skill directory.
+
+A global binding records the release ID in the project lock; changing the global default does not change that binding. Restore the exact release if it is absent. Project installations can be copied with their release directory. The installer never silently falls back to a newer global version. Keep `.agents/polyforge/releases/` if the project installation must work on another machine. Runs and their pinned material remain local under `.polyforge/local/`. Existing runs resolve their recorded release and stop if its manifest or content is missing or changed.
+
+```sh
+npx @polyforge/stacks@latest update --scope project --check
+npx @polyforge/stacks@latest update --scope project --dry-run
+npx @polyforge/stacks@latest update --scope project
+npx @polyforge/stacks@latest update --scope project --rollback
+npx @polyforge/stacks@latest doctor --scope project
+```
+
+Use `--scope global` to update the global default. The installed release also contains `bin/polyforge.mjs`, so these commands can run offline with a verified local package. Updates use the package that runs the command, not an online version lookup. `--check` and `--dry-run` inspect that package and make no changes; they do not claim that it is the latest published version. `--to` accepts the available bundle ID. A single-stack update is refused when the bundle changes because this release format versions the selected combination together. Updating does not enable new stacks or hooks. Re-run `init` with explicit selections to change stacks or harnesses. No hooks are installed.
+
+The installer checks package file hashes and stores a content-derived release ID. It retains prior releases and refuses to overwrite modified managed files or foreign harness entries. The checksum manifest establishes consistency with the supplied package; it is not a signature or independent proof of publisher identity. Knowledge, overrides, existing `AGENTS.md` text, active runs and Paperclip state are preserved. New project directories are created only when absent. The formal contracts directory is not populated with example contracts.
+
+If a transaction is interrupted, `doctor` reports the journal. Verify no installer is still running, remove the stale `.polyforge/install.lock` directory in the affected scope, and run `recover --scope project` or `recover --scope global`. Recovery restores journaled files and links. Releases already copied remain available. If Windows cannot create a symlink, the installer reports the error and restores the previous entries; project installation is an alternative. Use `--link-mode copy` on global init to explicitly install managed thin copies instead of symlinks. The installer checks their hashes and refuses to overwrite edits. Changing an existing installation between copy and symlink modes in place is not supported. Automatic stale-lock detection is not implemented.
+
+In a project, invoke the installed CLI from its release directory or use the current npm package to dispatch `start`, `next`, `submit`, `review`, `decide`, `status`, and `handoff` to the locked release. Workflow support and limitations are documented in the portable stack content and runtime documentation. Existing Paperclip assignments remain authoritative in their host; a local file or role name does not confer approval or prove an external action.

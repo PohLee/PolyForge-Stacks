@@ -1,0 +1,957 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import crypto from 'node:crypto';
+import readline from 'node:readline/promises';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+
+const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const relativePath = (root, p) => path.relative(root, p).split(path.sep).join('/');
+const digest = (data) => crypto.createHash('sha256').update(data).digest('hex');
+const exists = (p) => fs.existsSync(p);
+const read = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
+const json = (x) => `${JSON.stringify(x, null, 2)}\n`;
+const mkdir = (p) => {
+  noSymlinkParents(p, true);
+  fs.mkdirSync(p, { recursive: true });
+};
+const normalize = (s) => (s === 'creative-team' || s === 'adlc-creative-team' ? 'adlc-creative' : s);
+const harnessPaths = {
+  codex: ['.agents/skills/polyforge', 'dir'],
+  claude: ['.claude/skills/polyforge', 'dir'],
+  opencode: ['.config/opencode/commands/polyforge.md', 'file'],
+  copilot: ['.copilot/skills/polyforge', 'dir'],
+  gemini: ['.gemini/commands/polyforge.toml', 'file'],
+};
+let context;
+function noSymlinkParents(p, includeLeaf = false) {
+  const abs = path.resolve(p),
+    parsed = path.parse(abs);
+  let current = parsed.root;
+  const parts = abs.slice(parsed.root.length).split(path.sep).filter(Boolean);
+  if (!includeLeaf) parts.pop();
+  for (const part of parts) {
+    current = path.join(current, part);
+    try {
+      if (fs.lstatSync(current).isSymbolicLink()) throw Error('Symbolic link in owned path: ' + current);
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+    }
+  }
+}
+function allowedFile(p) {
+  if (!context) throw Error('Missing installation scope');
+  const abs = path.resolve(p),
+    { scope, root } = context;
+  const rel = path.relative(root, abs).replaceAll('\\', '/');
+  if (rel.startsWith('../') || path.isAbsolute(rel)) return false;
+  if (scope === 'project')
+    return (
+      Object.values(projectHarnessPaths).includes(rel) ||
+      [
+        'AGENTS.md',
+        '.agents/skills/polyforge/SKILL.md',
+        '.agents/polyforge/index.md',
+        '.agents/polyforge/project.json',
+        '.agents/polyforge/stack.lock.json',
+        '.polyforge/local/.gitignore',
+      ].includes(rel) ||
+      /^\.agents\/polyforge\/stacks\/[a-z0-9-]+\.md$/.test(rel)
+    );
+  if (rel === '.polyforge/global.lock.json') return true;
+  for (const [name, [harness, type]] of Object.entries(harnessPaths)) {
+    const entry = '.polyforge/entries/' + name + '/' + (type === 'dir' ? 'SKILL.md' : path.basename(harness));
+    const copy = harness + (type === 'dir' ? '/SKILL.md' : '');
+    if (rel === entry || rel === copy) return true;
+  }
+  return false;
+}
+function assertFile(p) {
+  if (!allowedFile(p)) throw Error('Unowned transaction path: ' + p);
+  noSymlinkParents(p, true);
+}
+function assertLink(l) {
+  if (context?.scope !== 'global' || !l || typeof l.p !== 'string' || typeof l.target !== 'string')
+    throw Error('Invalid harness link');
+  const ok = Object.entries(harnessPaths).some(
+    ([name, [rel, type]]) =>
+      path.resolve(l.p) === path.resolve(context.root, rel) &&
+      l.type === type &&
+      path.resolve(l.target) ===
+        path.resolve(context.root, '.polyforge', 'entries', name, type === 'dir' ? '' : path.basename(rel)),
+  );
+  if (!ok) throw Error('Unowned harness link: ' + l.p);
+  noSymlinkParents(l.p);
+  noSymlinkParents(l.target, true);
+}
+function validateState(state, root, scope) {
+  if (
+    !state ||
+    state.format !== 1 ||
+    !['project', 'global'].includes(state.scope) ||
+    !/^[a-f0-9]{64}$/.test(state.release || '') ||
+    !state.hashes ||
+    digest(json(state.hashes)) !== state.release
+  )
+    throw Error('Invalid installation lock or release hash');
+  for (const [rel, h] of Object.entries(state.managed || {})) {
+    const p = path.resolve(root, rel);
+    assertFile(p);
+    if (!/^[a-f0-9]{64}$/.test(h)) throw Error('Invalid managed hash');
+  }
+  for (const l of state.links || []) {
+    if (l.mode === 'copy') {
+      const match = Object.values(harnessPaths).some(
+        ([rel, type]) =>
+          path.resolve(l.p) === path.resolve(root, rel) &&
+          path.resolve(l.target) === path.resolve(root, rel, type === 'dir' ? 'SKILL.md' : ''),
+      );
+      if (scope !== 'global' || !match) throw Error('Invalid managed copy');
+      assertFile(l.target);
+    } else assertLink(l);
+  }
+}
+const projectHarnessPaths = {
+  claude: '.claude/skills/polyforge/SKILL.md',
+  opencode: '.opencode/commands/polyforge.md',
+  gemini: '.gemini/commands/polyforge.toml',
+  copilot: '.github/skills/polyforge/SKILL.md',
+};
+const skill = `---\nname: polyforge\ndescription: Select and use PolyForge stacks and workflows.\n---\n\n# PolyForge\n\nRead .agents/polyforge/stack.lock.json and index.md in the project; if unbound, read ~/.polyforge/global.lock.json and resolve its release under ~/.polyforge/releases/. A project lock takes precedence over the global default; never add unselected stacks. If a Paperclip assignment is present, perform only the assigned node and do not start a duplicate workflow. If the source is unclear, stop.\n\nRead the release docs/running.md, choose a stack and workflow that match the request, and follow their instructions. A global installation needs an explicit project binding before project workflow commands: run the installed global release's bin/polyforge.mjs init --scope global --bind --project <directory>. For init or update, ask in chat for missing scope, stack and harness choices, then pass explicit flags to the CLI. For init, install, update, doctor and rollback, use the PolyForge CLI in the installed release, as described by the index. Pass user choices as separate arguments, not shell text. For every workflow command run node <release>/bin/polyforge.mjs from the project directory; the dispatcher resolves the run's pinned release. For updates use npx @polyforge/stacks@latest update or an explicitly chosen offline package. Preserve knowledge and existing approvals. Missing credentials or verifiable evidence must stop the affected workflow.\n`;
+const markerStart = '<!-- polyforge:start -->',
+  markerEnd = '<!-- polyforge:end -->';
+function block(old) {
+  const begin = old.indexOf(markerStart),
+    end = old.indexOf(markerEnd);
+  if (
+    begin < 0 !== end < 0 ||
+    (begin >= 0 &&
+      (end < begin || old.indexOf(markerStart, begin + 1) >= 0 || old.indexOf(markerEnd, end + 1) >= 0))
+  )
+    throw Error('AGENTS.md has malformed PolyForge markers');
+  const nl = old.includes('\r\n') ? '\r\n' : '\n';
+  const content = [
+    markerStart,
+    'For PolyForge workflows read `.agents/polyforge/index.md` and the `polyforge` skill. Paperclip assignments execute only their assigned node; do not start a duplicate workflow.',
+    markerEnd,
+  ].join(nl);
+  return begin < 0
+    ? old + (old && !old.endsWith('\n') ? nl : '') + (old ? nl : '') + content + nl
+    : old.slice(0, begin) + content + old.slice(end + markerEnd.length);
+}
+function parse(args) {
+  const out = {};
+  let command = args.shift() || 'init';
+  while (args.length) {
+    const a = args.shift();
+    if (!a.startsWith('--')) throw Error(`Unexpected argument ${a}`);
+    const k = a.slice(2);
+    if (['check', 'dry-run', 'rollback', 'bind', 'help'].includes(k)) out[k] = true;
+    else {
+      if (!args.length || args[0].startsWith('--')) throw Error(`Missing value for ${a}`);
+      out[k] = args.shift();
+    }
+  }
+  return { command, out };
+}
+function list(value) {
+  return (value || '')
+    .split(',')
+    .map((x) => x.trim().toLowerCase())
+    .filter(Boolean);
+}
+function walk(root, rel = '') {
+  const p = path.join(root, rel);
+  if (!exists(p)) throw Error(`Distribution is missing ${rel}`);
+  const st = fs.lstatSync(p);
+  if (st.isSymbolicLink()) throw Error(`Symbolic link in distribution: ${rel}`);
+  if (st.isDirectory())
+    return fs
+      .readdirSync(p)
+      .sort()
+      .flatMap((n) => walk(root, path.join(rel, n)));
+  if (!st.isFile()) throw Error(`Unsupported distribution file: ${rel}`);
+  return [rel];
+}
+function bundle(stacks) {
+  const manifestPath = path.join(source, 'dist', 'portable', 'manifest.json');
+  if (!exists(manifestPath)) throw Error('Distribution is missing dist/portable/manifest.json');
+  const manifest = read(manifestPath);
+  if (manifest.format !== 1) throw Error('Unsupported distribution manifest');
+  const hashes = {};
+  for (const stack of stacks) {
+    const entry = manifest.stacks?.[stack];
+    if (!entry?.files) throw Error('Stack missing from manifest: ' + stack);
+    for (const [f, h] of Object.entries(entry.files)) {
+      if (
+        path.isAbsolute(f) ||
+        f.split(/[\\/]/).some((part) => part === '..' || part === '') ||
+        !/^[a-f0-9]{64}$/.test(h)
+      )
+        throw Error('Invalid manifest entry: ' + f);
+      if (hashes[f] && hashes[f] !== h) throw Error('Conflicting manifest entry: ' + f);
+      const p = path.join(source, f);
+      if (
+        !exists(p) ||
+        fs.lstatSync(p).isSymbolicLink() ||
+        !fs.lstatSync(p).isFile() ||
+        digest(fs.readFileSync(p)) !== h
+      )
+        throw Error('Package integrity check failed: ' + f);
+      hashes[f] = h;
+    }
+  }
+  hashes['dist/portable/manifest.json'] = digest(fs.readFileSync(manifestPath));
+  const sorted = Object.fromEntries(Object.entries(hashes).sort(([a], [b]) => a.localeCompare(b)));
+  return { files: Object.keys(sorted), hashes: sorted, id: digest(json(sorted)) };
+}
+function verifyRelease(dir, hashes) {
+  noSymlinkParents(dir, true);
+  for (const [f, h] of Object.entries(hashes)) {
+    const p = path.resolve(dir, f);
+    noSymlinkParents(p, true);
+    if (
+      !p.startsWith(path.resolve(dir) + path.sep) ||
+      !exists(p) ||
+      fs.lstatSync(p).isSymbolicLink() ||
+      digest(fs.readFileSync(p)) !== h
+    )
+      throw Error(`Release integrity check failed: ${f}`);
+  }
+}
+function writeAtomic(p, data) {
+  noSymlinkParents(p, true);
+  mkdir(path.dirname(p));
+  const temp = `${p}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(temp, data);
+  try {
+    fs.renameSync(temp, p);
+  } finally {
+    if (exists(temp)) fs.unlinkSync(temp);
+  }
+}
+function release(base, b) {
+  noSymlinkParents(base, true);
+  const metadata = path.join(base, 'release-manifests', `${b.id}.json`);
+  if (exists(metadata)) {
+    if (digest(json(read(metadata))) !== b.id) throw Error('Release manifest integrity check failed');
+  } else writeAtomic(metadata, json(b.hashes));
+  const target = path.join(base, 'releases', b.id);
+  if (exists(target)) {
+    verifyRelease(target, b.hashes);
+    return target;
+  }
+  mkdir(path.dirname(target));
+  const temp = `${target}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+  try {
+    for (const f of b.files) {
+      const to = path.join(temp, f);
+      mkdir(path.dirname(to));
+      fs.copyFileSync(path.join(source, f), to);
+    }
+    verifyRelease(temp, b.hashes);
+    fs.renameSync(temp, target);
+  } finally {
+    if (exists(temp)) fs.rmSync(temp, { recursive: true, force: true });
+  }
+  return target;
+}
+function transaction(base, writes, links = []) {
+  for (const item of writes) assertFile(item.p);
+  for (const item of links) assertLink(item);
+  noSymlinkParents(base, true);
+  mkdir(base);
+  const lock = path.join(base, 'install.lock');
+  try {
+    fs.mkdirSync(lock);
+  } catch {
+    throw Error(
+      `Installer lock exists: ${lock}. Check for another installer or recover an interrupted transaction.`,
+    );
+  }
+  const journal = path.join(base, 'transaction.json');
+  let createdJournal = false;
+  try {
+    if (exists(journal)) throw Error(`Unfinished transaction: ${journal}; run recover first`);
+    const backups = [];
+    for (const { p } of writes) {
+      if (exists(p) && !fs.lstatSync(p).isFile()) throw Error(`Not a regular file: ${p}`);
+      backups.push({ p, data: exists(p) ? fs.readFileSync(p).toString('base64') : null });
+    }
+    for (const { p, target, type, remove } of links) {
+      try {
+        const st = fs.lstatSync(p);
+        if (
+          !st.isSymbolicLink() ||
+          path.resolve(path.dirname(p), fs.readlinkSync(p)) !== path.resolve(target)
+        )
+          throw Error(`Harness entry conflict: ${p}`);
+      } catch (e) {
+        if (e.code !== 'ENOENT') throw e;
+      }
+      backups.push({ p, link: true, created: !existsLink(p), target, type });
+    }
+    writeAtomic(journal, json({ backups }));
+    createdJournal = true;
+    for (const { p, data, remove } of writes) {
+      if (remove) {
+        if (exists(p)) fs.unlinkSync(p);
+      } else writeAtomic(p, data);
+    }
+    for (const { p, target, type, remove } of links) {
+      if (remove) {
+        if (existsLink(p)) fs.unlinkSync(p);
+      } else if (!existsLink(p)) {
+        mkdir(path.dirname(p));
+        fs.symlinkSync(target, p, type === 'dir' ? 'junction' : 'file');
+      }
+    }
+    fs.unlinkSync(journal);
+  } catch (e) {
+    if (createdJournal && exists(journal)) {
+      try {
+        restore(journal);
+      } catch (restoreError) {
+        throw Error(`${e.message}; recovery required: ${restoreError.message}`);
+      }
+    }
+    throw e;
+  } finally {
+    fs.rmdirSync(lock);
+  }
+}
+function existsLink(p) {
+  try {
+    fs.lstatSync(p);
+    return true;
+  } catch (e) {
+    if (e.code === 'ENOENT') return false;
+    throw e;
+  }
+}
+function restore(journal) {
+  noSymlinkParents(journal, true);
+  const { backups } = read(journal);
+  if (!Array.isArray(backups)) throw Error('Invalid recovery journal');
+  for (const b of backups) {
+    if (!b || typeof b.p !== 'string') throw Error('Invalid recovery record');
+    if (b.link) {
+      assertLink(b);
+      if (typeof b.created !== 'boolean') throw Error('Invalid link recovery record');
+    } else {
+      assertFile(b.p);
+      if (
+        b.data !== null &&
+        (typeof b.data !== 'string' ||
+          !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(b.data))
+      )
+        throw Error('Invalid recovery data');
+    }
+  }
+  for (const b of backups.reverse()) {
+    if (b.link) {
+      if (b.created && existsLink(b.p)) {
+        if (
+          !fs.lstatSync(b.p).isSymbolicLink() ||
+          path.resolve(path.dirname(b.p), fs.readlinkSync(b.p)) !== path.resolve(b.target)
+        )
+          throw Error('Recovery link changed: ' + b.p);
+        fs.unlinkSync(b.p);
+      } else if (!b.created && !existsLink(b.p)) {
+        mkdir(path.dirname(b.p));
+        fs.symlinkSync(b.target, b.p, b.type === 'dir' ? 'junction' : 'file');
+      }
+    } else if (b.data === null) {
+      if (exists(b.p)) fs.unlinkSync(b.p);
+    } else writeAtomic(b.p, Buffer.from(b.data, 'base64'));
+  }
+  fs.unlinkSync(journal);
+}
+function resolveProject(input) {
+  if (input) return path.resolve(input);
+  const git = spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+  if (git.status === 0) return path.resolve(git.stdout.trim());
+  throw Error('Project scope requires a Git repository or --project <directory>');
+}
+function statePaths(scope, project, home) {
+  const base = scope === 'project' ? path.join(project, '.polyforge') : path.join(home, '.polyforge');
+  return {
+    base,
+    lock:
+      scope === 'project'
+        ? path.join(project, '.agents', 'polyforge', 'stack.lock.json')
+        : path.join(base, 'global.lock.json'),
+  };
+}
+function managedPath(root, p) {
+  const resolved = path.resolve(root, p);
+  assertFile(resolved);
+  return resolved;
+}
+function checkManaged(old, root) {
+  for (const [relative, h] of Object.entries(old?.managed || {})) {
+    const p = managedPath(root, relative);
+    if (!exists(p) || !fs.lstatSync(p).isFile() || digest(fs.readFileSync(p)) !== h)
+      throw Error(
+        `Managed file changed or missing: ${p}. Preserve your changes in overrides and resolve the conflict.`,
+      );
+  }
+}
+function usage() {
+  return `Usage: polyforge init|install --scope project|global --stacks adlc,adlc-creative [--harnesses codex,claude,opencode,copilot,gemini] [--project PATH] [--bind]\n       polyforge update --scope project|global [--check|--dry-run|--rollback] [--project PATH]\n       polyforge doctor|recover --scope project|global [--project PATH]\nProject writes a shared skill; global requires at least one harness. Harness discovery is not yet verified.\n`;
+}
+async function prompt(out) {
+  if (!process.stdin.isTTY) throw Error('Explicit choices required in non-interactive mode.\n' + usage());
+  const catalog = read(path.join(source, 'dist', 'portable', 'manifest.json'));
+  const choices = Object.keys(catalog.stacks).join(',');
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    out.scope ||= (await rl.question('Scope (project/global) [project]: ')).trim() || 'project';
+    out.stacks ||= (await rl.question('Stacks (comma-separated) [' + choices + ']: ')).trim() || choices;
+    const global = out.scope === 'global';
+    const names = Object.keys(global ? harnessPaths : projectHarnessPaths);
+    out.harnesses ||=
+      (
+        await rl.question(
+          (global ? 'Required harnesses' : 'Optional project entries in addition to the generic skill') +
+            ' (' +
+            names.join(', ') +
+            '): ',
+        )
+      ).trim() || undefined;
+  } finally {
+    rl.close();
+  }
+}
+export async function main(args) {
+  if (args[0] === '--help' || args[0] === '-h') {
+    console.log(usage());
+    return;
+  }
+  const runtimeCommands = [
+    'sign-start',
+    'start',
+    'next',
+    'submit',
+    'review',
+    'decide',
+    'status',
+    'handoff',
+    'sign-decision',
+    'sign-attestation',
+    'child-start',
+    'child-collect',
+    'hook',
+  ];
+  if (runtimeCommands.includes(args[0]) || (args[0] === 'recover' && args.includes('--run'))) {
+    const command = args[0],
+      i = args.indexOf('--project'),
+      project = resolveProject(i >= 0 ? args[i + 1] : undefined),
+      lock = path.join(project, '.agents', 'polyforge', 'stack.lock.json');
+    context = { scope: 'project', root: project };
+    assertFile(lock);
+    if (!exists(lock)) throw Error('Project is not initialized');
+    const state = read(lock);
+    validateState(state, project, 'project');
+    const base =
+      state.scope === 'global'
+        ? path.join(os.homedir(), '.polyforge')
+        : path.join(project, '.agents', 'polyforge');
+    if (
+      exists(path.join(project, '.polyforge', 'transaction.json')) ||
+      exists(path.join(base, 'transaction.json'))
+    )
+      throw Error('Unfinished installation transaction; run doctor and recover');
+    let root = path.join(base, 'releases', state.release);
+    let hashes = state.hashes;
+    const runIndex = args.indexOf('--run');
+    if (command !== 'start' && runIndex >= 0) {
+      const run = args[runIndex + 1];
+      if (!/^[a-zA-Z0-9_-]+$/.test(run || '')) throw Error('Invalid run ID');
+      const checkpoint = path.join(project, '.polyforge', 'local', 'runs', `${run}.json`);
+      if (exists(checkpoint)) {
+        const pinned = read(checkpoint).releaseId;
+        if (pinned && pinned !== state.release) {
+          if (!/^[a-f0-9]{64}$/.test(pinned)) throw Error('Invalid pinned release ID');
+          const stores = [path.join(project, '.agents', 'polyforge'), path.join(os.homedir(), '.polyforge')];
+          let found = false;
+          for (const store of stores) {
+            const meta = path.join(store, 'release-manifests', `${pinned}.json`);
+            if (exists(meta)) {
+              const candidate = read(meta);
+              if (digest(json(candidate)) !== pinned)
+                throw Error('Pinned release manifest integrity check failed');
+              root = path.join(store, 'releases', pinned);
+              hashes = candidate;
+              found = true;
+              break;
+            }
+          }
+          if (!found)
+            throw Error('Pinned release unavailable; restore the original verified release before resuming');
+        }
+      }
+    }
+    verifyRelease(root, hashes);
+    const entry = command === 'handoff' ? 'handoff.mjs' : 'cli.mjs';
+    const forwarded = command === 'handoff' ? args.slice(1) : [...args];
+    for (let j = 0; j < forwarded.length - 1; j++) {
+      if (forwarded[j] === '--project') forwarded[j + 1] = project;
+      else if (['--inputs', '--data', '--key', '--attestation', '--packet'].includes(forwarded[j]))
+        forwarded[j + 1] = path.resolve(process.cwd(), forwarded[j + 1]);
+    }
+    const result = spawnSync(process.execPath, [path.join(root, 'runtime', entry), ...forwarded], {
+      cwd: project,
+      stdio: 'inherit',
+    });
+    if (result.error) throw result.error;
+    process.exitCode = result.status ?? 1;
+    return;
+  }
+  const { command, out } = parse([...args]);
+  if (out.help || command === 'help') {
+    console.log(usage());
+    return;
+  }
+  if (!['init', 'install', 'update', 'doctor', 'recover'].includes(command))
+    throw Error(`Unknown command ${command}\n${usage()}`);
+  if (['init', 'install'].includes(command) && out.scope === 'global' && out.bind && !out.stacks) {
+    const globalLock = path.join(os.homedir(), '.polyforge', 'global.lock.json');
+    noSymlinkParents(globalLock, true);
+    if (exists(globalLock)) {
+      const defaults = read(globalLock);
+      if (Array.isArray(defaults.stacks)) out.stacks = defaults.stacks.join(',');
+      if (!out.harnesses && Array.isArray(defaults.harnesses)) out.harnesses = defaults.harnesses.join(',');
+    }
+  }
+  let interactive = false;
+  if (
+    ['init', 'install'].includes(command) &&
+    (!out.scope || !out.stacks || (out.scope === 'global' && !out.harnesses && process.stdin.isTTY))
+  ) {
+    await prompt(out);
+    interactive = true;
+  }
+  if (out.bind && out.scope !== 'global') throw Error('--bind requires --scope global');
+  if (!['project', 'global'].includes(out.scope))
+    throw Error(`Specify --scope project or --scope global.\n${usage()}`);
+  const home = os.homedir(),
+    project = out.scope === 'project' || out.bind ? resolveProject(out.project) : null,
+    paths = statePaths(out.scope, project, home),
+    lock = paths.lock,
+    transactionBase = paths.base;
+  let base = out.scope === 'project' ? path.join(project, '.agents', 'polyforge') : paths.base;
+  context = { scope: out.scope, root: out.scope === 'project' ? project : home };
+  assertFile(lock);
+  noSymlinkParents(transactionBase, true);
+  if (command === 'recover') {
+    const journal = path.join(transactionBase, 'transaction.json');
+    if (!exists(journal)) throw Error('No unfinished transaction');
+    const guard = path.join(transactionBase, 'install.lock');
+    if (exists(guard))
+      throw Error(`Lock exists: ${guard}. Verify no installer is running and remove it before recovery.`);
+    restore(journal);
+    console.log('Recovered previous files.');
+    return;
+  }
+  const ownerRoot = out.scope === 'project' ? project : home;
+  const old = exists(lock) ? read(lock) : null;
+  if (old) validateState(old, ownerRoot, out.scope);
+  if (out.scope === 'project' && old?.scope === 'global') base = path.join(home, '.polyforge');
+  if (command === 'doctor') {
+    console.log(
+      json({
+        scope: out.scope,
+        lock,
+        installed: !!old,
+        release: old?.release,
+        stacks: old?.stacks,
+        harnesses: old?.harnesses,
+        unfinished: exists(path.join(transactionBase, 'transaction.json')),
+        discovery: 'Not verified',
+      }),
+    );
+    if (old) {
+      checkManaged(old, ownerRoot);
+      verifyRelease(path.join(base, 'releases', old.release), old.hashes);
+      for (const l of old.links || []) {
+        if (l.mode === 'copy') continue;
+        if (
+          !existsLink(l.p) ||
+          !fs.lstatSync(l.p).isSymbolicLink() ||
+          path.resolve(path.dirname(l.p), fs.readlinkSync(l.p)) !== path.resolve(l.target)
+        )
+          throw Error(`Broken or changed harness entry: ${l.p}`);
+      }
+    }
+    return;
+  }
+  if (command === 'update' && !old) throw Error('No installation found; run init first.');
+  if (exists(path.join(transactionBase, 'transaction.json')))
+    throw Error('Unfinished transaction; run doctor and recover first');
+  if (out.rollback) {
+    if (command !== 'update' || !old?.previous) throw Error('No rollback point available');
+    checkManaged(old, ownerRoot);
+    const prev = old.previous;
+    validateState(prev.state, ownerRoot, out.scope);
+    if (prev.release !== prev.state.release || json(prev.hashes) !== json(prev.state.hashes))
+      throw Error('Invalid rollback release');
+    for (const l of prev.links || []) if (l.mode !== 'copy') assertLink(l);
+    verifyRelease(path.join(base, 'releases', prev.release), prev.hashes);
+    if (json(prev.links || []) !== json(prev.state.links || [])) throw Error('Invalid rollback links');
+    for (const [p, data] of Object.entries(prev.files || {})) {
+      if (
+        !prev.state.managed?.[p] ||
+        typeof data !== 'string' ||
+        digest(Buffer.from(data, 'base64')) !== prev.state.managed[p]
+      )
+        throw Error('Invalid rollback file: ' + p);
+    }
+    if (out.check || out['dry-run']) {
+      console.log(json({ scope: out.scope, rollback: prev.release, current: old.release }));
+      return;
+    }
+    const writes = Object.entries(prev.files).map(([p, data]) => ({
+      p: managedPath(ownerRoot, p),
+      data: Buffer.from(data, 'base64'),
+    }));
+    for (const rel of Object.keys(old.managed || {}))
+      if (
+        (/^\.agents[\\/]polyforge[\\/]stacks[\\/]/.test(rel) ||
+          Object.values(projectHarnessPaths).includes(rel.replaceAll('\\', '/'))) &&
+        !prev.state.managed?.[rel]
+      )
+        writes.push({ p: managedPath(ownerRoot, rel), remove: true });
+    writes.push({ p: lock, data: json({ ...prev.state, previous: null }) });
+    for (const l of old.links || [])
+      if (l.mode === 'copy' && !(prev.links || []).some((p) => p.p === l.p))
+        writes.push({ p: l.target, remove: true });
+    transaction(transactionBase, writes, [
+      ...(old.links || [])
+        .filter((l) => l.mode !== 'copy' && !(prev.links || []).some((p) => p.p === l.p))
+        .map((l) => ({ ...l, remove: true })),
+      ...(prev.links || []).filter((l) => l.mode !== 'copy'),
+    ]);
+    console.log(`Rolled back to ${prev.release}`);
+    return;
+  }
+  const catalog = read(path.join(source, 'dist', 'portable', 'manifest.json'));
+  const available = Object.keys(catalog.stacks || {}).filter((s) => /^[a-z0-9-]+$/.test(s));
+  const stacks = [...new Set((out.stacks ? list(out.stacks) : old?.stacks || []).map(normalize))];
+  if (!stacks.length || stacks.some((s) => !available.includes(s)))
+    throw Error('Choose at least one valid stack: ' + available.join(', '));
+  const harnesses = out.harnesses ? list(out.harnesses) : old?.harnesses || [];
+  if (harnesses.some((h) => !harnessPaths[h])) throw Error('Unknown harness');
+  if (out.scope === 'global' && !harnesses.length) throw Error('Global installation requires --harnesses');
+  if (old) checkManaged(old, ownerRoot);
+  const b = bundle(stacks);
+  if (out.to && out.to !== b.id) throw Error(`Requested release is unavailable in this package: ${out.to}`);
+  if (out.stack && !stacks.includes(normalize(out.stack))) throw Error('Requested stack is not installed');
+  if (out.stack && b.id !== old.release)
+    throw Error(
+      'Single-stack update is unavailable because this bundle is versioned as a unit; update the full selected combination.',
+    );
+  const target = path.join(base, 'releases', b.id);
+  const plan = {
+    scope: out.scope,
+    project,
+    release: b.id,
+    stacks,
+    harnesses,
+    previous: old?.release || null,
+    retains: 'Knowledge, active runs, old releases and user files',
+    discovery: 'Entries written; client discovery not verified',
+  };
+  if (out.check || out['dry-run']) {
+    console.log(json(plan));
+    return;
+  }
+  if (interactive) {
+    console.log(json(plan));
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      const answer = (await rl.question('Apply this plan? [y/N] ')).trim().toLowerCase();
+      if (!['y', 'yes'].includes(answer)) {
+        console.log('Cancelled.');
+        return;
+      }
+    } finally {
+      rl.close();
+    }
+  }
+  if (
+    old &&
+    !out.bind &&
+    old.release === b.id &&
+    JSON.stringify(old.stacks) === JSON.stringify(stacks) &&
+    JSON.stringify(old.harnesses) === JSON.stringify(harnesses) &&
+    (!out['link-mode'] || out['link-mode'] === (old.linkMode || 'symlink'))
+  ) {
+    verifyRelease(target, old.hashes);
+    console.log(json({ ...plan, status: 'unchanged' }));
+    return;
+  }
+  release(base, b);
+  const managed = out.scope === 'global' ? { ...(old?.managed || {}) } : {},
+    writes = [],
+    links = [];
+  const linkMode = out['link-mode'] || old?.linkMode || 'symlink';
+  if (!['symlink', 'copy'].includes(linkMode)) throw Error('Use --link-mode symlink or copy');
+  if (old?.linkMode && old.linkMode !== linkMode)
+    throw Error(
+      'Changing link mode is not supported in place; preserve and remove owned entries before reinstalling.',
+    );
+  const add = (p, data) => {
+    writes.push({ p, data });
+    managed[relativePath(ownerRoot, p)] = digest(Buffer.from(data));
+  };
+  if (out.scope === 'project') {
+    const skillPath = path.join(project, '.agents', 'skills', 'polyforge', 'SKILL.md');
+    const index = path.join(project, '.agents', 'polyforge', 'index.md');
+    const config = path.join(project, '.agents', 'polyforge', 'project.json');
+    const agents = path.join(project, 'AGENTS.md');
+    for (const p of [skillPath, index, config])
+      if (exists(p) && !old?.managed?.[relativePath(ownerRoot, p)])
+        throw Error(`Existing file is not managed by PolyForge: ${p}`);
+    add(skillPath, skill);
+    add(
+      index,
+      `# PolyForge project\n\nStacks: ${stacks.join(', ')}\n\nRelease: ${b.id}\n\nRun the installed CLI with \`node ${base === path.join(project, '.agents', 'polyforge') ? '.agents/polyforge' : '~/.polyforge'}/releases/${b.id}/bin/polyforge.mjs\`. Use this dispatcher for every workflow command so pinned runs retain their release. Run from the project root. If this release is missing, restore it from the matching package; do not use a different version silently.\n\nRead .agents/polyforge/stacks/ for selected workflows, skills, templates and tools. Only migrated workflows are supported; consult the portable stack manifests for coverage. Paperclip assignments stay in their host ledger.\n`,
+    );
+    add(
+      config,
+      json({
+        stacks,
+        knowledge: { intents: 'knowledge/intents', contracts: 'knowledge/contracts' },
+        overrides: '.agents/polyforge/overrides',
+      }),
+    );
+    const relRelease =
+      base === path.join(project, '.agents', 'polyforge') ? '.agents/polyforge' : '~/.polyforge';
+    for (const stack of stacks) {
+      const p = path.join(project, '.agents', 'polyforge', 'stacks', stack + '.md');
+      if (exists(p) && !old?.managed?.[relativePath(ownerRoot, p)])
+        throw Error('Existing stack guide is not managed: ' + p);
+      add(
+        p,
+        '# ' +
+          stack +
+          '\n\nRead ' +
+          relRelease +
+          '/releases/' +
+          b.id +
+          '/dist/portable/' +
+          stack +
+          '/README.md. Its workflows, skills, roles, policies, templates and tools are in sibling directories. Use bin/polyforge.mjs for commands.\n',
+      );
+    }
+    for (const rel of Object.keys(old?.managed || {}))
+      if (
+        /^\.agents[\\/]polyforge[\\/]stacks[\\/]/.test(rel) &&
+        !stacks.some((stack) => rel.replaceAll('\\', '/') === '.agents/polyforge/stacks/' + stack + '.md')
+      )
+        writes.push({ p: managedPath(ownerRoot, rel), remove: true });
+    for (const harness of harnesses) {
+      if (harness === 'codex') continue;
+      const rel = projectHarnessPaths[harness];
+      if (!rel) throw Error('Unsupported project harness: ' + harness);
+      const p = path.join(project, rel);
+      if (exists(p) && !old?.managed?.[relativePath(ownerRoot, p)])
+        throw Error('Existing project harness entry is not managed: ' + p);
+      const body =
+        harness === 'gemini'
+          ? 'description = "Use PolyForge"\nprompt = ' +
+            JSON.stringify(skill + '\nArguments: {{args}}') +
+            '\n'
+          : harness === 'opencode'
+            ? '---\ndescription: Use PolyForge\n---\n' + skill + '\nArguments: $ARGUMENTS\n'
+            : skill;
+      add(p, body);
+    }
+    for (const [harness, rel] of Object.entries(projectHarnessPaths))
+      if (!harnesses.includes(harness) && old?.managed?.[relativePath(ownerRoot, path.join(project, rel))])
+        writes.push({ p: path.join(project, rel), remove: true });
+    const localIgnore = path.join(project, '.polyforge', 'local', '.gitignore');
+    if (!exists(localIgnore)) add(localIgnore, '*\n!.gitignore\n');
+    else if (
+      !old?.managed?.[relativePath(ownerRoot, localIgnore)] &&
+      fs.readFileSync(localIgnore, 'utf8').trim() !== '*\n!.gitignore'
+    )
+      throw Error('Existing local .gitignore does not ignore runtime files');
+    else if (old?.managed?.[relativePath(ownerRoot, localIgnore)]) add(localIgnore, '*\n!.gitignore\n');
+    const original = exists(agents) ? fs.readFileSync(agents, 'utf8') : '';
+    const currentBlock = original.includes(markerStart)
+      ? original.slice(original.indexOf(markerStart), original.indexOf(markerEnd) + markerEnd.length)
+      : null;
+    if (
+      (currentBlock && (!old?.agentsBlockHash || digest(currentBlock) !== old.agentsBlockHash)) ||
+      (!currentBlock && old?.agentsBlockHash)
+    )
+      throw Error('PolyForge block in AGENTS.md is not owned or was modified');
+    writes.push({ p: agents, data: block(original) });
+    for (const d of [
+      'docs',
+      'knowledge/intents',
+      'knowledge/contract',
+      'knowledge/contracts',
+      '.agents/polyforge/overrides',
+    ])
+      mkdir(path.join(project, d));
+  } else {
+    for (const h of harnesses) {
+      const [relative, type] = harnessPaths[h];
+      const entry = path.join(base, 'entries', h, type === 'dir' ? 'SKILL.md' : path.basename(relative));
+      const body =
+        type === 'dir'
+          ? skill
+          : h === 'gemini'
+            ? 'description = "Use PolyForge"\nprompt = ' +
+              JSON.stringify(skill + '\nArguments: {{args}}') +
+              '\n'
+            : '---\ndescription: Use PolyForge\n---\n' + skill + '\nArguments: $ARGUMENTS\n';
+      if (exists(entry) && !old?.managed?.[relativePath(ownerRoot, entry)])
+        throw Error(`Existing entry is not managed by PolyForge: ${entry}`);
+      add(entry, body);
+      const destination = path.join(home, relative);
+      if (linkMode === 'copy') {
+        const destFile = type === 'dir' ? path.join(destination, 'SKILL.md') : destination;
+        if (existsLink(destination) && !old?.links?.some((l) => l.p === destination && l.mode === 'copy'))
+          throw Error(`Harness entry conflict: ${destination}`);
+        add(destFile, body);
+        links.push({ p: destination, target: destFile, type, mode: 'copy' });
+      } else links.push({ p: destination, target: type === 'dir' ? path.dirname(entry) : entry, type });
+    }
+  }
+  if (out.scope === 'global')
+    for (const l of old?.links || [])
+      if (!links.some((n) => n.p === l.p)) {
+        if (l.mode === 'copy') {
+          writes.push({ p: l.target, remove: true });
+          delete managed[relativePath(ownerRoot, l.target)];
+        } else links.push({ ...l, remove: true });
+      }
+  const prior = old
+    ? {
+        release: old.release,
+        hashes: old.hashes,
+        state: { ...old, previous: null },
+        files: Object.fromEntries(
+          Object.keys(old.managed || {})
+            .filter((p) => exists(managedPath(ownerRoot, p)))
+            .map((p) => [p, fs.readFileSync(managedPath(ownerRoot, p)).toString('base64')]),
+        ),
+        links: old.links || [],
+      }
+    : null;
+  const agentWrite = writes.find((x) => x.p === path.join(project || '', 'AGENTS.md'));
+  const agentBlock = agentWrite?.data.slice(
+    agentWrite.data.indexOf(markerStart),
+    agentWrite.data.indexOf(markerEnd) + markerEnd.length,
+  );
+  const state = {
+    format: 1,
+    scope: out.scope === 'project' && old?.scope === 'global' ? 'global' : out.scope,
+    linkMode: out.scope === 'global' ? linkMode : undefined,
+    release: b.id,
+    stacks,
+    harnesses,
+    hashes: b.hashes,
+    managed,
+    links: links.filter((l) => !l.remove),
+    agentsBlockHash: agentBlock ? digest(agentBlock) : null,
+    previous: prior,
+  };
+  writes.push({ p: lock, data: json(state) });
+  transaction(
+    transactionBase,
+    writes,
+    links.filter((l) => l.mode !== 'copy'),
+  );
+  console.log(json({ ...plan, status: old?.release === b.id ? 'unchanged release' : 'installed' }));
+  if (out.bind) {
+    const pp = statePaths('project', project, home);
+    context = { scope: 'project', root: project };
+    assertFile(pp.lock);
+    const oldProject = exists(pp.lock) ? read(pp.lock) : null;
+    if (oldProject) throw Error('Project is already initialized; its lock was preserved.');
+    const skillPath = path.join(project, '.agents', 'skills', 'polyforge', 'SKILL.md'),
+      index = path.join(project, '.agents', 'polyforge', 'index.md'),
+      config = path.join(project, '.agents', 'polyforge', 'project.json'),
+      agents = path.join(project, 'AGENTS.md');
+    for (const p of [skillPath, index, config])
+      if (exists(p)) throw Error('Existing file is not managed by PolyForge: ' + p);
+    const original = exists(agents) ? fs.readFileSync(agents, 'utf8') : '';
+    if (original.includes(markerStart) || original.includes(markerEnd))
+      throw Error('Existing PolyForge block is not owned by this installation');
+    const agentText = block(original),
+      agentBlock = agentText.slice(
+        agentText.indexOf(markerStart),
+        agentText.indexOf(markerEnd) + markerEnd.length,
+      );
+    const indexText =
+      '# PolyForge project\n\nStacks: ' +
+      stacks.join(', ') +
+      '\n\nGlobal release: ' +
+      b.id +
+      '\n\nRestore this exact release to the user global cache if missing. It is not silently replaced by the global default. Run the CLI at ~/.polyforge/releases/' +
+      b.id +
+      '/bin/polyforge.mjs from the project root.\n';
+    const configText = json({
+      stacks,
+      knowledge: { intents: 'knowledge/intents', contracts: 'knowledge/contracts' },
+      overrides: '.agents/polyforge/overrides',
+    });
+    const files = [
+      { p: skillPath, data: skill },
+      { p: index, data: indexText },
+      { p: config, data: configText },
+    ];
+    for (const stack of stacks) {
+      const p = path.join(project, '.agents', 'polyforge', 'stacks', stack + '.md');
+      if (exists(p)) throw Error('Existing stack guide is not managed: ' + p);
+      files.push({
+        p,
+        data:
+          '# ' +
+          stack +
+          '\n\nRead ~/.polyforge/releases/' +
+          b.id +
+          '/dist/portable/' +
+          stack +
+          '/README.md and its workflows, skills, roles, policies, templates and tools. Use bin/polyforge.mjs for commands.\n',
+      });
+    }
+    const localIgnore = path.join(project, '.polyforge', 'local', '.gitignore');
+    if (!exists(localIgnore)) files.push({ p: localIgnore, data: '*\n!.gitignore\n' });
+    else if (fs.readFileSync(localIgnore, 'utf8').trim() !== '*\n!.gitignore')
+      throw Error('Existing local .gitignore does not ignore runtime files');
+    const ownedFiles = [...files];
+    files.push({ p: agents, data: agentText });
+    const projectState = {
+      format: 1,
+      scope: 'global',
+      release: b.id,
+      stacks,
+      harnesses: [],
+      hashes: b.hashes,
+      managed: Object.fromEntries(
+        ownedFiles.map((x) => [relativePath(project, x.p), digest(Buffer.from(x.data))]),
+      ),
+      links: [],
+      agentsBlockHash: digest(agentBlock),
+      previous: null,
+    };
+    for (const d of [
+      'docs',
+      'knowledge/intents',
+      'knowledge/contract',
+      'knowledge/contracts',
+      '.agents/polyforge/overrides',
+    ])
+      mkdir(path.join(project, d));
+    files.push({ p: pp.lock, data: json(projectState) });
+    transaction(pp.base, files);
+    console.log('Bound project to global release ' + b.id);
+  }
+}
