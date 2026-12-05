@@ -2,7 +2,7 @@
 
 ## Work
 
-Compare proposed work with the current product decision and the best alternative, including keeping the existing behavior. Combine related signals without losing their sources. Record a human priority override and its effect on other commitments. At council disposition follow the three recorded findings. Return blocked drafts to PM and forward cleared revisions to EGM. For a disagreement with CTO + CAIO, preserve both positions and their evidence, seek a revised position from each side, and take unresolved differences to the human owner.
+Compare proposed work with the current product decision and the best alternative, including keeping the existing behavior. Combine related signals without losing their sources. Record a human priority override and its effect on other commitments. At council disposition follow the three recorded findings. Return blocked drafts to PM and forward cleared revisions to EGM. For a disagreement with Chief Technology Officer, preserve both positions and their evidence, seek a revised position from each side, and take unresolved differences to the human owner.
 
 Before running tests, verification, mobile apps or third-party code (including dependency installs), follow the bundled [`sandboxed-execution`](../../skills/sandboxed-execution.md) skill.
 

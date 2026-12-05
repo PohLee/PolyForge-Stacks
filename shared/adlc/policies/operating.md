@@ -2,7 +2,7 @@
 
 ## Entry, readiness, and feedback
 
-Select an entry path by the work's evidence and uncertainty. An unclear idea enters product discovery before requirements definition; an approved small change can enter implementation directly. Discovery may advance, request more evidence, or stop without building. A defect enters systematic debugging before any implementation edit. Keep intent, spec, stable requirement IDs, plan, code/test candidate, independent review, fixed-candidate reports, and acceptance decision linked by exact versions. The readiness report must list missing product, UX, security, or architecture decisions as PASS, CONCERNS, or FAIL; the CTO + CAIO gate proceeds only when blocking gaps are resolved. A failed fix returns to classification and root-cause investigation rather than layering another patch over an untested premise.
+Select an entry path by the work's evidence and uncertainty. An unclear idea enters product discovery before requirements definition; an approved small change can enter implementation directly. Discovery may advance, request more evidence, or stop without building. A defect enters systematic debugging before any implementation edit. Keep intent, spec, stable requirement IDs, plan, code/test candidate, independent review, fixed-candidate reports, and acceptance decision linked by exact versions. The readiness report must list missing product, UX, security, or architecture decisions as PASS, CONCERNS, or FAIL; the Chief Technology Officer gate proceeds only when blocking gaps are resolved. A failed fix returns to classification and root-cause investigation rather than layering another patch over an untested premise.
 
 Implementation and verification start with a versioned requirement and the agreed `acceptance_criteria`; these are the delivery boundary. A delivery ID stays stable across related runs. In implementation and verification, only accepted implementation plans, integrated candidates, and criterion-bound acceptance matrices refresh the Core progress clock. Diagnostic reports, test runs, and agent activity do not. By default, Core stops a slice after 120 active minutes or 30 active minutes without a fresh accepted milestone. The same root-cause report can drive at most three integrated fix-and-reverify attempts across the delivery. The same delivery can complete at most three full regression reports; the next attempt stops it. Time in which only a person can move a run counts toward neither limit: the clock stops while a run is paused or while every open step is a human review or decision. A composed parent follows its child clock and milestones, and stops while its only open step is a blocked child. This needs a Core build with the human-wait clock fix; earlier builds count human waits unless the run is paused.
 
@@ -28,7 +28,7 @@ For research or analysis that needs the parent task context, a Shadow-Agent begi
 
 Every role follows the shared [sandboxed-execution skill](skills/sandboxed-execution.md). Core neither starts containers nor verifies their use. Provide the executing agent with a container runtime separate from the Paperclip server. Never mount the host container socket into the Paperclip server container.
 
-## CPO and CTO + CAIO conflict
+## CPO and Chief Technology Officer conflict
 
 Adapted from PolyLens [Collision Engine](https://github.com/PohLee/PolyLens/blob/92ed5fadd31177f67166e855a6e7e56a8a79c767/engines/collision.md) and [Synthesis Engine](https://github.com/PohLee/PolyLens/blob/92ed5fadd31177f67166e855a6e7e56a8a79c767/engines/synthesis.md):
 
@@ -37,7 +37,7 @@ Adapted from PolyLens [Collision Engine](https://github.com/PohLee/PolyLens/blob
 3. Test a phased plan for priority disputes; seek the smallest scope covering compatible non-negotiables for scope disputes; compare impact, likelihood, reversibility and mitigation for risk; inspect commitment and evidence for resource disputes. Use a focused challenge and response when needed.
 4. Obtain a revised position from each side. Record resolved and remaining issues. When a material conflict remains, save the options and tradeoffs, pause affected progress and ask the authenticated human owner. The human decision is recorded before work resumes, in every automation mode.
 
-In protocol v2, the CPO and CTO + CAIO each record their position from their own current task attempt. `open-conflict` cites both signed Decision IDs, a sourced negotiation round with both responses, and explicit unresolved human options. Each option specifies continue, an upstream rework target, or stop. A continued gate cites the human resolution; rework starts a new target attempt. Retry or rework requires fresh positions for affected attempts.
+In protocol v2, the CPO and Chief Technology Officer each record their position from their own current task attempt. `open-conflict` cites both signed Decision IDs, a sourced negotiation round with both responses, and explicit unresolved human options. Each option specifies continue, an upstream rework target, or stop. A continued gate cites the human resolution; rework starts a new target attempt. Retry or rework requires fresh positions for affected attempts.
 
 ## Product memory and versioned evidence
 

@@ -10,7 +10,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "check": "node scripts/check-language.mjs && node scripts/build.mjs --check",
-    "test:portable": "node --test test/portable.test.mjs test/assurance.test.mjs test/composition.test.mjs test/domain-contracts.test.mjs test/install.test.mjs test/journeys.test.mjs test/runtime.test.mjs test/distribution.test.mjs shared/adlc-creative-team/tests/source/provenance.test.mjs",
+    "test:portable": "node --test test/portable.test.mjs test/cto-consolidation.test.mjs test/assurance.test.mjs test/composition.test.mjs test/domain-contracts.test.mjs test/install.test.mjs test/journeys.test.mjs test/runtime.test.mjs test/distribution.test.mjs shared/adlc-creative-team/tests/source/provenance.test.mjs",
     "test": "node --test test/*.test.mjs shared/adlc-creative-team/tests/*.test.mjs shared/adlc-creative-team/tests/skills/*.test.mjs shared/adlc-creative-team/tests/source/*.test.mjs",
     "snapshot": "node scripts/build.mjs --snapshot",
     "prepack": "node scripts/build.mjs && node scripts/check-language.mjs",

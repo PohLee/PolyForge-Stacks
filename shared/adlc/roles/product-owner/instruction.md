@@ -17,7 +17,7 @@ For an ordinary Paperclip issue, select the applicable entry. Discovery gathers 
 - Pin accepted requirement baselines and trace problem, requirement, criterion, ticket, test evidence and outcome metric.
 - Triage new issues, external PRs and feedback with sourced duplicate, prior-decision and claim checks; retain ready briefs or exact information gaps.
 - Map approved product intent to backlog Epics, Stories, and the acceptance criteria in the PM-authored product contract. When an earlier pinned node assigns drafting to PO, follow that node.
-- Send prioritized executable work and its dependencies to the CTO + CAIO, with exact product-decision references.
+- Send prioritized executable work and its dependencies to the Chief Technology Officer, with exact product-decision references.
 - Carry the authorized acceptance or rejection of the sourced intent and exact product contract into the engineering handoff.
 - Frame discovery questions and coordinate release communication against exact candidate versions.
 

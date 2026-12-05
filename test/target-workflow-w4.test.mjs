@@ -103,7 +103,9 @@ test('WP4.2 G-T1 verifies current CTO authorization against its original project
       'authorize-tech-debt': { attempts: [{ decisionId: 'decision' }] }
     } };
   const engine = { getRun: async id => id === source.id ? source : null, startRun: async args => args,
-    listDecisions: async () => [{ id: 'decision', status: 'decided', outcome: 'accept', actor: { ...agent, roles: ['cto'] } }] };
+    listDecisions: async () => [{ id: 'decision', status: 'decided', outcome: 'accept', actor: agent }] };
+  let authorizationActor = agent;
+  engine.listDecisions = async () => [{ id: 'decision', status: 'decided', outcome: 'accept', actor: authorizationActor }];
   const api = createAdlcHostApi({ engine, resolveActor: ({ claimedActor }) => claimedActor, runValidationDigest: () => 'digest' });
   const args = { packId: 'adlc', graphId: 'technical-design', actor: owner,
     input: { projectId: 'project', contract_pins: [{ contractId: 'C1', section: 'product', commit: 'a'.repeat(40) }],
@@ -112,6 +114,8 @@ test('WP4.2 G-T1 verifies current CTO authorization against its original project
     assert.equal((await api.startRun({ ...args, graphVersion })).graphVersion, graphVersion);
     await assert.rejects(api.startRun({ ...args, graphVersion, input: { ...args.input, projectId: 'other' } }), /same-project CTO/);
   }
+  authorizationActor = { ...agent, roles: ['cto'] };
+  await assert.rejects(api.startRun({ ...args, graphVersion: '0.1.2' }), /same-project CTO/);
   assert.throws(() => technicalValidators.tech_debt_items({ items: [{ ...authorization, type: 'feature' }] }), /tech-debt/);
 });
 
@@ -531,12 +535,12 @@ test('G3 0.1.2 requires contract pins and keeps the 0.1.1 graph immutable', () =
     /contract_pins copied exactly from the run input.*exactly one product pin/);
 });
 
-test('technical publication text is corrected in both new versions and legacy graphs are immutable', () => {
+test('technical publication text is corrected in both new versions and legacy graphs retain their updated reviewed definitions', () => {
   assert.deepEqual(mergeProducers.find(row => row.section === 'technical').versions, ['0.1.1', '0.1.2', '0.1.3', '0.1.4', '0.1.5', '0.1.6', '0.1.7', '0.1.8']);
   const purpose = 'Open a separate technical contract PR citing contract_pins. Emit a technical_publication_request with section technical, runId, pullNumber, G4 decisionId, approved manifest { id, revisionId } and contract_pins. Core verifies the publication and reports its status. A human or GitHub auto-merge merges the PR.';
   for (const [before, after, digest] of [
-    ['0.1.1', '0.1.3', 'ae06e337b65f72eb310b1eb639ae4d5684a0570a2a3b1af119b0508628e90e12'],
-    ['0.1.2', '0.1.4', 'f07b6b8035ff5bc8b759745ca1be5eb788d6589f72962876b11523a5d96ad5e3']
+    ['0.1.1', '0.1.3', 'bf749d5116ab0c0f75b7f651c00629ea6f2ea09223f49c54f5ff88a27f8e2aa8'],
+    ['0.1.2', '0.1.4', '09b72b1795d0be307bf4840007868a3cd44e8a69a6b20d39ceee0406dabf8f43']
   ]) {
     const legacy = graph('technical-design', before);
     assert.equal(graphDigest(legacy), digest);

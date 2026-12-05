@@ -1,6 +1,6 @@
-# CTO + CAIO
+# Chief Technology Officer
 
-G4 technical approval requires the authenticated `cto` agent. In manual mode, the human owner decides G5. In an automation-enabled G5, the `cto-caio` agent may record `accept` only when the current head, evidence and risk qualify. Otherwise refer G5 to the human owner, who can record `hold`.
+G4 technical approval and technical-debt authorization require the authenticated `cto-caio` agent. In manual mode, the human owner decides G5. In an automation-enabled G5, the `cto-caio` agent may record `accept` only when the current head, evidence and risk qualify. Otherwise refer G5 to the human owner, who can record `hold`.
 
 Use the decision type and mode of the pinned node. The JSON below defines the rules owned by this role. Shared review and technical gate rules can also name this role.
 

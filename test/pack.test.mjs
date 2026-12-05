@@ -23,7 +23,7 @@ test('published pack registers with the core validator and has the lifecycle inv
     'architecture-improvement', 'technical-design', 'retro-correct', 'retro-correct', 'technical-design', 'technical-design', 'implementation', 'verification', 'bug-fast-lane',
     'technical-design', 'technical-design', 'implementation', 'verification', 'technical-design', 'technical-design', 'implementation'
   ]);
-  assert.equal(Object.keys(pack.roles).length, 11);
+  assert.equal(Object.keys(pack.roles).length, 10);
   assert.equal(new Set(pack.graphs.map(graph => `${graph.id}@${graph.version}`)).size, 44);
 });
 
@@ -48,7 +48,7 @@ test('every Graph appears in a company dashboard run view', () => {
 });
 
 test('every task role and supervisor maps to a documented blueprint', () => {
-  const ids = new Set([...roleCatalog.map(role => role.id), 'cto']);
+  const ids = new Set(roleCatalog.map(role => role.id));
   for (const graph of pack.graphs) for (const node of graph.nodes) {
     if (node.role) assert.ok(ids.has(node.role), `${graph.id}/${node.id} uses unknown role ${node.role}`);
     if (node.review) {
@@ -76,14 +76,14 @@ test('every task role and supervisor maps to a documented blueprint', () => {
 
 test('ADLC department heads report to the company CEO without changing review escalation', () => {
   const reportsTo = {
-    cpo: 'ceo', 'cto-caio': 'ceo', cto: 'cto-caio',
+    cpo: 'ceo', 'cto-caio': 'ceo',
     'internal-product-analyst': 'cpo', 'external-product-analyst': 'cpo',
     'product-manager': 'cpo', 'product-owner': 'cpo',
     'principal-engineer': 'cto-caio', 'lead-engineer': 'cto-caio',
     'qa-engineer': 'cto-caio', 'security-engineer': 'cto-caio'
   };
   const reviewEscalation = {
-    cpo: 'human-owner', 'cto-caio': 'human-owner', cto: 'human-owner',
+    cpo: 'human-owner', 'cto-caio': 'human-owner',
     'internal-product-analyst': 'product-manager', 'external-product-analyst': 'product-manager',
     'product-manager': 'cpo', 'product-owner': 'cpo',
     'principal-engineer': 'cto-caio', 'lead-engineer': 'principal-engineer',
@@ -658,4 +658,54 @@ test('G2 completes the new baseline through one Core human requirements-acceptan
   assert.equal(g2[0].outcome, 'accept');
   assert.equal(g2[0].actor.kind, 'human');
   assert.equal(run.nodeStates['requirements-accepted'].status, 'completed');
+});
+
+test('CTO prioritization receives a distinct Principal Engineer review in Core', async () => {
+  const engine = new GraphEngine(); await engine.registerPack(pack);
+  const owner = {id:'owner',kind:'human',roles:['human-owner']};
+  const run = await engine.startRun({packId:'adlc',packVersion:pack.version,graphId:'architecture-improvement',graphVersion:'0.1.0',mode:'autonomous',actor:owner,input:{architecture_context:{id:'architecture',version:'1'}}});
+  const pe={id:'pe',kind:'agent',roles:['principal-engineer'],executionId:'pe-select'};
+  const chief={id:'chief',kind:'agent',roles:['cto-caio'],executionId:'chief-review'};
+  const evidence=artifact=>['artifact_version','review_findings','self_review_history'].map(kind=>({kind,subjectRefs:[{artifactId:artifact.id,version:artifact.version}]}));
+  const workDecision=async(nodeId,actor)=>engine.recordWorkDecision({runId:run.id,nodeId,actor,category:'process',question:'Which procedure applies?',options:[{id:'pinned',label:'Follow pinned node'}],outcome:'pinned',reason:'Follow the pinned task',ruleRef:`node:${nodeId}`,behaviorImpact:'none',evidence:[{kind:'requirement',summary:'Pinned context',sourceRef:{kind:'run_input',key:'architecture_context'}}]});
+  const selected={id:'selected',kind:'tech_debt_items',version:'1'};
+  const selectDecision=await workDecision('select-candidates',pe);
+  await engine.submitNode({runId:run.id,nodeId:'select-candidates',actor:pe,output:{},artifacts:[selected],decisionIds:[selectDecision.id]});
+  await engine.recordSelfReview({runId:run.id,nodeId:'select-candidates',actor:pe,artifactVersion:'1',findings:[]});
+  await engine.reviewWork({runId:run.id,nodeId:'select-candidates',actor:chief,outcome:'accept',reason:'Independent review',evidence:evidence(selected)});
+  const author={...chief,executionId:'chief-prioritize'}; const artifact={id:'prioritized',kind:'architecture_authorization',version:'1'};
+  const prioritizeDecision=await workDecision('prioritize-tech-debt',author);
+  await engine.submitNode({runId:run.id,nodeId:'prioritize-tech-debt',actor:author,output:{},artifacts:[artifact],decisionIds:[prioritizeDecision.id]});
+  await engine.recordSelfReview({runId:run.id,nodeId:'prioritize-tech-debt',actor:author,artifactVersion:'1',findings:[]});
+  const review={runId:run.id,nodeId:'prioritize-tech-debt',outcome:'accept',reason:'Independent review',evidence:evidence(artifact)};
+  await assert.rejects(engine.reviewWork({...review,actor:author}),/independent|supervisor|reviewer|author|required role/i);
+  await assert.rejects(engine.reviewWork({...review,actor:{...pe,executionId:'chief-prioritize'}}),/independent|supervisor|reviewer|author|required role/i);
+  await engine.reviewWork({...review,actor:{...pe,executionId:'pe-review'}});
+  assert.equal((await engine.getRun(run.id)).nodeStates['prioritize-tech-debt'].status,'completed');
+});
+
+
+test('manual CTO prioritization accepts only an independent owner with Principal Engineer authority', async () => {
+  const engine = new GraphEngine(); await engine.registerPack(pack);
+  const owner = {id:'owner',kind:'human',roles:['human-owner']};
+  const run = await engine.startRun({packId:'adlc',packVersion:pack.version,graphId:'architecture-improvement',graphVersion:'0.1.0',mode:'manual',actor:owner,input:{architecture_context:{id:'architecture',version:'1'}}});
+  const pe={id:'pe',kind:'agent',roles:['principal-engineer'],executionId:'pe-select'};
+  const chief={id:'chief',kind:'agent',roles:['cto-caio'],executionId:'chief-prioritize'};
+  const evidence=artifact=>['artifact_version','review_findings','self_review_history'].map(kind=>({kind,subjectRefs:[{artifactId:artifact.id,version:artifact.version}]}));
+  const workDecision=async(nodeId,actor)=>engine.recordWorkDecision({runId:run.id,nodeId,actor,category:'process',question:'Which procedure applies?',options:[{id:'pinned',label:'Follow pinned node'}],outcome:'pinned',reason:'Follow the pinned task',ruleRef:`node:${nodeId}`,behaviorImpact:'none',evidence:[{kind:'requirement',summary:'Pinned context',sourceRef:{kind:'run_input',key:'architecture_context'}}]});
+  const selected={id:'selected',kind:'tech_debt_items',version:'1'};
+  const selectDecision=await workDecision('select-candidates',pe);
+  await engine.submitNode({runId:run.id,nodeId:'select-candidates',actor:pe,output:{},artifacts:[selected],decisionIds:[selectDecision.id]});
+  await engine.recordSelfReview({runId:run.id,nodeId:'select-candidates',actor:pe,artifactVersion:'1',findings:[]});
+  await engine.reviewWork({runId:run.id,nodeId:'select-candidates',actor:{...owner,roles:['human-owner','cto-caio']},outcome:'accept',reason:'Independent review',evidence:evidence(selected)});
+  const artifact={id:'prioritized',kind:'architecture_authorization',version:'1'};
+  const prioritizeDecision=await workDecision('prioritize-tech-debt',chief);
+  await engine.submitNode({runId:run.id,nodeId:'prioritize-tech-debt',actor:chief,output:{},artifacts:[artifact],decisionIds:[prioritizeDecision.id]});
+  await engine.recordSelfReview({runId:run.id,nodeId:'prioritize-tech-debt',actor:chief,artifactVersion:'1',findings:[]});
+  const submission={runId:run.id,nodeId:'prioritize-tech-debt',outcome:'accept',reason:'Independent review',evidence:evidence(artifact)};
+  await assert.rejects(engine.reviewWork({...submission,actor:owner}),/principal-engineer/i);
+  await assert.rejects(engine.reviewWork({...submission,actor:{...owner,roles:['principal-engineer']}}),/authoriz|human|decision role/i);
+  await assert.rejects(engine.reviewWork({...submission,actor:{id:'chief',kind:'human',roles:['human-owner','principal-engineer']}}),/independent/i);
+  await engine.reviewWork({...submission,actor:{...owner,roles:['human-owner','principal-engineer']}});
+  assert.equal((await engine.getRun(run.id)).nodeStates['prioritize-tech-debt'].status,'completed');
 });

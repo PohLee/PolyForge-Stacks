@@ -26,7 +26,7 @@ test('W3 versions declare contract pins and preserve legacy pins', () => {
 
 test('WP3.1 G4 binds the technical approval manifest and offers all clarification outcomes', () => {
   const g4 = node('technical-design', 'g4');
-  assert.equal(g4.role, 'cto');
+  assert.equal(g4.role, 'cto-caio');
   assert.equal(g4.decisionType, 'technical-contract-approval');
   assert.deepEqual(g4.candidateKinds, ['technical_approval_manifest']);
   assert.deepEqual(node('technical-design', 'clarification').outcomes, ['accepted', 'rejected', 'timed-out', 'superseded']);

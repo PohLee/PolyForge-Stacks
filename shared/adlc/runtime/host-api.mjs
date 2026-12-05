@@ -214,7 +214,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
         if (outcome === 'pass') equal(read('comprehension-review', 'implementation_egm')?.passed, true);
         break;
       case 'authorize-tech-debt':
-        if (actor.kind !== 'agent' || !actor.roles.includes('cto')) throw new Error('Architecture authorization requires the CTO');
+        if (actor.kind !== 'agent' || !actor.roles.includes('cto-caio')) throw new Error('Architecture authorization requires the CTO');
         break;
       case 'retro-route': {
         const corrections = required('write-retro-report', 'retro_report').corrections;
@@ -230,7 +230,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
         }
         break;
       case 'g4':
-        if (outcome === 'accept' && (actor.kind !== 'agent' || !actor.roles.includes('cto'))) throw new Error('G4 requires the CTO');
+        if (outcome === 'accept' && (actor.kind !== 'agent' || !actor.roles.includes('cto-caio'))) throw new Error('G4 requires the CTO');
         break;
       case 'g5': {
         const humanOwner = actor.kind === 'human' && actor.roles.includes('human-owner');
@@ -665,7 +665,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
         const decision = decisions.find(row => row.id === authorized.decisionId);
         if (source?.packId !== 'adlc' || !improvement(source) || !sameProject(source.input, args.input) ||
           !current || !decision || decision.status !== 'decided' || decision.outcome !== 'accept' ||
-          decision.actor?.kind !== 'agent' || !decision.actor.roles.includes('cto') ||
+          decision.actor?.kind !== 'agent' || !decision.actor.roles.includes('cto-caio') ||
           source.nodeStates['authorize-tech-debt']?.attempts.at(-1)?.decisionId !== decision.id ||
           decisions.some(row => row.supersedes === decision.id) ||
           stableJson({ ...current, runId: source.id, decisionId: decision.id }) !== stableJson(authorized)) {

@@ -33,14 +33,14 @@ function harness(graphId, version, input) {
   return { run, api: createAdlcHostApi({ engine, resolveActor: ({ claimedActor }) => claimedActor, runValidationDigest: () => 'digest' }) };
 }
 
-test('all technical roles discover the principles; Security, PE and both CTO roles can use the pinned audit skill', () => {
+test('all technical roles discover the principles; Security, PE and the Chief Technology Officer can use the pinned audit skill', () => {
   const expectedIds = 'attack-the-premise boundary-discipline build-the-lever encode-lessons-in-structure exhaust-the-design-space experience-first explain-the-number fix-root-causes foundational-thinking guard-the-context-window laziness-protocol make-operations-idempotent migrate-callers-then-delete-legacy-apis minimize-reader-load model-the-domain never-block-on-the-human outcome-oriented-execution prove-it-works redesign-from-first-principles separate-before-serializing-shared-state sequence-verifiable-units subtract-before-you-add test-behavior-not-implementation type-system-discipline'.split(' ').map(slug => 'principle-' + slug);
   assert.deepEqual([...ids].sort(), expectedIds);
-  for (const role of ['cto', 'cto-caio', 'principal-engineer', 'lead-engineer', 'qa-engineer', 'security-engineer']) {
+  for (const role of ['cto-caio', 'principal-engineer', 'lead-engineer', 'qa-engineer', 'security-engineer']) {
     assert.ok(pack.roles[role].skills.includes('engineering-principles'));
     assert.match(pack.roles[role].documents.instruction, /engineering-principles/);
   }
-  for (const role of ['cto', 'cto-caio', 'principal-engineer', 'security-engineer']) {
+  for (const role of ['cto-caio', 'principal-engineer', 'security-engineer']) {
     assert.ok(pack.roles[role].skills.includes('security-audit'));
     assert.ok(pack.roles[role].capabilityRequirements.includes('source-code-read'));
     assert.match(pack.roles[role].documents.instruction, /security-audit/);

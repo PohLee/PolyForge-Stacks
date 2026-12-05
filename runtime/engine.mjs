@@ -466,6 +466,8 @@ export function review(opts, payload) {
       )
         fail('Authorized supervisor signature required');
       if (key.kind === 'agent' && !key.roles.includes(n.review.supervisorRole)) fail('Wrong supervisor role');
+      if (c.definition.id === 'adlc' && c.graph.id === 'architecture-improvement' &&
+          n.id === 'prioritize-tech-debt' && !key.roles.includes(n.review.supervisorRole)) fail('Prioritization review requires the Principal Engineer role');
     }
     checkDomain({ ...c, node: n, action: 'review', payload });
     c.state.reviews.push({

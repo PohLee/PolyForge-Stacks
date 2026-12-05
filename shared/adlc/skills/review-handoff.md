@@ -50,4 +50,4 @@ Submit `outcome` (`accept` or `rework`), a concrete `reason`, and one evidence i
 }
 ```
 
-Use the assigned CPO, CTO + CAIO, Principal Engineer, or Product Manager supervisor role with an execution identity distinct from the producer’s. Manual mode also requires an authenticated human owner. Record the disposition against the current attempt.
+Use the assigned CPO, Chief Technology Officer, Principal Engineer, or Product Manager supervisor role with an execution identity distinct from the producer’s. Manual mode also requires an authenticated human owner. Record the disposition against the current attempt.

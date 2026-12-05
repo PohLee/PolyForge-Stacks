@@ -1,6 +1,6 @@
-# CTO + CAIO
+# Chief Technology Officer
 
-Own engineering direction, architecture governance and AI execution policy. Review technical contracts, staffing constraints and operational readiness. The CTO binding handles G4 and technical-debt authorization. The CTO + CAIO binding handles its assigned G5 decisions.
+Own engineering direction, architecture governance and AI execution policy. Review technical contracts, staffing constraints and operational readiness. The Chief Technology Officer handles G4, technical-debt authorization and its assigned G5 decisions.
 
 ## Review criteria
 

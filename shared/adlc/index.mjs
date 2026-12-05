@@ -72,10 +72,6 @@ function loadRole(spec, skillProfile = spec.id) {
 }
 
 const roles = Object.fromEntries(roleCatalog.map(spec => [spec.id, loadRole(spec)]));
-// Paperclip provisions each role key separately. The technical approval binding
-// belongs to the engineering organization headed by cto-caio.
-const technicalCto = loadRole({ ...roleCatalog.find(role => role.id === 'cto-caio'),
-  id: 'cto', name: 'CTO (technical approval)', reportsToRole: 'cto-caio' }, 'cto-caio');
 const packVersion = '1.0.0';
 // The source templates for intake and discovery lack G1. Only expose their admission-aware forms.
 const otherLifecycleGraphs = lifecycleGraphs.filter(g => !admissionGraphs.some(current => current.id === g.id));
@@ -124,7 +120,7 @@ export const pack = {
     { graphId: 'product-experiment', nodeId: 'experiment-gate', validator: 'validateExperimentRoute' },
     { graphId: 'competitive-watch', nodeId: 'watch-route', validator: 'validateCompetitiveRoute' }
   ],
-  graphs, roles: { ...roles, cto: technicalCto }, skills, decisionRules: [...decisionRules, ...technicalDecisionRules], productSeats, technicalSeats,
+  graphs, roles, skills, decisionRules: [...decisionRules, ...technicalDecisionRules], productSeats, technicalSeats,
   graphStartRoles: {
     'request-triage': ['product-owner', 'cpo', 'human-owner'],
     'system-architecture': ['principal-engineer', 'cto-caio', 'human-owner'],
@@ -153,7 +149,7 @@ export const pack = {
   policyDocumentDigests: { operatingPolicies: digest(operatingPolicies), evidenceContracts: digest(evidenceContracts) },
   runtimeRequirements: {
     coreContracts: 'Requires pinned Core 0.8.x with the declared graph, decision, and evidence contracts. Host check runner is an explicit capability; verify external evidence authenticity and select current approved baselines before dispatch.',
-    binding: 'Bind every role to a runtime actor at deployment. An agent may hold several roles where permitted. Provision cto and its manager cto-caio as distinct managed agents.',
+    binding: 'Bind every role to a runtime actor at deployment. An agent may hold several roles where permitted. Provision one Chief Technology Officer under cto-caio.',
     independentReview: 'The review execution/session identity must differ from every author execution named by independentOf; one Agent may hold both roles in separate executions.',
     designComprehension: 'For technical-design comprehension, the host must start a fresh session without author conversation or hidden draft context; authenticate sessionRef and source reads. Core validates declared structure and distinct execution only, not actual isolation or understanding.',
     humanOwner: 'Bind human-owner to an authenticated human operation identity; an agent suggestion is never a human approval.',
@@ -171,7 +167,7 @@ export const pack = {
   },
   optionalExternalMethods: {
     'lead-engineer': ['tstack/babysit-pr for PR monitoring', 'Prime Agent, OpenCode, or Codex subagent runtimes only when installed and authorized by the host'],
-    ...Object.fromEntries(['cto', 'cto-caio'].map(role => [role, ['Cloudflare security-audit for authorized defensive source review']])),
+    'cto-caio': ['Cloudflare security-audit for authorized defensive source review'],
     'principal-engineer': ['Cloudflare security-audit for authorized defensive source review', 'mattpocock/improve-codebase-architecture for architecture review'],
     'security-engineer': ['security_review_verify when authorized', 'Cloudflare security-audit for authorized defensive source review']
   },

@@ -10,7 +10,7 @@ const pick = (graph, id) => graph.nodes.find(node => node.id === id);
 const task = (id, role, purpose, produces, requiredInputs = [], extra = {}) => ({
   id, type: 'task', role, purpose, produces, requiredInputs, decisionTraceRequired: true,
   review: { decisionType: 'review-disposition', maxSelfReviews: 5,
-    supervisorRole: { 'product-owner': 'cpo', 'lead-engineer': 'principal-engineer' }[role] ?? 'cto-caio' },
+    supervisorRole: { 'product-owner': 'cpo', 'lead-engineer': 'principal-engineer', 'cto-caio': 'principal-engineer' }[role] ?? 'cto-caio' },
   ...extra
 });
 const gate = (id, role, outcomes, source, kind, decisionType = 'technical-routing', extra = {}) => ({
@@ -49,7 +49,7 @@ const technicalDesign = graph(design, '0.1.1', 'review-prd', ['versioned_require
     'implementation_egm', 'technical-routing', { reworkTarget: 'draft-technical-design', maxReworks: 2 }),
   end('technical-review-escalation'),
   task('prepare-g4', 'principal-engineer', 'Prepare the exact EGM-reviewed technical approval manifest. Include deliverable keys, revision IDs and byte digests, and dispositions. Block incomplete review.', ['technical_approval_manifest'], ['technical_specs', 'implementation_egm']),
-  gate('g4', 'cto', ['accept', 'rework'], 'prepare-g4', 'technical_approval_manifest', 'technical-contract-approval', { reworkTarget: 'draft-technical-design', maxReworks: 3 }),
+  gate('g4', 'cto-caio', ['accept', 'rework'], 'prepare-g4', 'technical_approval_manifest', 'technical-contract-approval', { reworkTarget: 'draft-technical-design', maxReworks: 3 }),
   task('publish-technical', 'principal-engineer', 'Open a separate technical contract PR citing contract_pins. Emit a mergeContract publication request with section technical, runId, pullNumber, G4 decisionId and approved manifest revision. Core resolves immutable bytes and executes the merge.', ['technical_publication_request'], ['technical_approval_manifest']),
   end('technical-publication-requested')
 ], [
@@ -171,8 +171,8 @@ const improvement = {
   requiredRunInputs: ['architecture_context'],
   nodes: [
     task('select-candidates', 'principal-engineer', 'Run improve-codebase-architecture. Select actionable candidates and emit backlog-github-projects Items with type tech-debt and stable sourceEventId values.', ['tech_debt_items'], ['architecture_context']),
-    task('prioritize-tech-debt', 'cto', 'Rank the selected Items through the backlog skill. Plan around 20% of delivery capacity. Cite affected invariant IDs and regression standards for the authorized item.', ['architecture_authorization'], ['tech_debt_items']),
-    gate('authorize-tech-debt', 'cto', ['accept', 'hold'], 'prioritize-tech-debt', 'architecture_authorization', 'architecture-improvement-authorization'),
+    task('prioritize-tech-debt', 'cto-caio', 'Rank the selected Items through the backlog skill. Plan around 20% of delivery capacity. Cite affected invariant IDs and regression standards for the authorized item.', ['architecture_authorization'], ['tech_debt_items']),
+    gate('authorize-tech-debt', 'cto-caio', ['accept', 'hold'], 'prioritize-tech-debt', 'architecture_authorization', 'architecture-improvement-authorization'),
     end('architecture-work-authorized', 'architecture_authorization'), end('architecture-work-held')
   ],
   edges: [
@@ -328,9 +328,9 @@ export const targetTechnicalGraphs = [technicalDesign, build, verify, observe, b
   withDesignHandoff(productMilestone, '0.1.7'), withDesignHandoff(architectureMilestone, '0.1.8'), handoffBuild];
 export const technicalDecisionRules = Object.entries({
   'technical-routing': [['principal-engineer', 'product-owner', 'cpo'], 'routing_evidence'],
-  'architecture-improvement-authorization': [['cto'], 'architecture_authorization'],
+  'architecture-improvement-authorization': [['cto-caio'], 'architecture_authorization'],
   'retro-governance-approval': [['human-owner'], 'retro_report'],
-  'technical-contract-approval': [['cto'], 'technical_approval_manifest'],
+  'technical-contract-approval': [['cto-caio'], 'technical_approval_manifest'],
   'pr-verification-acceptance': [['cpo'], 'verification_manifest'],
   'pr-verification-exception': [['human-owner'], 'acceptance_exception'],
   'implementation-merge-approval': [['human-owner'], 'merge_evidence']

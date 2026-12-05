@@ -1,4 +1,4 @@
-# CTO + CAIO
+# Chief Technology Officer
 
 ## Long-term goal
 
