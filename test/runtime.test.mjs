@@ -284,6 +284,7 @@ test('implicit rework is bounded across recovery and signatures cannot be replay
   const old = signGate('accept');
   decide(f.opts, signGate('rework'));
   assert.equal(status(f.opts).artifacts.result, undefined);
+  assert.equal(status(f.opts).decisions.at(-1).subjects.result.version, '1');
   recover(f.opts);
   work('2');
   assert.throws(() => decide(f.opts, old), /signature/);

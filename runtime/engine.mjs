@@ -9,29 +9,32 @@ import {
   openSync,
   closeSync,
   existsSync,
+  readdirSync,
 } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluateAdmission, evaluateSubmission } from '../shared/adlc/runtime/small-change.mjs';
-import { validateWorkflowInput, childInputs, mappedOutputs } from './composition.mjs';
+import { validateWorkflowInput, childInputs, mappedChildInputs, mappedOutputs } from './composition.mjs';
 import { checkSeat } from './seats.mjs';
-import { validateDomain } from './domain.mjs';
+import { isRunId } from './run-id.mjs';
+import { projectContractRun, validateDomain } from './domain.mjs';
 import { targetEntryVersion } from '../shared/adlc/product-method-contracts.mjs';
+import { reviewPacket, validateSelfReviews, validateSupervisorEvidence } from './review-evidence.mjs';
 
 const defaultRelease = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hash = (data) => createHash('sha256').update(data).digest('hex');
 const fail = (message) => {
   throw new Error(message);
 };
-const safe = (s) => typeof s === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(s) && s !== '..';
 const root = (project) => path.resolve(project || process.cwd());
 const runs = (project) => path.join(root(project), '.polyforge', 'local', 'runs');
 const location = (project, runId) => {
-  if (!safe(runId)) fail('Invalid run ID');
+  if (!isRunId(runId)) fail('Invalid run ID');
   return path.join(runs(project), `${runId}.json`);
 };
 const fileFor = (releaseRoot, stack) => {
-  if (!safe(stack)) fail('Invalid stack');
+  if (!isRunId(stack)) fail('Invalid stack');
   return path.join(releaseRoot || defaultRelease, 'dist', 'portable', stack, 'definition.json');
 };
 function loadDefinition(releaseRoot, stack) {
@@ -39,7 +42,8 @@ function loadDefinition(releaseRoot, stack) {
   return { definition: JSON.parse(bytes), digest: hash(bytes) };
 }
 function checkDomain(args) {
-  const result = validateDomain(args);
+  const approvalSources = loadApprovalSources(args);
+  const result = validateDomain({ ...args, approvalSources });
   if (!result?.ok) fail(`Domain validation: ${(result?.errors || ['validation unavailable']).join('; ')}`);
   return result;
 }
@@ -81,7 +85,7 @@ function lock(project, id, fn) {
     unlinkSync(name);
   }
 }
-export function readCheckpoint({ project, runId, releaseRoot } = {}) {
+function checkpointState(project, runId) {
   const p = root(project);
   const state = JSON.parse(readFileSync(location(p, runId), 'utf8'));
   const { checksum, ...body } = state;
@@ -89,6 +93,10 @@ export function readCheckpoint({ project, runId, releaseRoot } = {}) {
     fail('Checkpoint checksum mismatch. Restore a verified backup.');
   if (state.schemaVersion !== 1 || state.runId !== runId || state.project !== p)
     fail('Invalid checkpoint or project binding');
+  return state;
+}
+export function readCheckpoint({ project, runId, releaseRoot } = {}) {
+  const state = checkpointState(project, runId);
   const { definition, digest } = loadDefinition(releaseRoot, state.stack);
   if (
     state.releaseId !== path.basename(path.resolve(releaseRoot || defaultRelease)) ||
@@ -98,7 +106,7 @@ export function readCheckpoint({ project, runId, releaseRoot } = {}) {
   )
     fail('Pinned definition is unavailable or changed');
   const graph = graphFor(definition, state.graphId, state.graphVersion);
-  return { state, definition, graph };
+  return { state, definition, graph, releaseRoot };
 }
 function event(state, type, details) {
   state.events.push({ sequence: state.events.length + 1, time: new Date().toISOString(), type, ...details });
@@ -194,6 +202,12 @@ function advance(c) {
       }
     }
   }
+  if (
+    graph.workflowContract &&
+    !state.active.length &&
+    !state.ends.some(({ output }) => ['human_decision_pending', 'rework_required'].includes(output))
+  )
+    state.workflowOutput = mappedOutputs(graph, state);
 }
 export function start({
   project,
@@ -213,7 +227,7 @@ export function start({
     fail('Paperclip dispatch detected; continue in the existing host run instead of starting another run');
   if (!['manual', 'assisted', 'autonomous'].includes(mode))
     fail('Explicit mode must be manual, assisted or autonomous');
-  if (!safe(runId)) fail('Invalid run ID');
+  if (!isRunId(runId)) fail('Invalid run ID');
   if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) fail('Inputs must be an object');
   const { definition, digest } = loadDefinition(releaseRoot, stack);
   const target = targetEntryVersion(definition, graphId, inputs);
@@ -285,6 +299,7 @@ export function start({
     graph,
     node: null,
     state,
+    releaseRoot,
     action: 'start',
     payload: {
       inputs,
@@ -314,7 +329,9 @@ export function status(opts) {
       const rules = (c.definition.decisionRules || []).filter(
         (r) => r.mode === c.state.mode && r.type === (n.decisionType ?? n.review?.decisionType),
       );
-      return { ...n, fields, rules, methods: c.definition.workflowMethods?.[c.graph.id] || [] };
+      const pending = c.state.pendingReview?.[id];
+      const packet = pending && n.review?.decisionType ? reviewPacket(c.state, id, pending.attempt) : undefined;
+      return { ...n, fields, rules, reviewPacket: packet, methods: c.definition.workflowMethods?.[c.graph.id] || [] };
     }),
   };
 }
@@ -418,6 +435,11 @@ export function submit(opts, payload) {
       };
       c.state.artifactHistory.push({ name, ...c.state.artifacts[name] });
     }
+    if (n.review?.decisionType) {
+      const { candidateRefs } = reviewPacket(c.state, n.id, attempt);
+      validateSelfReviews(payload.selfReviews, candidateRefs, n.review.maxSelfReviews ?? 5);
+      (c.state.selfReviews ??= []).push({ nodeId: n.id, attempt, rounds: payload.selfReviews });
+    }
     event(c.state, 'submit', { nodeId: n.id, actor: payload.actor, session: payload.session, attempt });
     if (n.review)
       c.state.pendingReview = {
@@ -449,26 +471,7 @@ export function review(opts, payload) {
       fail('Review requires actor, session, rationale and approve or rework');
     if (payload.actor === pending.actor || payload.session === pending.session || !payload.isolationEvidence)
       fail('Review requires a distinct actor and session and isolation evidence');
-    if (n.review.decisionType) {
-      const key = authority(c.state.project, payload, c.state, n);
-      const rules = c.definition.decisionRules.filter(
-        (r) => r.type === n.review.decisionType && r.mode === c.state.mode,
-      );
-      if (
-        !key ||
-        !rules.length ||
-        rules.some(
-          (r) =>
-            !r.allowedKinds.includes(key.kind) ||
-            !r.allowedRoles.some((role) => key.roles.includes(role)) ||
-            (r.requiresHuman && key.kind !== 'human'),
-        )
-      )
-        fail('Authorized supervisor signature required');
-      if (key.kind === 'agent' && !key.roles.includes(n.review.supervisorRole)) fail('Wrong supervisor role');
-      if (c.definition.id === 'adlc' && c.graph.id === 'architecture-improvement' &&
-          n.id === 'prioritize-tech-debt' && !key.roles.includes(n.review.supervisorRole)) fail('Prioritization review requires the Principal Engineer role');
-    }
+    if (n.review.decisionType) checkSupervisor(c, n, payload, pending.attempt);
     checkDomain({ ...c, node: n, action: 'review', payload });
     c.state.reviews.push({
       ...payload,
@@ -504,7 +507,7 @@ export function startSigningMessage({
   inputs,
   attestation,
 }) {
-  if (!safe(runId) || !graphId || !graphVersion || !attestation?.claims)
+  if (!isRunId(runId) || !graphId || !graphVersion || !attestation?.claims)
     fail('Start attestation needs run ID, exact graph version and claims');
   if (!mode || !stack) fail('Specify stack and mode for the start attestation');
   return JSON.stringify({
@@ -554,10 +557,24 @@ function verifyStartAttestation(options) {
     return null;
   }
 }
-function decisionBytes(state, node, payload, checkpoint = hash(JSON.stringify(state))) {
+function decisionSubjects(state) {
+  return Object.fromEntries(
+    Object.entries(state.artifacts).map(([kind, artifact]) => [kind, {
+      id: artifact.ref?.id ?? artifact.ref?.artifactId ?? artifact.value?.id,
+      version: artifact.version,
+      digest: hash(JSON.stringify(artifact.value)),
+    }]),
+  );
+}
+function decisionBytes(state, node, payload, checkpoint) {
+  let subjects;
+  if (node.type === 'decision') {
+    if (checkpoint === undefined) subjects = decisionSubjects(state);
+    else if (payload.subjectsSigned === true) subjects = payload.subjects;
+  }
   return JSON.stringify({
     purpose: 'polyforge-local-decision-v1',
-    checkpoint,
+    checkpoint: checkpoint ?? hash(JSON.stringify(state)),
     nodeId: node.id,
     actor: payload.actor,
     outcome: payload.outcome,
@@ -567,6 +584,8 @@ function decisionBytes(state, node, payload, checkpoint = hash(JSON.stringify(st
     attestation: payload.attestation,
     session: payload.session,
     isolationEvidence: payload.isolationEvidence,
+    subjects,
+    scope: subjects ? { project: state.project, runId: state.runId, definitionDigest: state.definitionDigest } : undefined,
   });
 }
 export function decisionSigningMessage(opts, payload) {
@@ -603,6 +622,7 @@ export function attestationSigningMessage(opts, payload) {
     model: payload.model,
     isolationEvidence: payload.isolationEvidence,
     submission: payload.artifacts,
+    selfReviews: payload.selfReviews,
     claims: payload.attestation?.claims,
   });
 }
@@ -652,6 +672,143 @@ function authority(project, payload, state, node, checkpoint) {
     return false;
   }
 }
+function checkSupervisor(c, node, payload, attempt, recorded = false) {
+  const key = authority(c.state.project, payload, c.state, node, recorded ? payload.signedCheckpoint : undefined);
+  const rules = c.definition.decisionRules.filter(
+    (rule) => rule.type === node.review.decisionType && rule.mode === c.state.mode,
+  );
+  if (!key || !rules.length || rules.some((rule) =>
+    (rule.allowedKinds && !rule.allowedKinds.includes(key.kind)) ||
+    (rule.allowedRoles && !rule.allowedRoles.some((role) => key.roles.includes(role))) ||
+    (rule.requiresHuman && key.kind !== 'human')
+  )) fail('Authorized supervisor signature required');
+  if (key.kind === 'agent' && !key.roles.includes(node.review.supervisorRole)) fail('Wrong supervisor role');
+  if (c.definition.id === 'adlc' && c.graph.id === 'architecture-improvement' &&
+      node.id === 'prioritize-tech-debt' && !key.roles.includes(node.review.supervisorRole))
+    fail('Prioritization review requires the Principal Engineer role');
+  const packet = reviewPacket(c.state, node.id, attempt);
+  // Retained releases can contain reviews created before the evidence protocol.
+  const citesHistory = Array.isArray(payload.evidence) &&
+    payload.evidence.some((item) => item?.kind === 'self_review_history' && item.selfReviewRef);
+  if (!recorded || packet.selfReviewRef || citesHistory)
+    validateSupervisorEvidence(payload.evidence, rules.flatMap((rule) => rule.requiredEvidence ?? []), packet);
+}
+function approvalDefinition(state, releaseRoot) {
+  let current;
+  try {
+    current = loadDefinition(releaseRoot, state.stack);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  if (current?.digest === state.definitionDigest) return current.definition;
+  if (!/^[a-f0-9]{64}$/.test(state.releaseId)) fail('Source approval definition is unavailable');
+  const file = `dist/portable/${state.stack}/definition.json`;
+  for (const store of [path.join(state.project, '.agents', 'polyforge'), path.join(homedir(), '.polyforge')]) {
+    const manifest = path.join(store, 'release-manifests', state.releaseId + '.json');
+    if (!existsSync(manifest)) continue;
+    const hashes = JSON.parse(readFileSync(manifest, 'utf8'));
+    if (hash(JSON.stringify(hashes, null, 2) + '\n') !== state.releaseId ||
+        hashes[file] !== state.definitionDigest) fail('Source approval release manifest does not verify');
+    const retained = loadDefinition(path.join(store, 'releases', state.releaseId), state.stack);
+    if (retained.digest !== state.definitionDigest) fail('Source approval definition changed');
+    return retained.definition;
+  }
+  fail('Source approval definition is unavailable');
+}
+function findApprovalRun(project, reference) {
+  if (reference.runId !== undefined) return checkpointState(project, reference.runId);
+  const directory = runs(project);
+  const matches = [];
+  if (existsSync(directory)) {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+      const runId = entry.name.slice(0, -5);
+      if (!isRunId(runId)) continue;
+      let checkpoint;
+      try {
+        checkpoint = JSON.parse(readFileSync(location(project, runId), 'utf8'));
+      } catch (error) {
+        if (error instanceof SyntaxError || error.code === 'ENOENT') continue;
+        throw error;
+      }
+      if (Array.isArray(checkpoint?.decisions) && checkpoint.decisions.some((record) => record?.id === reference.decisionId))
+        matches.push(runId);
+    }
+  }
+  if (matches.length !== 1) fail('Specify a unique source run for the recorded approval');
+  return checkpointState(project, matches[0]);
+}
+function loadApprovalSources({ state, graph, releaseRoot }) {
+  const input = graph.evidenceInputSource === 'workflowInput' ? state.inputs?.workflowInput : state.inputs;
+  const contracts = graph.inputContracts ?? [];
+  const architecture = contracts.includes('architecture-context') && input?.architecture_context?.disposition === 'baseline'
+    ? input.architecture_context : undefined;
+  const previous = graph.nodes?.some((node) => node.outputContract === 'architecture-baseline')
+    ? input?.previous_architecture : undefined;
+  const design = contracts.includes('technical-design-context-optional') || contracts.includes('design-drift-target')
+    ? input?.technical_design_context : undefined;
+  const sources = [];
+  for (const [reference, type, kind] of [
+    [architecture, 'architecture-approval', 'architecture_baseline'],
+    [previous, 'architecture-approval', 'architecture_baseline'],
+    [design, 'technical-design-approval', 'technical_design'],
+  ]) {
+    if (!reference) continue;
+    if (typeof reference.decisionId !== 'string' || !reference.decisionId.trim())
+      fail('A source decision ID is required');
+    const source = findApprovalRun(state.project, reference);
+    const definition = approvalDefinition(source, releaseRoot);
+    if (source.runId === state.runId || source.packId !== 'adlc' ||
+        definition.id !== source.packId || definition.version !== source.packVersion ||
+        (state.inputs?.projectId !== undefined && source.inputs?.projectId !== undefined &&
+          source.inputs.projectId !== state.inputs.projectId))
+      fail('Source approval must belong to a different run in the same project');
+    const sourceGraph = graphFor(definition, source.graphId, source.graphVersion);
+    const record = source.decisions.find((decision) => decision.id === reference.decisionId);
+    const gate = sourceGraph.nodes.find((node) => node.id === record?.nodeId);
+    if (gate?.decisionContract?.type !== type || record?.outcome !== 'accept' ||
+        source.active.length || source.completed?.[gate.id]?.outcome !== 'accept' ||
+        source.decisions.findLast((decision) => decision.nodeId === gate.id) !== record)
+      fail('Source decision is not a current recorded acceptance');
+    checkRecordedDecision(source, gate, record, definition);
+    const expected = decisionSubjects(source)[kind];
+    const pinned = record.subjects?.[kind];
+    // Older decisions used the value ID even when the artifact envelope supplied its ID.
+    const legacyId = !record.subjectsSigned && pinned?.id === source.artifacts[kind]?.value?.id;
+    if (!expected?.id || !pinned || (pinned.id !== expected.id && !legacyId) ||
+        pinned.version !== expected.version || pinned.digest !== expected.digest)
+      fail('Source approval does not bind the current artifact version and content');
+    if (type === 'architecture-approval' && input.system_id !== undefined &&
+        input.system_id !== reference.systemId)
+      fail('Previous architecture belongs to another system');
+    const run = projectContractRun(sourceGraph, source);
+    if (sourceGraph.evidenceInputSource === 'workflowInput')
+      run.input = { ...run.input, ...run.input.workflowInput };
+    run.nodeStates[gate.id].attempts = [{ decisionId: record.id }];
+    sources.push({
+      run,
+      decision: {
+        id: record.id, runId: run.id, nodeId: gate.id, outcome: record.outcome,
+        evidence: [{ subjectRefs: [{ artifactId: expected.id, version: expected.version }] }],
+      },
+    });
+  }
+  return sources;
+}
+function checkRecordedDecision(state, node, record, definition) {
+  if (!/^[a-f0-9]{64}$/.test(record.signedCheckpoint) || record.authorityVerified !== true)
+    fail('Recorded approval no longer verifies');
+  const key = authority(state.project, record, state, node, record.signedCheckpoint);
+  if (!key || key.kind !== record.kind || !Array.isArray(record.roles) ||
+      !record.roles.every((role) => key.roles.includes(role)))
+    fail('Recorded approval no longer verifies');
+  const rules = definition.decisionRules?.filter((rule) => rule.type === node.decisionType && rule.mode === state.mode);
+  if (!rules?.length || rules.some((rule) =>
+    (rule.requiresHuman && key.kind !== 'human') ||
+    (rule.allowedKinds && !rule.allowedKinds.includes(key.kind)) ||
+    (rule.allowedRoles && !rule.allowedRoles.some((role) => key.roles.includes(role)))
+  )) fail('Recorded approval is no longer authorized');
+}
 export function decide(opts, payload) {
   return mutation(opts, 'decide', (c) => {
     const n = current(c, payload.nodeId, 'decision');
@@ -696,6 +853,7 @@ export function decide(opts, payload) {
       fail('Signing key is not authorized by the decision rule');
     const verified = true;
     const attestor = verifiedAttestation(opts, payload);
+    if (payload.attestation && !attestor) fail('Invalid decision attestation');
     const checked = {
       ...payload,
       signedCheckpoint: hash(JSON.stringify(c.state)),
@@ -707,6 +865,7 @@ export function decide(opts, payload) {
       attestorRoles: attestor?.roles || [],
     };
     checkDomain({ ...c, node: n, action: 'decide', payload: checked });
+    const subjects = decisionSubjects(c.state);
     if (payload.outcome === 'human') {
       (c.state.escalated ??= {})[n.id] = true;
     } else if (n.reworkTarget && payload.outcome === (n.reworkOutcome ?? 'rework')) {
@@ -731,12 +890,8 @@ export function decide(opts, payload) {
       ...checked,
       id: randomUUID(),
       revision: c.state.revision,
-      subjects: Object.fromEntries(
-        Object.entries(c.state.artifacts).map(([k, a]) => [
-          k,
-          { id: a.value?.id, version: a.version, digest: hash(JSON.stringify(a.value)) },
-        ]),
-      ),
+      subjects,
+      subjectsSigned: true,
       authority: payload.authority
         ? { keyId: payload.authority.keyId, signature: payload.authority.signature }
         : undefined,
@@ -756,14 +911,10 @@ export function recover(opts) {
     for (const record of [...c.state.decisions, ...c.state.reviews]) {
       const node = c.graph.nodes.find((n) => n.id === record.nodeId);
       if (!node) fail('Unknown recorded node');
-      if (node.type === 'decision' || node.review?.decisionType) {
-        const key = authority(c.state.project, record, c.state, node, record.signedCheckpoint);
-        if (
-          !key ||
-          (node.type === 'decision' &&
-            (key.kind !== record.kind || !record.roles.every((r) => key.roles.includes(r))))
-        )
-          fail('Recorded approval no longer verifies');
+      if (node.type === 'task' && node.review?.decisionType) {
+        checkSupervisor(c, node, record, record.attempt, true);
+      } else if (node.type === 'decision') {
+        checkRecordedDecision(c.state, node, record, c.definition);
       }
     }
     const { warnings } = checkDomain({ ...c, action: 'recover', node: null, payload: {} });
@@ -771,16 +922,17 @@ export function recover(opts) {
     return c.state;
   });
 }
-export async function freezeForHandoff(opts) {
+export async function freezeForHandoff(opts, stage) {
   guard();
-  if (!safe(opts.transferId)) fail('Invalid transfer ID');
+  if (!isRunId(opts.transferId)) fail('Invalid transfer ID');
   return lock(opts.project, opts.runId, () => {
     const c = readCheckpoint(opts);
     if (opts.expectedRevision !== undefined && opts.expectedRevision !== c.state.revision)
       fail('Checkpoint changed during transfer');
     if (c.state.handoff && c.state.handoff.transferId !== opts.transferId)
       fail('Run already frozen for another transfer');
-    if (!c.state.handoff) {
+    const previous = c.state.handoff ? undefined : structuredClone(c.state);
+    if (previous) {
       if (
         c.state.ends.some((e) => e.output === 'backlog_held') ||
         c.state.childOf ||
@@ -790,9 +942,29 @@ export async function freezeForHandoff(opts) {
       checkDomain({ ...c, node: null, action: 'recover', payload: {} });
       c.state.handoff = { transferId: opts.transferId, time: new Date().toISOString() };
       event(c.state, 'handoff-freeze', { transferId: opts.transferId });
-      save(opts.project, c.state);
     }
-    return c;
+    const pending = stage?.(c.state, previous !== undefined);
+    try {
+      if (previous) {
+        if (pending) c.state.handoff.packet = pending.packet;
+        save(opts.project, c.state);
+      }
+      if (!pending) return c;
+      try {
+        return pending.publish();
+      } catch (error) {
+        if (previous) {
+          try {
+            save(opts.project, previous);
+          } catch (rollbackError) {
+            throw new AggregateError([error, rollbackError], 'Could not publish or restore handoff; retry the same export');
+          }
+        }
+        throw error;
+      }
+    } finally {
+      pending?.discard();
+    }
   });
 }
 
@@ -814,14 +986,7 @@ export function startChild(opts, nodeId) {
     )
       fail('Pinned child pack unavailable');
     const childGraph = graphFor(loaded.definition, node.workflow.graphId, node.workflow.graphVersion);
-    const inputs = {};
-    for (const [key, mapping] of Object.entries(node.inputMapping)) {
-      if (mapping.source !== 'input' || !Array.isArray(mapping.path)) fail('Unsupported child input mapping');
-      let value = c.graph.workflowContract ? c.state.inputs.workflowInput : c.state.inputs;
-      for (const part of mapping.path) value = value?.[part];
-      if (value === undefined) fail(`Missing child input: ${key}`);
-      inputs[key] = value;
-    }
+    const inputs = mappedChildInputs(c.graph, c.state, node.inputMapping);
     const childId = hash(`${c.state.runId}:child:${nodeId}:${c.state.revision}`).slice(0, 32);
     if (existsSync(location(c.state.project, childId))) {
       const existing = readCheckpoint({ ...opts, runId: childId });
@@ -883,8 +1048,6 @@ export function collectChild(opts, nodeId) {
       if (output) c.state.completed[node.id].output = output;
       event(c.state, 'child-collect', { nodeId, childId, output: child.state.ends[0].output });
       advance(c);
-      if (c.graph.workflowContract && !c.state.active.length)
-        c.state.workflowOutput = mappedOutputs(c.graph, c.state);
       return c.state;
     });
   });

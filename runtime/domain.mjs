@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import {
   readProductCouncil,
   checkCouncilManifest,
@@ -19,11 +20,15 @@ import {
   technicalValidators,
   validateTechnicalInputs,
   assertVerificationRoute,
+  checkCompatibilityProof,
+  checkModernizeBasis,
+  checkSpikeRoute,
   mergeEvidenceComplete,
   assertCurrentPull,
 } from '../shared/adlc/runtime/technical-workflow.mjs';
 import { assertAssuranceConsistency, assertAssuranceStartRefs } from '../shared/adlc-creative-team/contracts/assurance.mjs';
-import { validateCreativeArtifact } from '../shared/adlc-creative-team/contracts/validate.mjs';
+import { assertMinorEvaluation, validateCreativeArtifact } from '../shared/adlc-creative-team/contracts/validate.mjs';
+import { assertMinorEvaluationSubject } from '../shared/adlc-creative-team/runtime/artifact-lineage.mjs';
 import { checkAdmissionRoute, validateAdmissionPlan } from '../shared/adlc/admission.mjs';
 import {
   validateRequestBrief,
@@ -61,6 +66,10 @@ const value = (state, payload, name) =>
   state.artifacts?.[name]?.value ??
   state.inputs?.[name]?.value ??
   state.inputs?.[name];
+const completedArtifact = (state, nodeId, kind) => {
+  const record = state.artifacts?.[kind];
+  return record?.nodeId === nodeId && state.completed?.[nodeId] ? record.value : undefined;
+};
 const sameRef = (a, b) =>
   !!(
     a &&
@@ -131,7 +140,26 @@ function validMergeRequest(r) {
 }
 function council(state) {
   const rows = state.artifactHistory ?? [];
-  const read = (nodeId, kind) => rows.findLast((a) => a.nodeId === nodeId && a.name === kind)?.value;
+  const read = (nodeId, kind) => {
+    const record = rows.findLast((a) => a.nodeId === nodeId && a.name === kind);
+    if (!record || kind !== 'product_council_opinion') return record?.value;
+    const assignment = state.assignments?.[nodeId];
+    const seat = assignment?.seat;
+    if (!seat || assignment.actor !== record.actor || assignment.session !== record.session ||
+        seat.agentId !== record.actor || state.completed?.[nodeId]?.attempt !== record.attempt)
+      return null;
+    return {
+      ...record.value,
+      reviewer: {
+        agentId: seat.agentId,
+        executionId: assignment.session,
+        model: seat.model,
+        vendor: seat.vendor,
+        identity: seat.identity,
+        diversity: seat.diversity,
+      },
+    };
+  };
   const nodeStates = {};
   for (const id of [
     'draft-requirements',
@@ -150,7 +178,12 @@ const isCreative = (definition, graph) =>
     definition?.pack?.id ?? definition?.id ?? definition?.stack,
   ) || ['g3-visual-contract', 'pre-g2-interaction', 'creative-intake'].includes(graph?.id);
 
-function contractView(graph, state) {
+export function projectContractRun(graph, state) {
+  const history = new Map();
+  for (const record of state.artifactHistory ?? []) {
+    if (!history.has(record.nodeId)) history.set(record.nodeId, []);
+    history.get(record.nodeId).push(record);
+  }
   const nodeStates = {};
   for (const n of graph.nodes ?? []) {
     const entries = Object.entries(state.artifacts ?? {}).filter(([, a]) => a.nodeId === n.id);
@@ -162,27 +195,39 @@ function contractView(graph, state) {
     const kind = n.outputContract
       ? contractKind(n)
       : n.produces?.find((k) => entries.some(([name]) => name === k));
+    const attempts = new Map();
+    for (const record of history.get(n.id) ?? []) {
+      if (!attempts.has(record.attempt)) attempts.set(record.attempt, { artifacts: [] });
+      const attempt = attempts.get(record.attempt);
+      attempt.artifacts.push({
+        kind: record.name,
+        id: record.ref?.id ?? record.ref?.artifactId ?? record.value?.id,
+        version: record.version,
+      });
+      if (record.name === kind) attempt.output = record.value;
+    }
+    for (const review of state.reviews ?? []) {
+      if (review.nodeId === n.id && attempts.has(review.attempt)) {
+        attempts.get(review.attempt).supervisorReview = {
+          outcome: review.outcome === 'approve' ? 'accept' : review.outcome,
+        };
+      }
+    }
     nodeStates[n.id] = {
       status: state.completed?.[n.id] ? 'completed' : 'pending',
       outcome: state.completed?.[n.id]?.outcome,
       output: entries.find(([name]) => name === kind)?.[1].value,
       artifacts,
-      attempts: [],
+      attempts: [...attempts.values()],
     };
   }
-  const run = { id: state.runId, packId: state.packId, graph, input: state.inputs ?? {}, nodeStates };
-  const historyStates = {};
-  for (const record of state.artifactHistory ?? []) {
-    const id = record.ref?.id ?? record.ref?.artifactId ?? record.value?.id;
-    const artifacts = [{ kind: record.name, id, version: record.version }];
-    (historyStates[record.nodeId] ??= { attempts: [] }).attempts.push({ artifacts });
-  }
-  const prior = { ...run, nodeStates: historyStates };
-  return { run, snapshot: { runs: { prior }, decisions: [] } };
+  return { id: state.runId, packId: state.packId, graph, input: state.inputs ?? {}, nodeStates };
 }
 
 /** Validate local facts only. Authentication and external observations belong to a trusted host. */
-export function validateDomain({ definition = {}, graph = {}, node = {}, state = {}, action, payload = {} }) {
+export function validateDomain({
+  definition = {}, graph = {}, node = {}, state = {}, action, payload = {}, approvalSources = [],
+}) {
   const errors = [],
     warnings = [];
   const run = (fn) => {
@@ -192,7 +237,25 @@ export function validateDomain({ definition = {}, graph = {}, node = {}, state =
       errors.push(error.message);
     }
   };
-  const { run: contractRun, snapshot } = contractView(graph, state);
+  const contractRun = projectContractRun(graph, state);
+  const snapshot = { runs: Object.assign(Object.create(null), { [contractRun.id]: contractRun }), decisions: [] };
+  for (const source of approvalSources) {
+    snapshot.runs[source.run.id] = source.run;
+    snapshot.decisions.push(source.decision);
+  }
+  if (action === 'start' || action === 'recover') {
+    const input = graph.evidenceInputSource === 'workflowInput' ? state.inputs?.workflowInput : state.inputs;
+    if (input?.previous_architecture && graph.nodes?.some((n) => n.outputContract === 'architecture-baseline'))
+      run(() => validateRunContracts(snapshot, { inputContracts: ['architecture-context'] }, {
+        architecture_context: { ...input.previous_architecture, disposition: 'baseline' },
+      }));
+    if (action === 'recover' && approvalSources.length)
+      run(() => validateRunContracts(snapshot, {
+        ...graph,
+        inputContracts: (graph.inputContracts ?? []).filter((contract) =>
+          ['architecture-context', 'technical-design-context-optional', 'design-drift-target'].includes(contract)),
+      }, state.inputs ?? {}));
+  }
   if (action === 'start' && graph.id === 'design-assurance')
     run(() => assertAssuranceStartRefs(state.inputs?.reviewSubjectRefs));
   if (action === 'start' && graph.inputContracts?.length)
@@ -269,6 +332,20 @@ export function validateDomain({ definition = {}, graph = {}, node = {}, state =
       for (const [kind, record] of entries)
         if (technicalValidators[kind]) run(() => technicalValidators[kind](record.value));
     }
+    if (graph.id === 'verification' && graph.version === '0.1.11') {
+      if (node.id === 'modernize')
+        run(() => checkModernizeBasis(value(state, payload, 'modernize_report'), state.inputs?.pr_head?.headSha));
+      if (node.id === 'verify-head')
+        run(() => checkCompatibilityProof(
+          value(state, payload, 'verification_manifest'), state.artifacts?.modernize_report?.value,
+        ));
+    }
+    if (graph.id === 'minor-ui-change' && node.id === 'independent-evaluation')
+      run(() => assertMinorEvaluationSubject(
+        value(state, payload, 'minor_ui_evaluation'),
+        completedArtifact(state, 'make-minor-change', 'minor_ui_candidate'),
+        completedArtifact(state, 'pin-current-design', 'ui_change_context'),
+      ));
     if (node.id === 'publish-baseline' && graph.id === 'requirements-baseline')
       run(() => {
         const r = value(state, payload, 'contract_publication_request');
@@ -379,7 +456,7 @@ export function validateDomain({ definition = {}, graph = {}, node = {}, state =
         );
         requireThat(
           attested(payload, 'mergeReceiptVerified', 'currentContracts') &&
-            JSON.stringify(payload.verifiedClaims.mergeReceipt) === JSON.stringify(receipt),
+            isDeepStrictEqual(payload.verifiedClaims.mergeReceipt, receipt),
           'Delivery requires a freshly attested exact merge receipt',
         );
       });
@@ -418,7 +495,7 @@ export function validateDomain({ definition = {}, graph = {}, node = {}, state =
         }
         if (['0.1.2', '0.1.3'].includes(graph.version))
           requireThat(
-            JSON.stringify(request.contract_pins) === JSON.stringify(state.inputs?.contract_pins),
+            samePins(request.contract_pins, state.inputs?.contract_pins),
             'Design publication pins must exactly match the run inputs',
           );
       });
@@ -478,6 +555,20 @@ export function validateDomain({ definition = {}, graph = {}, node = {}, state =
     run(() => {
       requireThat(!Object.hasOwn(payload, 'artifacts'), 'Decision evidence must come from the checkpoint');
       const outcome = payload.outcome;
+      if (graph.id === 'implementation' && node.id === 'spike-route')
+        checkSpikeRoute(outcome, value(state, payload, 'spike_plan'));
+      if (graph.id === 'implementation' && node.id === 'spike-result')
+        requireThat(outcome === state.artifacts?.spike_conclusion?.value?.outcome,
+          'Decision route must match validated technical evidence');
+      if (graph.id === 'minor-ui-change' && node.id === 'minor-disposition' && outcome === 'accepted') {
+        const evaluation = completedArtifact(state, 'independent-evaluation', 'minor_ui_evaluation');
+        assertMinorEvaluation(evaluation);
+        assertMinorEvaluationSubject(
+          evaluation,
+          completedArtifact(state, 'make-minor-change', 'minor_ui_candidate'),
+          completedArtifact(state, 'pin-current-design', 'ui_change_context'),
+        );
+      }
       if (
         node.id === 'triage-disposition' ||
         (graph.id === 'product-discovery' && node.id === 'discovery-gate')
@@ -606,6 +697,8 @@ export function validateDomain({ definition = {}, graph = {}, node = {}, state =
             'Verification and live pull request must match the exact attested head',
           );
           judgeVerificationManifest(manifest);
+          if (graph.id === 'verification' && graph.version === '0.1.11')
+            checkCompatibilityProof(manifest, state.artifacts?.modernize_report?.value);
           const exception = node.id === 'verification-exception';
           if (exception) {
             const evidence = (payload.evidence ?? []).map((name) => ({
@@ -629,8 +722,8 @@ export function validateDomain({ definition = {}, graph = {}, node = {}, state =
           const scope = value(state, payload, 'verification_scope');
           if (scope)
             requireThat(
-              JSON.stringify(manifest.expectedScenarios) === JSON.stringify(scope.expectedScenarios) &&
-                JSON.stringify(manifest.dimensions) === JSON.stringify(scope.dimensions),
+              isDeepStrictEqual(manifest.expectedScenarios, scope.expectedScenarios) &&
+                isDeepStrictEqual(manifest.dimensions, scope.dimensions),
               'Verification must match the approved scope',
             );
           if (node.id === 'g5') {
@@ -641,7 +734,7 @@ export function validateDomain({ definition = {}, graph = {}, node = {}, state =
               requireThat(
                 risk &&
                   claims.currentRisk &&
-                  JSON.stringify(risk) === JSON.stringify(claims.currentRisk) &&
+                  isDeepStrictEqual(risk, claims.currentRisk) &&
                   claims.pullSnapshot?.authorAgentId === risk.authorAgentId &&
                   canAgentApproveMerge(
                     {

@@ -50,7 +50,7 @@ function local(project, relative) {
   }
   return path;
 }
-function material(project, name) {
+function material(project, name, head, format) {
   check(
     typeof name === 'string' &&
       name.split('/').every((p) => p && p !== '.' && p !== '..' && !/[\\:\0\r\n]/.test(p)),
@@ -59,29 +59,55 @@ function material(project, name) {
   check(!/^(?:\.git|\.polyforge|\.agents)(?:\/|$)/i.test(name), 'Transfer published project material only');
   const path = local(project, name);
   check(lstatSync(path).isFile(), 'Expected a regular material file');
-  // Both worktrees must be able to recover the same bytes at the base commit.
   const literal = ':(literal)' + name;
-  git(project, 'ls-files', '--error-unmatch', '--', literal);
-  check(!git(project, 'status', '--porcelain', '--', literal), 'Commit material changes before transfer');
-  return { path: name, sha256: sha(readFileSync(path)) };
+  const index = git(project, 'ls-files', '--stage', '--error-unmatch', '--', literal);
+  check(/^100(?:644|755) [a-f0-9]+ 0\t/.test(index), 'Expected a tracked regular material file');
+  if (format === 1) {
+    check(!git(project, 'status', '--porcelain', '--', literal), 'Commit material changes before transfer');
+    return { path: name, sha256: sha(readFileSync(path)) };
+  }
+  check(!git(project, 'diff', '--cached', '--name-only', head, '--', literal),
+    'Commit staged material changes before transfer');
+  const blob = git(project, 'rev-parse', '--verify', head + ':' + name);
+  check(blob === git(project, 'hash-object', '--path=' + name, '--', path), 'Material differs from the committed Git blob');
+  return { path: name, blob };
 }
-function once(project, name, body) {
+function stageOnce(project, name, body) {
   const path = local(project, '.polyforge/local/handoffs/' + name + '.json');
   mkdirSync(dirname(path), { recursive: true });
   const data = bytes(body);
+  const result = { path, digest: sha(data) };
+  const verifyExisting = () => {
+    check(lstatSync(path).isFile() && readFileSync(path, 'utf8') === data, 'Transfer ID already records different material');
+  };
+  if (existsSync(path)) {
+    verifyExisting();
+    return { publish: () => result, discard() {} };
+  }
   const tmp = path + '.' + randomUUID();
   writeFileSync(tmp, data, { flag: 'wx', mode: 0o600 });
+  return {
+    publish() {
+      try {
+        linkSync(tmp, path);
+      } catch (err) {
+        if (err.code !== 'EEXIST') throw err;
+        verifyExisting();
+      }
+      return result;
+    },
+    discard() {
+      try { unlinkSync(tmp); } catch { /* An unpublished temporary file is safe to remove later. */ }
+    },
+  };
+}
+function once(project, name, body) {
+  const pending = stageOnce(project, name, body);
   try {
-    try {
-      linkSync(tmp, path);
-    } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
-      check(readFileSync(path, 'utf8') === data, 'Transfer ID already records different material');
-    }
+    return pending.publish();
   } finally {
-    unlinkSync(tmp);
+    pending.discard();
   }
-  return { path, digest: sha(data) };
 }
 const identity = (projectId, delivery, runId, target) =>
   sha(JSON.stringify([projectId, delivery, runId, target]));
@@ -132,8 +158,7 @@ export async function exportTransfer({
   id(runId, 'run');
   check(['paperclip', 'local'].includes(target), 'Specify a receiving host');
   check(files?.length && new Set(files).size === files.length, 'Select distinct committed evidence files');
-  const head = git(project, 'rev-parse', 'HEAD');
-  const materials = [...files].sort().map((file) => material(project, file));
+  const selected = [...files].sort();
   const opts = { project, runId, releaseRoot };
   const before = await readCheckpoint(opts);
   check(
@@ -147,21 +172,21 @@ export async function exportTransfer({
     if (before.state.inputs[key] != null) check(before.state.inputs[key] === expected, 'Wrong ' + key);
   }
   const transferId = identity(projectId, delivery, runId, target);
-  const { state } = await freezeForHandoff({ ...opts, transferId, expectedRevision: before.state.revision });
-  check(!state.ends.some((e) => e.output === 'backlog_held'), 'G1 held');
-  const packet = {
-    format: 1,
-    transferId,
-    projectId,
-    delivery,
-    runId,
-    source: 'local',
-    target,
-    head,
-    materials,
-    ...summary(state),
-  };
-  return { ...once(project, 'outgoing/' + transferId, packet), transferId, authorization: 'none' };
+  const saved = await freezeForHandoff({ ...opts, transferId, expectedRevision: before.state.revision }, (state, isNew) => {
+    let packet = state.handoff.packet;
+    if (packet) {
+      check(JSON.stringify(packet.materials.map((entry) => entry.path)) === JSON.stringify(selected),
+        'Retry the frozen transfer with the original material paths');
+    } else {
+      const format = isNew ? 2 : 1;
+      const head = git(project, 'rev-parse', 'HEAD');
+      const materials = selected.map((file) => material(project, file, head, format));
+      check(head === git(project, 'rev-parse', 'HEAD'), 'Repository head changed during transfer');
+      packet = { format, transferId, projectId, delivery, runId, source: 'local', target, head, materials, ...summary(state) };
+    }
+    return { packet, ...stageOnce(project, 'outgoing/' + transferId, packet) };
+  });
+  return { ...saved, transferId, authorization: 'none' };
 }
 
 export function inspectTransfer(
@@ -173,9 +198,10 @@ export function inspectTransfer(
   check(sha(data) === digest, 'Obtain the expected SHA-256 independently from the sender');
   const p = JSON.parse(data);
   check(
-    p.format === 1 && p.source === 'local' && p.authorization === 'none',
+    [1, 2].includes(p.format) && p.source === 'local' && p.authorization === 'none',
     'Unsupported transfer or authority claim',
   );
+  const key = p.format === 1 ? 'sha256' : 'blob';
   check(
     p.projectId === id(projectId, 'project identity') &&
       p.delivery === id(delivery, 'delivery') &&
@@ -191,9 +217,10 @@ export function inspectTransfer(
   check(
     Array.isArray(p.materials) &&
       p.materials.length &&
-      p.materials.every((m) => material(project, m.path).sha256 === m.sha256),
+      p.materials.every((m) => material(project, m.path, p.head, p.format)[key] === m[key]),
     'Missing or changed material',
   );
+  check(p.head === git(project, 'rev-parse', 'HEAD'), 'Repository head changed during transfer');
   const definition = readFileSync(
     join(releaseRoot, 'dist', 'portable', id(p.stack, 'stack'), 'definition.json'),
   );

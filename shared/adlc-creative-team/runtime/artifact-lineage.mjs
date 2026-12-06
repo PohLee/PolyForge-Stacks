@@ -7,6 +7,12 @@ const isRef=ref=>ref&&typeof ref==='object'&&refId(ref)&&ref.version;
 const same=(left,right)=>isRef(left)&&isRef(right)&&refId(left)===refId(right)&&left.version===right.version;
 export const equalArtifactRefs=(left,right)=>Array.isArray(left)&&Array.isArray(right)&&left.length===right.length&&left.every((ref,index)=>same(ref,right[index])&&ref.digest===right[index].digest);
 
+export function assertMinorEvaluationSubject(evaluation, candidate, context) {
+  if (!same(evaluation?.candidateRef, candidate)) throw new Error('Minor UI evaluation must cite the exact candidate');
+  if (!same(evaluation.contextRef, context)) throw new Error('Minor UI evaluation must cite the exact change context');
+  if (!same(candidate.contextRef, context)) throw new Error('Minor UI candidate must cite the current change context');
+}
+
 export function createArtifactLineage(run) {
   function latest(nodeId,kind) {
     return currentNodePayload(run, nodeId, kind, 'creativeArtifacts');
@@ -23,10 +29,12 @@ export function createArtifactLineage(run) {
     }
     return envelope;
   }
+  function completed(nodeId, kind) {
+    return run.nodeStates[nodeId]?.status === 'completed' ? latest(nodeId, kind) : null;
+  }
   function current(ref,nodeId,kind,message) {
-    const expected=latest(nodeId,kind);
-    const state=run.nodeStates[nodeId];
-    if(state?.status!=='completed'||!same(ref,expected)) throw new Error(message);
+    const expected=completed(nodeId,kind);
+    if(!same(ref,expected)) throw new Error(message);
     return expected;
   }
   function selectedConceptRef(ref) {
@@ -44,9 +52,11 @@ export function createArtifactLineage(run) {
     }
     if(nodeId==='make-minor-change') current(payloads.minor_ui_candidate.contextRef,'pin-current-design','ui_change_context','Minor UI candidate must cite the current change context');
     if(nodeId==='independent-evaluation') {
-      const evaluation=payloads.minor_ui_evaluation;
-      current(evaluation.candidateRef,'make-minor-change','minor_ui_candidate','Minor UI evaluation must cite the exact candidate');
-      current(evaluation.contextRef,'pin-current-design','ui_change_context','Minor UI evaluation must cite the exact change context');
+      assertMinorEvaluationSubject(
+        payloads.minor_ui_evaluation,
+        completed('make-minor-change','minor_ui_candidate'),
+        completed('pin-current-design','ui_change_context'),
+      );
     }
     if(nodeId==='publish-minor-change') {
       const pkg=payloads.minor_ui_design_package;

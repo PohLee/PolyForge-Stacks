@@ -228,6 +228,7 @@ export const technicalValidators = {
 };
 
 export function checkModernizeBasis(report, headSha, currentBase) {
+  assert(nonempty(report?.id) && nonempty(report.version), 'Modernize needs a versioned compatibility plan');
   assert(report.headSha === headSha && sha(report.baseSha) && sha(report.mergeBaseSha) && nonempty(report.baseBranch) &&
     nonempty(report.intent) && nonempty(report.rationale) && nonemptyList(report.evidenceRefs),
     'Modernize must cite original intent, target, merge base, exact head and disposition evidence');
@@ -240,8 +241,16 @@ export function checkModernizeBasis(report, headSha, currentBase) {
     'Declare a falsifiable compatibility assumption and caller or explain non-applicability');
 }
 
+export function checkSpikeRoute(outcome, plan) {
+  if (typeof plan?.required !== 'boolean') throw new Error('Decision route requires the current spike_plan');
+  if (outcome !== (plan.required ? 'required' : 'skip'))
+    throw new Error('Decision route must match validated technical evidence');
+}
+
 export function checkCompatibilityProof(manifest, modernize) {
   assert(modernize && modernize.headSha === manifest.checkoutSha, 'Modernize and QA need the same head');
+  assert(nonempty(modernize.id) && nonempty(modernize.version), 'Modernize and QA need a versioned compatibility plan');
+  assert(typeof modernize.riskProbe?.applicable === 'boolean', 'Modernize needs a declared compatibility probe');
   const proof = manifest.compatibilityProof;
   if (!modernize.riskProbe.applicable) {
     assert(proof === undefined, 'Compatibility proof requires a declared assumption');

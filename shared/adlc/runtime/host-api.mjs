@@ -18,7 +18,7 @@ import { productCouncilRoles } from '../target-workflow-graphs.mjs';
 import {
   assertCurrentPull, assessImplementationRisk, reviewPasses, samePins,
   technicalValidators, technicalVersions, validateTechnicalInputs, checkModernizeBasis, checkCompatibilityProof,
-  checkDesignBasis, checkDesignReadback, checkLeadHandoff
+  checkDesignBasis, checkDesignReadback, checkLeadHandoff, checkSpikeRoute
 } from './technical-workflow.mjs';
 import { checkQaApprovalSubjects, checkQaRoute, checkReviewAuthors, checkVerificationEvidence, compatibilityReview, independentReview } from './verification-evidence.mjs';
 
@@ -194,7 +194,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       case 'prd-route': equal(outcome, read('review-prd', 'prd_technical_review')?.outcome); break;
       case 'clarification':
       case 'amendment': equal(outcome, read(nodeId + '-request', 'return_request')?.resolution); break;
-      case 'spike-route': equal(outcome, required('inspect-spike', 'spike_plan').required ? 'required' : 'skip'); break;
+      case 'spike-route': checkSpikeRoute(outcome, read('inspect-spike', 'spike_plan')); break;
       case 'spike-result': equal(outcome, read('run-spike', 'spike_conclusion')?.outcome); break;
       case 'ticket-route': {
         const ledger = required('build-tickets', 'completion_ledger');
