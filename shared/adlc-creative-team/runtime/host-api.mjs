@@ -7,7 +7,7 @@ import { compositionGraphs } from '../graphs/composition-catalog.mjs';
 import { inspectLogoSvg } from '../adapters/brand-tools/svg.mjs';
 import { buildBrandContextSnapshot } from '../adapters/brand-tools/context.mjs';
 import { renderGalleryHtml, validateConceptSet, validateSelection, validateStaticImage } from '../adapters/concept-gallery/index.mjs';
-import { assertCreativeArtifact, validateCreativeArtifact } from '../contracts/validate.mjs';
+import { assertCreativeArtifact, assertMinorEvaluation, validateCreativeArtifact } from '../contracts/validate.mjs';
 import { assertAssuranceConsistency, assertAssuranceStartRefs, sameAssuranceRefs } from '../contracts/assurance.mjs';
 import { validateContractPins } from '../contracts/contract-pins.mjs';
 import { createArtifactLineage } from './artifact-lineage.mjs';
@@ -23,6 +23,10 @@ const successOutcomes=new Set(['ready','complete','verified','accepted']);
 
 const latestPayload=(run,nodeId,kind)=>run.nodeStates[nodeId]?.status === 'completed' ? createArtifactLineage(run).latest(nodeId,kind) : null;
 const exactRecord=(run,ref)=>createArtifactLineage(run).exactRecord(ref);
+const assuranceSourceReviewers = run => ({
+  visual: run.nodeStates['visual-review']?.attempts?.at(-1)?.actor?.executionId,
+  behavior: run.nodeStates['behavior-review']?.attempts?.at(-1)?.actor?.executionId,
+});
 const automatedVisual = graph => graph.id === designPublication.graphId && designPublication.versions.includes(graph.version);
 const pinnedVisual = graph => graph.id === designPublication.graphId && !['0.1.0', '0.1.1'].includes(graph.version);
 
@@ -458,7 +462,7 @@ export function createCreativeHostApi({engine,artifactRootForRun,hasImageProvide
     }
     if(nodeId==='minor-disposition'&&outcome==='accepted') {
       const evaluation=latestPayload(run,'independent-evaluation','minor_ui_evaluation');
-      if(!evaluation||evaluation.disposition!=='complete'||evaluation.findings?.some(item=>!['resolved','accepted-exception'].includes(item.status))) throw new Error('Minor UI acceptance requires a complete independent evaluation without unresolved findings');
+      assertMinorEvaluation(evaluation);
       createArtifactLineage(run).submission('independent-evaluation',{minor_ui_evaluation:evaluation});
     }
     if(nodeId==='promote-directions'&&['a','b','both'].includes(outcome)) {
@@ -505,7 +509,7 @@ export function createCreativeHostApi({engine,artifactRootForRun,hasImageProvide
         const subject=latestPayload(run,'pin-review-subject','review_subject');
         const visual=latestPayload(run,'visual-review','visual_review_findings');
         const behavior=latestPayload(run,'behavior-review','behavior_review_findings');
-        assertAssuranceConsistency({subject, visual, behavior, report, outcome, startRefs:run.input.reviewSubjectRefs, reviewerId:run.nodeStates.disposition?.attempts?.at(-1)?.actor?.executionId});
+        assertAssuranceConsistency({subject, visual, behavior, report, outcome, startRefs:run.input.reviewSubjectRefs, reviewerId:run.nodeStates.disposition?.attempts?.at(-1)?.actor?.executionId, sourceReviewerIds:assuranceSourceReviewers(run)});
         await verifyAssuranceCoverageRefs(run,[visual,behavior,report]);
       }
       if(report.findings?.some(f=>!['resolved','accepted-exception'].includes(f.status))) throw new Error(`${nodeId} cannot accept unresolved findings`);
@@ -663,7 +667,7 @@ export function createCreativeHostApi({engine,artifactRootForRun,hasImageProvide
         const behavior=latestPayload(run,'behavior-review','behavior_review_findings');
         if(!actor.executionId||subject?.subjectAuthorExecutionIds?.includes(actor.executionId)) throw new Error('Design assurance disposition actor must be independent from pinned subject authors');
         const enriched={...report,subjectAuthorExecutionIds:subject?.subjectAuthorExecutionIds,reviewerExecutionId:actor.executionId};
-        assertAssuranceConsistency({subject, visual, behavior, report:enriched, reviewerId:actor.executionId});
+        assertAssuranceConsistency({subject, visual, behavior, report:enriched, startRefs:run.input.reviewSubjectRefs, reviewerId:actor.executionId, sourceReviewerIds:assuranceSourceReviewers(run)});
         enrichedPayloads.design_review=enriched;
       }
       for(const artifact of artifacts) {
@@ -906,7 +910,7 @@ export function createCreativeHostApi({engine,artifactRootForRun,hasImageProvide
           const visual=latestPayload(run,'visual-review','visual_review_findings'),behavior=latestPayload(run,'behavior-review','behavior_review_findings');
           try {
             const outcome=run.nodeStates['assurance-disposition']?.status==='completed' ? run.nodeStates['assurance-disposition'].outcome : undefined;
-            assertAssuranceConsistency({subject,visual,behavior,report,outcome,startRefs:run.input.reviewSubjectRefs,reviewerId:attempt.actor?.executionId});
+            assertAssuranceConsistency({subject,visual,behavior,report,outcome,startRefs:run.input.reviewSubjectRefs,reviewerId:attempt.actor?.executionId,sourceReviewerIds:assuranceSourceReviewers(run)});
           } catch(error) { addIssue('design-assurance-invalid',`nodeStates.${node.id}.output.design_review`,String(error.message??error),'Rerun source reviews against the frozen subjects; then submit a disposition preserving their findings.'); }
         }
         if(node.id==='pin-review-subject') {
@@ -930,7 +934,7 @@ export function createCreativeHostApi({engine,artifactRootForRun,hasImageProvide
         if(node.id==='visual-review'||node.id==='behavior-review') {
           const kind=node.id==='visual-review'?'visual_review_findings':'behavior_review_findings';
           const review=payloads[kind],subject=latestPayload(run,'pin-review-subject','review_subject');
-          if(!review||!sameAssuranceRefs(review.subjectRefs,subject?.subjectRefs)||!attempt.actor?.executionId||review.reviewerExecutionId!==attempt.actor.executionId||subject?.subjectAuthorExecutionIds?.includes(attempt.actor.executionId)) addIssue('design-assurance-review-invalid',`nodeStates.${node.id}.output.${kind}`,'Review does not cite the current frozen subjects or authenticated independent reviewer.','Rerun this source review with a trusted independent execution.');
+          if(!review||!sameAssuranceRefs(review.subjectRefs,subject?.subjectRefs)||!attempt.actor?.executionId||review.reviewerExecutionId!==attempt.actor.executionId||subject?.subjectAuthorExecutionIds?.includes(attempt.actor.executionId)||stableJson(review.subjectAuthorExecutionIds)!==stableJson(subject?.subjectAuthorExecutionIds)) addIssue('design-assurance-review-invalid',`nodeStates.${node.id}.output.${kind}`,'Review does not cite the current frozen subjects or authenticated independent reviewer.','Rerun this source review with a trusted independent execution.');
         }
       }
       if(node.type==='decision'&&state.outcome!==undefined&&state.outcome!==null) {

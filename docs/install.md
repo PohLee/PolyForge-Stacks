@@ -1,10 +1,10 @@
 # Installing PolyForge
 
-PolyForge installs from the npm package without a background service or a dependency on Paperclip. Node.js is required. The package name and release must be available in the npm registry before `npx` can fetch them. You can also run `node bin/polyforge.mjs` from an unpacked package offline.
+PolyForge installs from an npm archive without a background service or a dependency on Paperclip. Node.js is required. Use the CLI from a locally built or explicitly supplied release archive. The following examples assume you have unpacked that archive and replaced `/path/to/release` with its location.
 
 ```sh
-npx @polyforge/stacks@latest init --scope project --stacks adlc,adlc-creative
-npx @polyforge/stacks@latest init --scope global --stacks adlc --harnesses codex,claude
+node /path/to/release/bin/polyforge.mjs init --scope project --stacks adlc,adlc-creative
+node /path/to/release/bin/polyforge.mjs init --scope global --stacks adlc --harnesses codex,claude
 ```
 
 Run project commands inside the target Git repository, or supply `--project <directory>`. The global command can run outside a repository; add `--bind --project <directory>` to initialize a project against that exact global release. After an existing global installation, run its `bin/polyforge.mjs init --scope global --bind --project <directory>`; this reuses its selected stacks and harnesses. Non-interactive use requires explicit scope, stacks and, for global, harnesses. Without them an interactive terminal prompts for choices. `install` is an alias of `init`. Stack aliases `creative-team` and `adlc-creative-team` resolve to `adlc-creative`.
@@ -14,11 +14,11 @@ Project installation creates a generic `.agents/skills/polyforge/SKILL.md`, a ma
 A global binding records the release ID in the project lock; changing the global default does not change that binding. Restore the exact release if it is absent. Project installations can be copied with their release directory. The installer never silently falls back to a newer global version. Keep `.agents/polyforge/releases/` if the project installation must work on another machine. Runs and their pinned material remain local under `.polyforge/local/`. Existing runs resolve their recorded release and stop if its manifest or content is missing or changed.
 
 ```sh
-npx @polyforge/stacks@latest update --scope project --check
-npx @polyforge/stacks@latest update --scope project --dry-run
-npx @polyforge/stacks@latest update --scope project
-npx @polyforge/stacks@latest update --scope project --rollback
-npx @polyforge/stacks@latest doctor --scope project
+node /path/to/release/bin/polyforge.mjs update --scope project --check
+node /path/to/release/bin/polyforge.mjs update --scope project --dry-run
+node /path/to/release/bin/polyforge.mjs update --scope project
+node /path/to/release/bin/polyforge.mjs update --scope project --rollback
+node /path/to/release/bin/polyforge.mjs doctor --scope project
 ```
 
 Use `--scope global` to update the global default. The installed release also contains `bin/polyforge.mjs`, so these commands can run offline with a verified local package. Updates use the package that runs the command, not an online version lookup. `--check` and `--dry-run` inspect that package and make no changes; they do not claim that it is the latest published version. `--to` accepts the available bundle ID. A single-stack update is refused when the bundle changes because this release format versions the selected combination together. Updating does not enable new stacks or hooks. Re-run `init` with explicit selections to change stacks or harnesses. No hooks are installed.
