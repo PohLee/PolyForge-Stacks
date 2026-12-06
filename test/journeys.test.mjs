@@ -76,7 +76,7 @@ function setup(t) {
   return { opts, submit, review, decide };
 }
 const source_request = { id: 'r', version: '1' };
-for (const disposition of ['needs-info', 'ready'])
+for (const disposition of ['needs-info', 'closed', 'ready'])
   test('real triage to ' + (disposition === 'ready' ? 'G1 hold' : disposition), (t) => {
     const { opts, submit, review, decide } = setup(t);
     engine.start({
@@ -95,6 +95,7 @@ for (const disposition of ['needs-info', 'ready'])
         category: 'bug',
         surface: 'issue',
         disposition,
+        reason: 'Already delivered',
         questions: ['Which screen?'],
         duplicateCheck: lookup,
         priorDecisionCheck: lookup,
@@ -136,9 +137,15 @@ for (const disposition of ['needs-info', 'ready'])
     review('assess-request');
     engine.recover(opts);
     const evidence = ['triage_report', 'source_request'];
-    assert.throws(() => decide('triage-disposition', 'closed', evidence));
+    assert.throws(() => decide('triage-disposition', disposition === 'closed' ? 'ready' : 'closed', evidence));
+    assert.equal(engine.status(opts).triageSummary, undefined);
     const next = decide('triage-disposition', disposition, evidence);
-    if (disposition === 'needs-info') return assert.equal(next.ends[0].output, 'request_needs_info');
+    assert.deepEqual(engine.status(opts).triageSummary, disposition === 'needs-info'
+      ? { disposition, questions: ['Which screen?'] }
+      : disposition === 'closed' ? { disposition, reason: 'Already delivered' }
+      : { disposition, problem: 'failure', owner: 'owner', nextGraph: 'implementation',
+        rationale: 'Checked exact inputs', acceptanceBoundary: 'fixed', evidenceRef: 'reproduction' });
+    if (disposition !== 'ready') return assert.equal(next.ends[0].output, disposition === 'closed' ? 'request_closed' : 'request_needs_info');
     submit('prepare-admission', {
       admission_plan: art({
         entry: 'entry-a',
@@ -153,6 +160,7 @@ for (const disposition of ['needs-info', 'ready'])
     decide('admission-route', 'human-review', ['routing_evidence'], proof);
     const held = decide('g1', 'hold', ['admission_plan']);
     assert.equal(engine.hook(opts).action, 'held');
+    assert.equal(engine.status(opts).triageSummary.deliveryStatus, 'held');
     engine.recover(opts);
     assert.deepEqual(held.active, []);
     assert.equal(held.ends[0].output, 'backlog_held');

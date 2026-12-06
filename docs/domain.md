@@ -1,5 +1,17 @@
 # Portable domain checks
 
+## Optional defect case reports
+
+For `bug-fast-lane@0.1.1`, an evidence-attestor may include `defectCaseReports` in the signed submission claims for `integrate-candidate`. Inspect both CI runs before signing. Provide a `red` and a `green` object in the format below. Use the red-test commit and the submitted PR head respectively. Use `failed` on red and `passed` on green. Both must identify the same case, assertion, configured check and acceptance item (the fix proof's BDD ID or DEFECT ID).
+
+```json
+{"headSha":"<full commit SHA>","checkName":"defect","acceptanceId":"DEFECT-42","caseId":"export.large","executed":true,"assertion":"all requested rows are exported","result":"failed"}
+```
+
+The portable CLI returns `defectCaseReview` on submission and subsequent status reads, labeled `local-attestor`. A missing or mismatched member of a supplied report pair produces an unverified advisory. Omit the claim to opt out. The report records the local observer's observation and does not authorize a merge.
+
+## Gate checks
+
 The runtime calls `validateDomain` at start, submission, decision and recovery. It uses the bundled ADLC and Creative pure validators and the evidence contracts translated from Core. The engine supplies the graph, current inputs, versioned artifacts, completed nodes and decision context. Errors stop the transition. A local checkpoint is not evidence of a Paperclip approval or merge.
 
 The admission plan uses the source G1 routing rules. A ready triage report must meet the source evidence contract, and its disposition must match the decision. Unresolved product direction routes to needs-info. Product and Creative artifact schemas are checked on submission. G2 requires human authority, exact EGM revisions, and for 0.1.4 all three current independent council opinions. G3 checks current manifest identity, behavior change and audit findings. G5 checks the exact PR head, passing verification and reviews, current pins and CI snapshot. G4 and other gates continue to use their graph rules and required evidence.
