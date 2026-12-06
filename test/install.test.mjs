@@ -11,7 +11,8 @@ const hash = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const freshTemp = (prefix) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 function fixture(version = 'one') {
   const dir = freshTemp('polyforge-install-');
-  for (const f of ['bin/polyforge.mjs', 'install/installer.mjs']) {
+  const launcher = ['bin/polyforge.mjs', 'install/installer.mjs', 'runtime/run-id.mjs'];
+  for (const f of launcher) {
     fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
     fs.copyFileSync(path.join(root, f), path.join(dir, f));
   }
@@ -25,7 +26,7 @@ function fixture(version = 'one') {
     fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
     fs.writeFileSync(path.join(dir, f), v);
   }
-  const common = ['bin/polyforge.mjs', 'install/installer.mjs', 'runtime/cli.mjs', 'runtime/handoff.mjs'];
+  const common = [...launcher, 'runtime/cli.mjs', 'runtime/handoff.mjs'];
   const stacks = {};
   for (const name of ['adlc', 'adlc-creative'])
     stacks[name] = {
@@ -134,6 +135,22 @@ test('global selection can bind a project and change owned harness links', () =>
   assert.equal(r.status, 0, r.stderr);
   assert.ok(!fs.existsSync(path.join(home, '.agents/skills/polyforge')));
   assert.ok(fs.lstatSync(path.join(home, '.claude/skills/polyforge')).isSymbolicLink());
+  const globalLock = path.join(home, '.polyforge/global.lock.json');
+  const beforeBind = fs.readFileSync(globalLock, 'utf8');
+  const secondProject = freshTemp('polyforge-bound-second-');
+  r = invoke('init', '--scope', 'global', '--bind', '--project', secondProject);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(fs.readFileSync(globalLock, 'utf8'), beforeBind);
+  r = invoke('init', '--scope', 'global', '--stacks', 'adlc', '--harnesses', 'codex', '--bind', '--project', project);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /Project is already initialized/);
+  assert.equal(fs.readFileSync(globalLock, 'utf8'), beforeBind);
+  const blockedProject = freshTemp('polyforge-bind-blocked-');
+  fs.writeFileSync(path.join(blockedProject, 'docs'), 'Existing project file');
+  r = invoke('init', '--scope', 'global', '--stacks', 'adlc', '--harnesses', 'codex', '--bind', '--project', blockedProject);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /Project directory is occupied/);
+  assert.equal(fs.readFileSync(globalLock, 'utf8'), beforeBind);
   r = invoke('update', '--scope', 'global', '--rollback');
   assert.equal(r.status, 0, r.stderr);
   assert.ok(fs.lstatSync(path.join(home, '.agents/skills/polyforge')).isSymbolicLink());
@@ -193,12 +210,12 @@ test('run dispatch uses the retained release recorded by a checkpoint', () => {
   const old = JSON.parse(fs.readFileSync(lockPath));
   r = run(second, project, 'update', '--scope', 'project');
   assert.equal(r.status, 0, r.stderr);
-  const checkpoint = path.join(project, '.polyforge/local/runs/r1.json');
+  const checkpoint = path.join(project, '.polyforge/local/runs/r.1.json');
   fs.mkdirSync(path.dirname(checkpoint), { recursive: true });
   fs.writeFileSync(checkpoint, JSON.stringify({ releaseId: old.release }));
   const oldRuntime = path.join(project, '.agents/polyforge/releases', old.release, 'runtime/cli.mjs');
   fs.appendFileSync(oldRuntime, 'tampered');
-  r = run(second, project, 'status', '--run', 'r1');
+  r = run(second, project, 'status', '--run', 'r.1');
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /integrity check failed/);
 });

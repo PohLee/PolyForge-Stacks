@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { pack } from '../shared/adlc/index.mjs';
 import { createAdlcHostApi } from '../shared/adlc/runtime/host-api.mjs';
-import { start, submit, review, decisionSigningMessage } from '../runtime/engine.mjs';
+import { start, submit, review, recover, decisionSigningMessage } from '../runtime/engine.mjs';
+import { selfReviewRounds, supervisorEvidence } from './review-evidence-fixture.mjs';
 
 const role = 'cto-caio';
 const oldRole = 'cto';
@@ -67,11 +68,16 @@ test('portable manual prioritization review requires an independent owner with P
   t.after(()=>{if(previous===undefined)delete process.env.POLYFORGE_AUTHORITY;else process.env.POLYFORGE_AUTHORITY=previous});
   writeFileSync(trust,JSON.stringify({project,keys:keys.map(k=>({id:k.id,kind:'human',roles:k.id==='pe'?['human-owner','principal-engineer']:['human-owner'],publicKey:k.publicKey.export({type:'spki',format:'pem'})}))}));
   const opts={project,releaseRoot:release,runId:'review'};start({...opts,stack:'example',graphId:g.id,mode:'manual'});
-  submit(opts,{nodeId:node.id,actor:'chief',session:'chief-session',artifacts:{result:{version:'1',value:{ok:true}}}});
-  const data={nodeId:node.id,actor:'pe',session:'pe-session',outcome:'approve',rationale:'Independent review',isolationEvidence:'separate execution'};
+  const artifacts={result:{version:'1',value:{ok:true}}};
+  submit(opts,{nodeId:node.id,actor:'chief',session:'chief-session',artifacts,selfReviews:selfReviewRounds(opts,node.id,artifacts)});
+  const data={nodeId:node.id,actor:'pe',session:'pe-session',outcome:'approve',rationale:'Independent review',isolationEvidence:'separate execution',evidence:supervisorEvidence(opts,node.id)};
   const signed=(payload,key)=>({...payload,authority:{keyId:key.id,signature:sign(null,Buffer.from(decisionSigningMessage(opts,payload)),key.privateKey).toString('base64')}});
   assert.throws(()=>review(opts,{...data,actor:'chief'}),/distinct actor/);
   assert.throws(()=>review(opts,signed({...data,session:'chief-session'},keys[0])),/distinct actor/);
   assert.throws(()=>review(opts,signed({...data,actor:'other'},keys[1])),/Prioritization review requires the Principal Engineer role/);
   assert.doesNotThrow(()=>review(opts,signed(data,keys[0])));
+  const config = JSON.parse(readFileSync(trust, 'utf8'));
+  config.keys.find((key) => key.id === 'pe').roles = ['human-owner'];
+  writeFileSync(trust, JSON.stringify(config));
+  assert.throws(() => recover(opts), /Prioritization review requires the Principal Engineer role/);
 });

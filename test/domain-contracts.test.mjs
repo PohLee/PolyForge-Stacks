@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { validateDomain } from '../runtime/domain.mjs';
 const check = ({
   graph = 'request-triage',
@@ -16,6 +17,111 @@ const check = ({
     payload,
   });
 const art = (value) => ({ value, version: '1' });
+test('technical and Creative gates honor the current assessment', () => {
+  const spike = {
+    graph: 'implementation', node: 'spike-route', state: { artifacts: { spike_plan: art({ required: true }) } },
+  };
+  assert.equal(check({ ...spike, payload: { outcome: 'skip' } }).ok, false);
+  assert.equal(check({ ...spike, payload: { outcome: 'required' } }).ok, true);
+  const conclusion = {
+    graph: 'implementation', node: 'spike-result',
+    state: { artifacts: { spike_conclusion: art({ outcome: 'pe' }) } },
+  };
+  assert.equal(check({ ...conclusion, payload: { outcome: 'pass' } }).ok, false);
+  assert.equal(check({ ...conclusion, payload: { outcome: 'pe' } }).ok, true);
+  const candidateRef = { id: 'candidate', version: '2' };
+  const contextRef = { id: 'context', version: '1' };
+  const evaluation = { id: 'evaluation', version: '1', candidateRef, contextRef, disposition: 'complete', findings: [] };
+  const artifacts = {
+    minor_ui_candidate: { ...art({ ...candidateRef, contextRef }), nodeId: 'make-minor-change' },
+    ui_change_context: { ...art(contextRef), nodeId: 'pin-current-design' },
+    minor_ui_evaluation: { ...art(evaluation), nodeId: 'independent-evaluation' },
+  };
+  const minor = {
+    graph: 'minor-ui-change', node: 'minor-disposition',
+    state: {
+      artifacts,
+      completed: { 'make-minor-change': {}, 'pin-current-design': {}, 'independent-evaluation': {} },
+    },
+  };
+  const accepted = { ...minor, payload: { outcome: 'accepted' } };
+  assert.equal(check(accepted).ok, true);
+  artifacts.minor_ui_evaluation.value = { ...evaluation, candidateRef: { ...candidateRef, version: '1' } };
+  assert.match(check(accepted).errors.join(), /exact candidate/);
+  artifacts.minor_ui_evaluation.value = { ...evaluation, contextRef: { ...contextRef, version: '0' } };
+  assert.match(check(accepted).errors.join(), /exact change context/);
+  artifacts.minor_ui_evaluation.value = { ...evaluation, disposition: 'revision' };
+  assert.match(check(accepted).errors.join(), /complete independent evaluation/);
+});
+
+test('current verification rejects compatibility proof for a superseded plan at the same head', () => {
+  const headSha = 'a'.repeat(40);
+  const plan = { id: 'plan', version: '2', headSha, riskProbe: { applicable: true, checkName: 'compatibility' } };
+  const manifest = {
+    id: 'manifest', version: '1', checkoutSha: headSha, expectedScenarios: ['S1'], dimensions: [],
+    results: [{ scenarioId: 'S1', result: 'pass', dimensions: {}, evidenceRefs: ['receipt'], environment: 'CI' }],
+  };
+  const compatibilityProof = {
+    planRef: { id: plan.id, version: plan.version }, headSha, result: 'pass', callerVersion: '1',
+    procedure: 'Run the prior caller', observed: 'Pass', environment: 'CI', receiptRef: 'receipt',
+    checkName: 'compatibility',
+  };
+  const validate = (proof, modernize = plan) => validateDomain({
+    graph: { id: 'verification', version: '0.1.11' },
+    node: { id: 'verify-head' }, action: 'submit',
+    state: { artifacts: { modernize_report: art(modernize) } },
+    payload: { artifacts: { verification_manifest: art({ ...manifest, compatibilityProof: proof }) } },
+  });
+  assert.deepEqual(validate(compatibilityProof).errors, []);
+  const stale = { ...compatibilityProof, planRef: { ...compatibilityProof.planRef, version: '1' } };
+  assert.match(validate(stale).errors.join(), /requires a current plan/);
+  assert.match(validate(undefined, { ...plan, riskProbe: {} }).errors.join(), /declared compatibility probe/);
+  assert.match(validate(
+    { ...compatibilityProof, planRef: { id: plan.id } },
+    { ...plan, version: undefined },
+  ).errors.join(), /versioned compatibility plan/);
+});
+
+test('portable council derives reviewer provenance from verified assignments', () => {
+  const deliverables = ['prd', 'acceptance.feature'].map((key) => ({
+    key, revisionId: '1', digest: createHash('sha256').update(key).digest('hex'),
+  }));
+  const basis = { id: 'basis', version: '1', deliverables };
+  const author = { nodeId: 'draft-requirements', name: 'product_spec_basis', actor: 'pm', session: 'pm-session', value: basis };
+  const seats = ['value', 'behavior', 'evidence'].map((axis) => {
+    const nodeId = 'product-council-' + axis;
+    const actor = axis + '-reviewer';
+    const session = axis + '-session';
+    return {
+      entry: {
+        nodeId, name: 'product_council_opinion', actor, session, attempt: 1,
+        value: {
+          id: axis, version: '1', basisRef: { id: basis.id, version: basis.version }, deliverables,
+          verdict: 'pass', rationale: 'Reviewed', findings: [], evidenceRefs: ['receipt'],
+        },
+      },
+      assignment: { actor, session, seat: { agentId: actor, vendor: axis, model: axis + '-model' } },
+    };
+  });
+  const state = {
+    artifactHistory: [author, ...seats.map(({ entry }) => entry)],
+    completed: Object.fromEntries([author, ...seats.map(({ entry }) => entry)].map(({ nodeId }) => [nodeId, { attempt: 1 }])),
+    assignments: Object.fromEntries(seats.map(({ entry, assignment }) => [entry.nodeId, assignment])),
+  };
+  const validate = () => check({
+    graph: 'requirements-baseline', node: 'product-council-route', state,
+    payload: {
+      outcome: 'pass', attestationVerified: true,
+      attestorRoles: ['evidence-attestor'], verifiedClaims: { reviewIndependence: true },
+    },
+  });
+  assert.deepEqual(validate().errors, []);
+  for (const { entry, assignment } of seats) {
+    entry.value.reviewer = { agentId: entry.actor, executionId: entry.session, vendor: entry.actor, model: entry.actor };
+    assignment.seat.vendor = 'same-vendor';
+  }
+  assert.match(validate().errors.join(), /independent authenticated vendors/);
+});
 test('G1 admission route uses source rules, including costly and manual research', () => {
   const plan = { entry: 'entry-a', writesPlanned: true, newHighCostEpic: false, researchConclusion: true };
   const state = { artifacts: { admission_plan: art(plan) } };
@@ -780,7 +886,12 @@ test('verification exception uses signed supporting evidence and never allows a 
     };
   const state = {
     inputs: { pr_head: { headSha: head } },
-    artifacts: { verification_manifest: art(manifest) },
+    artifacts: {
+      verification_manifest: art(manifest),
+      modernize_report: art({
+        id: 'plan', version: '1', headSha: head, riskProbe: { applicable: false, reason: 'No affected callers' },
+      }),
+    },
   };
   const payload = {
     outcome: 'accept',
@@ -816,6 +927,7 @@ test('verification exception uses signed supporting evidence and never allows a 
       state: {
         ...state,
         artifacts: {
+            ...state.artifacts,
           verification_manifest: art({ ...manifest, results: [{ ...manifest.results[0], result: 'fail' }] }),
         },
       },

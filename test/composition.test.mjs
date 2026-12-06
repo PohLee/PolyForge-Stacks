@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { validateWorkflowInput, mappedOutputs, childInputs } from '../runtime/composition.mjs';
+import { selfReviewRounds, supervisorEvidence } from './review-evidence-fixture.mjs';
 
 const definition = JSON.parse(
   readFileSync(new URL('../dist/portable/adlc/definition.json', import.meta.url)),
@@ -96,7 +97,7 @@ test('real architecture composition advances through signed supervisor and owner
   const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const path = await import('node:path');
-  const { generateKeyPairSync, sign } = await import('node:crypto');
+  const { createHash, generateKeyPairSync, sign } = await import('node:crypto');
   const engine = await import('../runtime/engine.mjs');
   const project = mkdtempSync(path.join(tmpdir(), 'polyforge-composed-'));
   const prior = process.env.POLYFORGE_AUTHORITY;
@@ -119,7 +120,18 @@ test('real architecture composition advances through signed supervisor and owner
       }),
     );
     process.env.POLYFORGE_AUTHORITY = trustFile;
-    const opts = { project, runId: 'parent' };
+    const hash = (data) => createHash('sha256').update(data).digest('hex');
+    const definitionFile = 'dist/portable/adlc/definition.json';
+    const retainedDefinition = JSON.stringify(definition) + '\n';
+    const manifest = JSON.stringify({ [definitionFile]: hash(retainedDefinition) }, null, 2) + '\n';
+    const store = path.join(project, '.agents', 'polyforge');
+    const releaseId = hash(manifest);
+    const releaseRoot = path.join(store, 'releases', releaseId);
+    mkdirSync(path.dirname(path.join(releaseRoot, definitionFile)), { recursive: true });
+    mkdirSync(path.join(store, 'release-manifests'), { recursive: true });
+    writeFileSync(path.join(releaseRoot, definitionFile), retainedDefinition);
+    writeFileSync(path.join(store, 'release-manifests', releaseId + '.json'), manifest);
+    const opts = { project, runId: 'parent', releaseRoot };
     engine.start({
       ...opts,
       stack: 'adlc',
@@ -129,15 +141,17 @@ test('real architecture composition advances through signed supervisor and owner
       inputs: { workflowInput: input },
     });
     const parentState = engine.startChild(opts, 'architecture-review');
-    const childOpts = { project, runId: parentState.children['architecture-review'] };
+    const childOpts = { project, releaseRoot, runId: parentState.children['architecture-review'] };
     assert.throws(() => engine.collectChild(opts, 'architecture-review'), /terminal/);
+    const artifacts = {
+      architecture_baseline: { version: '1', ref: { id: 'baseline', version: '1' }, value: baseline },
+    };
     engine.submit(childOpts, {
       nodeId: 'architecture-baseline',
       actor: 'architect',
       session: 'work',
-      artifacts: {
-        architecture_baseline: { version: '1', ref: { id: 'baseline', version: '1' }, value: baseline },
-      },
+      artifacts,
+      selfReviews: selfReviewRounds(childOpts, 'architecture-baseline', artifacts),
     });
     const review = {
       nodeId: 'architecture-baseline',
@@ -146,6 +160,7 @@ test('real architecture composition advances through signed supervisor and owner
       outcome: 'approve',
       rationale: 'Reviewed independently',
       isolationEvidence: 'session evidence',
+      evidence: supervisorEvidence(childOpts, 'architecture-baseline'),
     };
     review.authority = {
       keyId: 'owner',
@@ -173,7 +188,30 @@ test('real architecture composition advances through signed supervisor and owner
         keys.privateKey,
       ).toString('base64'),
     };
-    engine.decide(childOpts, decision);
+    const accepted = engine.decide(childOpts, decision);
+    assert.deepEqual(accepted.workflowOutput, { architectureBaseline: baseline });
+    const previous = {
+      runId: childOpts.runId, decisionId: accepted.decisions.at(-1).id, systemId: 'orders',
+      baseline: { artifactId: 'baseline', version: '1' },
+    };
+    const revision = { project, runId: 'revision' };
+    engine.start({
+      ...revision, stack: 'adlc', graphId: 'system-architecture', mode: 'manual',
+      inputs: { ...input, previous_architecture: previous },
+    });
+    const submitRevision = (invariants) => {
+      const artifacts = { architecture_baseline: { version: '2', value: { ...baseline, id: 'baseline', invariants } } };
+      return engine.submit(revision, {
+        nodeId: 'architecture-baseline', actor: 'architect', session: 'new-work', artifacts,
+        selfReviews: selfReviewRounds(revision, 'architecture-baseline', artifacts),
+      });
+    };
+    assert.throws(() => submitRevision([{ ...baseline.invariants[0], id: 'INV-new' }]), /Preserve invariant/);
+    assert.ok(submitRevision(baseline.invariants).pendingReview['architecture-baseline']);
+    assert.throws(() => engine.start({
+      ...revision, runId: 'wrong-approval', stack: 'adlc', graphId: 'system-architecture', mode: 'manual',
+      inputs: { ...input, previous_architecture: { ...previous, baseline: { ...previous.baseline, version: '0' } } },
+    }), /does not cover this baseline version/);
     const result = engine.collectChild(opts, 'architecture-review');
     assert.deepEqual(result.workflowOutput, { architectureBaseline: baseline });
   } finally {

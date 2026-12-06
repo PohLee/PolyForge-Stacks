@@ -212,6 +212,13 @@ export function validateCreativeArtifact(kind, payload, { requireContractPins = 
   return { valid:errors.length===0,errors };
 }
 
+export function assertMinorEvaluation(evaluation) {
+  if (!evaluation || evaluation.disposition !== 'complete' ||
+      evaluation.findings?.some(item => !['resolved', 'accepted-exception'].includes(item.status))) {
+    throw new Error('Minor UI acceptance requires a complete independent evaluation without unresolved findings');
+  }
+}
+
 export function assertCreativeArtifact(kind,payload,options) {
   const result=validateCreativeArtifact(kind,payload,options);
   if (!result.valid) throw new Error(`Invalid ${kind} artifact: ${result.errors.join('; ')}`);

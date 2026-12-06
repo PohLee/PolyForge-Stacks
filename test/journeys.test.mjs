@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtempSync, realpathSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { mkdirSync, mkdtempSync, realpathSync, unlinkSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import * as engine from '../runtime/engine.mjs';
 import { exportTransfer, inspectTransfer } from '../runtime/handoff.mjs';
+import { selfReviewRounds, supervisorEvidence } from './review-evidence-fixture.mjs';
 const art = (value) => ({ version: '1', value });
 function setup(t) {
   const project = realpathSync.native(mkdtempSync(join(tmpdir(), 'pf-real-')));
@@ -41,9 +42,12 @@ function setup(t) {
       ),
     },
   });
-  const submit = (nodeId, artifacts) =>
-    engine.submit(opts, { nodeId, actor: 'worker', session: 'work', artifacts });
-  const review = (nodeId) =>
+  const submit = (nodeId, artifacts, extra = {}) =>
+    engine.submit(opts, {
+      nodeId, actor: 'worker-' + nodeId, session: 'work-' + nodeId, artifacts,
+      selfReviews: selfReviewRounds(opts, nodeId, artifacts), ...extra,
+    });
+  const review = (nodeId, extra = {}) =>
     engine.review(
       opts,
       signed({
@@ -53,6 +57,8 @@ function setup(t) {
         isolationEvidence: 'separate review log',
         outcome: 'approve',
         rationale: 'Reviewed current revision',
+        evidence: supervisorEvidence(opts, nodeId),
+        ...extra,
       }),
     );
   const decide = (nodeId, outcome, evidence, supportingEvidence) =>
@@ -174,6 +180,137 @@ test('real Creative intake ends without design work', (t) => {
     'no-design-work',
   );
 });
+test('legacy verification reaches acceptance with three independently approved reports', (t) => {
+  const { opts, submit, review, decide } = setup(t);
+  const candidateRefs = [{ artifactId: 'candidate', version: '1' }];
+  engine.start({
+    ...opts, stack: 'adlc', graphId: 'verification', graphVersion: '0.1.7', mode: 'manual',
+    inputs: {
+      implementation_candidate: candidateRefs,
+      versioned_requirement: { id: 'requirement', version: '1' },
+      product_decision_refs: [{ id: 'decision', version: '1' }],
+      acceptance_criteria: [{ id: 'AC-1', description: 'Candidate is verified', requirementIds: ['R1'] }],
+    },
+  });
+  const fixed = { fixed_candidate_identity: art({ id: 'fixed', version: '1' }) };
+  assert.throws(() => submit('freeze-candidate', fixed, { selfReviews: undefined }), /recorded self-review/);
+  submit('freeze-candidate', fixed);
+  assert.throws(() => review('freeze-candidate', { evidence: [] }), /evidence item/);
+  const evidence = supervisorEvidence(opts, 'freeze-candidate');
+  const stale = evidence.map((item) => item.selfReviewRef
+    ? { ...item, selfReviewRef: { ...item.selfReviewRef, attempt: 2 } }
+    : item);
+  assert.throws(() => review('freeze-candidate', { evidence: stale }), /latest recorded self-review/);
+  const wrongVersion = evidence.map((item) => ({ ...item, subjectRefs: [{ artifactId: 'fixed', version: '0' }] }));
+  assert.throws(() => review('freeze-candidate', { evidence: wrongVersion }), /exact candidate version/);
+  review('freeze-candidate');
+  const sourceNodes = ['qa', 'security', 'regression'];
+  const proof = (nodeId) => ({
+    kind: 'report', ref: 'observation:' + nodeId, observed: 'Checked',
+    receiptRef: { id: 'receipt:' + nodeId, version: '1' },
+  });
+  for (const nodeId of sourceNodes) {
+    submit(nodeId, { [nodeId + '_report']: art({ id: nodeId, version: '1', candidateRefs, evidence: [proof(nodeId)] }) });
+    review(nodeId);
+  }
+  const reportRefs = sourceNodes.map((artifactId) => ({ artifactId, version: '1' }));
+  const matrix = {
+    id: 'matrix', version: '1', candidateRefs, reportRefs,
+    criteria: [{
+      id: 'AC-1', result: 'pass',
+      evidence: [{
+        ...proof('qa'),
+        sourceRef: { ...reportRefs[0], runId: opts.runId, nodeId: 'qa', attemptNumber: 1 },
+      }],
+    }],
+  };
+  assert.throws(() => submit('acceptance-matrix', {
+    acceptance_matrix: art({ ...matrix, reportRefs: reportRefs.slice(1) }),
+  }), /exact current accepted verification reports/);
+  submit('acceptance-matrix', { acceptance_matrix: art(matrix) });
+  review('acceptance-matrix');
+  const result = decide('acceptance-gate', 'accept', [
+    'fixed_candidate_identity', 'qa_report', 'security_report', 'regression_report', 'acceptance_matrix',
+  ]);
+  assert.equal(result.ends[0].output, 'acceptance_decision');
+});
+
+test('technical design acceptance authorizes same-project drift by exact signed decision', (t) => {
+  const { opts, submit, review, decide } = setup(t);
+  const requirement = { id: 'REQ-1', version: '1' };
+  const feature = 'orders';
+  const input = { versioned_requirement: requirement, feature, product_decision_refs: [{ id: 'product', version: '1' }] };
+  engine.start({ ...opts, stack: 'adlc', graphId: 'technical-design', graphVersion: '0.1.0', mode: 'manual', inputs: input });
+  const designRef = { id: 'design', version: '1' };
+  submit('draft-technical-design', { technical_design: art({
+    ...designRef, requirementRefs: [requirement], problem: 'Avoid inconsistent writes', scope: 'Orders',
+    approach: 'Single writer', rollback: 'Restore prior route', alternatives: [{ name: 'Dual writer', reason: 'Races' }],
+    boundaries: [{ path: 'src/order.mjs', responsibility: 'Own writes' }],
+    failureModes: [{ scenario: 'Store unavailable', handling: 'Retry' }],
+    verification: [{ claim: 'Single writer', check: 'Required checks' }],
+    contextIndex: [{ path: 'src/order.mjs', purpose: 'Inspect write boundary' }],
+  }) });
+  review('draft-technical-design');
+  submit('comprehension-review', { design_comprehension: art({
+    id: 'comprehension', version: '1', designRefs: [designRef], paraphrase: 'Orders own writes',
+    sessionRef: 'fresh-context', readPaths: ['src/order.mjs'], gaps: [],
+  }) }, { isolationEvidence: 'Separate reviewer context' });
+  review('comprehension-review');
+  submit('design-audit', { design_audit: art({
+    id: 'audit', version: '1', designRefs: [designRef],
+    axes: ['zoom-out-reuse', 'comprehension', 'failure-modes', 'implementation-feasibility'].map((axis) => ({
+      axis, verdict: 'pass', evidenceRef: 'audit/' + axis,
+    })), findings: [],
+  }) }, { isolationEvidence: 'Separate reviewer context' });
+  review('design-audit');
+  const accepted = decide('technical-design-gate', 'accept', ['technical_design', 'design_comprehension', 'design_audit']);
+  assert.equal(accepted.ends[0].output, 'accepted_technical_design');
+  const context = { decisionId: accepted.decisions.at(-1).id, design: designRef };
+  const driftInput = { ...input, technical_design_context: context, code_sha: 'c'.repeat(40) };
+  const startDrift = (runId, inputs = driftInput) => engine.start({
+    project: opts.project, runId, stack: 'adlc', graphId: 'design-drift', mode: 'manual', inputs,
+  });
+  startDrift('drift');
+  const implementation = engine.start({
+    ...opts, runId: 'implementation', stack: 'adlc', graphId: 'implementation', graphVersion: '0.1.7', mode: 'manual',
+    inputs: { ...input, technical_design_context: context,
+      architecture_context: { disposition: 'not-applicable', rationale: 'The existing architecture is sufficient' },
+      final_design_identity: designRef,
+    },
+  });
+  assert.deepEqual(implementation.active, ['classify-implementation']);
+  assert.throws(() => startDrift('other-feature', { ...driftInput, feature: 'other' }), /another feature/);
+  assert.throws(() => startDrift('stale-design', { ...driftInput,
+    technical_design_context: { ...context, design: { ...designRef, version: '0' } },
+  }), /exact current candidate/);
+  const sourcePath = join(opts.project, '.polyforge/local/runs', opts.runId + '.json');
+  const sourceBytes = readFileSync(sourcePath, 'utf8');
+  const { checksum, ...changed } = JSON.parse(sourceBytes);
+  changed.decisions.at(-1).subjects.technical_design.digest = '0'.repeat(64);
+  writeFileSync(sourcePath, JSON.stringify({
+    ...changed, checksum: createHash('sha256').update(JSON.stringify(changed)).digest('hex'),
+  }));
+  assert.throws(() => startDrift('altered-approval'), /Recorded approval no longer verifies/);
+  writeFileSync(sourcePath, sourceBytes);
+  const trustPath = process.env.POLYFORGE_AUTHORITY;
+  const trust = JSON.parse(readFileSync(trustPath, 'utf8'));
+  writeFileSync(trustPath, JSON.stringify({ ...trust, keys: [] }));
+  assert.throws(() => engine.recover({ project: opts.project, runId: 'drift' }), /Recorded approval no longer verifies/);
+  writeFileSync(trustPath, JSON.stringify(trust));
+  opts.runId = 'drift';
+  submit('compare-design-code', { design_drift_report: art({
+    id: 'drift-report', version: '1', designRefs: [designRef], codeSha: driftInput.code_sha,
+    rows: [{ id: 'writer', designClaim: 'Single writer', codeRef: 'src/order.mjs:1',
+      observed: 'Orders own writes', evidenceRef: 'inspection', status: 'matched' }],
+  }) });
+  review('compare-design-code');
+  const reconciled = decide('drift-gate', 'ready',
+    ['design_drift_report', 'accepted_technical_design', 'code_sha'],
+    { accepted_technical_design: { ref: designRef } },
+  );
+  assert.equal(reconciled.ends[0].output, 'design_code_reconciled');
+});
+
 test('manual handoff freezes once, checks project, digest and head, never authorizes dispatch', async (t) => {
   const { opts } = setup(t),
     { project } = opts;
@@ -194,7 +331,8 @@ test('manual handoff freezes once, checks project, digest and head, never author
       { windowsHide: true, stdio: 'pipe' },
     );
   git('init');
-  writeFileSync(join(project, 'brief.md'), 'Request');
+  git('config', 'core.autocrlf', 'false');
+  writeFileSync(join(project, 'brief.md'), 'Request\n');
   git('add', 'brief.md');
   git('commit', '-m', 'Material');
   engine.start({
@@ -211,10 +349,37 @@ test('manual handoff freezes once, checks project, digest and head, never author
     target: 'paperclip',
     files: ['brief.md'],
   };
+  const outgoing = join(project, '.polyforge/local/handoffs/outgoing');
+  mkdirSync(join(outgoing, '..'), { recursive: true });
+  writeFileSync(outgoing, 'Occupied by a file');
+  await assert.rejects(exportTransfer(request));
+  assert.equal(engine.status(opts).handoff, undefined);
+  unlinkSync(outgoing);
+  await assert.rejects(engine.freezeForHandoff({ ...opts, transferId: 'failed-publication' }, () => ({
+    packet: {}, publish() { throw new Error('Publication failed'); }, discard() {},
+  })), /Publication failed/);
+  assert.equal(engine.status(opts).handoff, undefined);
   const packet = await exportTransfer(request);
   assert.deepEqual(await exportTransfer(request), packet);
   assert.throws(() => engine.recover(opts), /frozen/);
   const receive = { ...request, file: packet.path, digest: packet.digest };
+  const original = JSON.parse(readFileSync(packet.path, 'utf8'));
+  const legacy = {
+    ...original, format: 1,
+    materials: [{ path: 'brief.md', sha256: createHash('sha256').update('Request\n').digest('hex') }],
+  };
+  const legacyPath = join(project, 'legacy-packet.json');
+  const legacyBytes = JSON.stringify(legacy);
+  writeFileSync(legacyPath, legacyBytes);
+  assert.equal(inspectTransfer({
+    ...receive, file: legacyPath, digest: createHash('sha256').update(legacyBytes).digest('hex'),
+  }).untrustedMaterial.format, 1);
+  git('config', 'core.autocrlf', 'true');
+  writeFileSync(join(project, 'brief.md'), 'Request\r\n');
+  assert.equal(inspectTransfer(receive).untrustedMaterial.format, 2);
+  writeFileSync(join(project, 'brief.md'), 'Changed\r\n');
+  assert.throws(() => inspectTransfer(receive), /differs from the committed Git blob/);
+  writeFileSync(join(project, 'brief.md'), 'Request\r\n');
   assert.throws(() => inspectTransfer({ ...receive, projectId: 'other' }), /Wrong/);
   assert.throws(() => inspectTransfer({ ...receive, digest: 'forged' }), /SHA/);
   const receipt = inspectTransfer(receive, true);
@@ -223,4 +388,6 @@ test('manual handoff freezes once, checks project, digest and head, never author
   assert.deepEqual(inspectTransfer(receive, true), receipt);
   git('commit', '--allow-empty', '-m', 'Changed head');
   assert.throws(() => inspectTransfer(receive, true), /Stale/);
+  unlinkSync(packet.path);
+  assert.deepEqual(await exportTransfer(request), packet);
 });

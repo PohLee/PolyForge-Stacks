@@ -61,6 +61,8 @@ function records(which) {
       },
     ];
   if (which === 'unverified') visual.unverified = true;
+  if (which === 'source-authors') visual.subjectAuthorExecutionIds = ['other-author'];
+  if (which === 'source-reviewer') visual.reviewerExecutionId = 'other-reviewer';
   if (which === 'alias') report.subjectRefs = [{ ...ref, artifactId: 'other' }];
   if (which === 'coverage')
     visual.coverage = [
@@ -151,7 +153,7 @@ function local(which, outcome = 'verified', startRefs = [ref]) {
     rmSync(dir, { recursive: true, force: true });
   }
 }
-function host(which, outcome = 'verified') {
+function host(which, outcome = 'verified', recovery = false) {
   const r = records(which);
   const nodeStates = {};
   for (const [nodeId, kind, payload, executionId] of [
@@ -203,6 +205,7 @@ function host(which, outcome = 'verified') {
         sourceRef: { id: r.report.id, version: '1', kind: 'design_review' },
       })),
   });
+  if (recovery) return api.validateRun({ run, decisions: [] });
   return api.decideNode({
     runId: 'run',
     nodeId: 'assurance-disposition',
@@ -219,6 +222,8 @@ const reasons = {
   coverage: /coverage checks to pass/,
   kind: /exact pinned subjects/,
   'missing-coverage': /coverage must preserve source checks/,
+  'source-authors': /source review identity/,
+  'source-reviewer': /source review identity/,
 };
 for (const [bad, reason] of Object.entries(reasons))
   test(`both decision paths reject ${bad}`, async () => {
@@ -228,6 +233,10 @@ for (const [bad, reason] of Object.entries(reasons))
 test('both decision paths accept complete matching evidence', async () => {
   assert.equal(local('good'), 'design_verified');
   assert.deepEqual(await host('good'), { accepted: true });
+});
+test('Core recovery flags changed assurance source authors', async () => {
+  const result = await host('source-authors', 'verified', true);
+  assert.ok(result.issues.some((issue) => issue.code === 'design-assurance-review-invalid'));
 });
 test('local start subject cannot be replaced', () =>
   assert.throws(() => local('good', 'verified', [{ ...ref, version: 'v0' }]), /start reviewSubjectRefs/));

@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import readline from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { isRunId } from '../runtime/run-id.mjs';
 
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const relativePath = (root, p) => path.relative(root, p).split(path.sep).join('/');
@@ -118,7 +119,14 @@ const projectHarnessPaths = {
   gemini: '.gemini/commands/polyforge.toml',
   copilot: '.github/skills/polyforge/SKILL.md',
 };
-const skill = `---\nname: polyforge\ndescription: Select and use PolyForge stacks and workflows.\n---\n\n# PolyForge\n\nRead .agents/polyforge/stack.lock.json and index.md in the project; if unbound, read ~/.polyforge/global.lock.json and resolve its release under ~/.polyforge/releases/. A project lock takes precedence over the global default; never add unselected stacks. If a Paperclip assignment is present, perform only the assigned node and do not start a duplicate workflow. If the source is unclear, stop.\n\nRead the release docs/running.md, choose a stack and workflow that match the request, and follow their instructions. A global installation needs an explicit project binding before project workflow commands: run the installed global release's bin/polyforge.mjs init --scope global --bind --project <directory>. For init or update, ask in chat for missing scope, stack and harness choices, then pass explicit flags to the CLI. For init, install, update, doctor and rollback, use the PolyForge CLI in the installed release, as described by the index. Pass user choices as separate arguments, not shell text. For every workflow command run node <release>/bin/polyforge.mjs from the project directory; the dispatcher resolves the run's pinned release. For updates use npx @polyforge/stacks@latest update or an explicitly chosen offline package. Preserve knowledge and existing approvals. Missing credentials or verifiable evidence must stop the affected workflow.\n`;
+const projectDirectoryNames = [
+  'docs',
+  'knowledge/intents',
+  'knowledge/contract',
+  'knowledge/contracts',
+  '.agents/polyforge/overrides',
+];
+const skill = `---\nname: polyforge\ndescription: Select and use PolyForge stacks and workflows.\n---\n\n# PolyForge\n\nRead .agents/polyforge/stack.lock.json and index.md in the project; if unbound, read ~/.polyforge/global.lock.json and resolve its release under ~/.polyforge/releases/. A project lock takes precedence over the global default; never add unselected stacks. If a Paperclip assignment is present, perform only the assigned node and do not start a duplicate workflow. If the source is unclear, stop.\n\nRead the release docs/running.md, choose a stack and workflow that match the request, and follow their instructions. A global installation needs an explicit project binding before project workflow commands: run the installed global release's bin/polyforge.mjs init --scope global --bind --project <directory>. For init or update, ask in chat for missing scope, stack and harness choices, then pass explicit flags to the CLI. For init, install, update, doctor and rollback, use the PolyForge CLI in the installed release, as described by the index. Pass user choices as separate arguments, not shell text. For every workflow command run node <release>/bin/polyforge.mjs from the project directory; the dispatcher resolves the run's pinned release. For an upgrade use the CLI from the exact release package supplied by the operator. Preserve knowledge and existing approvals. Missing credentials or verifiable evidence must stop the affected workflow.\n`;
 const markerStart = '<!-- polyforge:start -->',
   markerEnd = '<!-- polyforge:end -->';
 function block(old) {
@@ -257,7 +265,7 @@ function release(base, b) {
   }
   return target;
 }
-function transaction(base, writes, links = []) {
+function transaction(base, writes, links, expectedLock) {
   for (const item of writes) assertFile(item.p);
   for (const item of links) assertLink(item);
   noSymlinkParents(base, true);
@@ -274,6 +282,9 @@ function transaction(base, writes, links = []) {
   let createdJournal = false;
   try {
     if (exists(journal)) throw Error(`Unfinished transaction: ${journal}; run recover first`);
+    assertFile(expectedLock.path);
+    const currentLock = exists(expectedLock.path) ? fs.readFileSync(expectedLock.path, 'utf8') : null;
+    if (currentLock !== expectedLock.bytes) throw Error('Installation changed during planning; retry the command');
     const backups = [];
     for (const { p } of writes) {
       if (exists(p) && !fs.lstatSync(p).isFile()) throw Error(`Not a regular file: ${p}`);
@@ -401,6 +412,111 @@ function checkManaged(old, root) {
 function usage() {
   return `Usage: polyforge init|install --scope project|global --stacks adlc,adlc-creative [--harnesses codex,claude,opencode,copilot,gemini] [--project PATH] [--bind]\n       polyforge update --scope project|global [--check|--dry-run|--rollback] [--project PATH]\n       polyforge doctor|recover --scope project|global [--project PATH]\nProject writes a shared skill; global requires at least one harness. Harness discovery is not yet verified.\n`;
 }
+function planProjectBinding(project, home, stacks, bundle) {
+  const previousContext = context;
+  const { id: releaseId, hashes } = bundle;
+  context = { scope: 'project', root: project };
+  try {
+    const pp = statePaths('project', project, home);
+    assertFile(pp.lock);
+    const oldProject = exists(pp.lock) ? read(pp.lock) : null;
+    if (oldProject) throw Error('Project is already initialized; its lock was preserved.');
+    const skillPath = path.join(project, '.agents', 'skills', 'polyforge', 'SKILL.md'),
+      index = path.join(project, '.agents', 'polyforge', 'index.md'),
+      config = path.join(project, '.agents', 'polyforge', 'project.json'),
+      agents = path.join(project, 'AGENTS.md');
+    for (const p of [skillPath, index, config])
+      if (exists(p)) throw Error('Existing file is not managed by PolyForge: ' + p);
+    const original = exists(agents) ? fs.readFileSync(agents, 'utf8') : '';
+    if (original.includes(markerStart) || original.includes(markerEnd))
+      throw Error('Existing PolyForge block is not owned by this installation');
+    const agentText = block(original),
+      agentBlock = agentText.slice(
+        agentText.indexOf(markerStart),
+        agentText.indexOf(markerEnd) + markerEnd.length,
+      );
+    const indexText =
+      '# PolyForge project\n\nStacks: ' +
+      stacks.join(', ') +
+      '\n\nGlobal release: ' +
+      releaseId +
+      '\n\nRestore this exact release to the user global cache if missing. It is not silently replaced by the global default. Run the CLI at ~/.polyforge/releases/' +
+      releaseId +
+      '/bin/polyforge.mjs from the project root.\n';
+    const configText = json({
+      stacks,
+      knowledge: { intents: 'knowledge/intents', contracts: 'knowledge/contracts' },
+      overrides: '.agents/polyforge/overrides',
+    });
+    const files = [
+      { p: skillPath, data: skill },
+      { p: index, data: indexText },
+      { p: config, data: configText },
+    ];
+    for (const stack of stacks) {
+      const p = path.join(project, '.agents', 'polyforge', 'stacks', stack + '.md');
+      if (exists(p)) throw Error('Existing stack guide is not managed: ' + p);
+      files.push({
+        p,
+        data:
+          '# ' +
+          stack +
+          '\n\nRead ~/.polyforge/releases/' +
+          releaseId +
+          '/dist/portable/' +
+          stack +
+          '/README.md and its workflows, skills, roles, policies, templates and tools. Use bin/polyforge.mjs for commands.\n',
+      });
+    }
+    const localIgnore = path.join(project, '.polyforge', 'local', '.gitignore');
+    if (!exists(localIgnore)) files.push({ p: localIgnore, data: '*\n!.gitignore\n' });
+    else if (fs.readFileSync(localIgnore, 'utf8').trim() !== '*\n!.gitignore')
+      throw Error('Existing local .gitignore does not ignore runtime files');
+    const ownedFiles = [...files];
+    files.push({ p: agents, data: agentText });
+    const projectState = {
+      format: 1,
+      scope: 'global',
+      release: releaseId,
+      stacks,
+      harnesses: [],
+      hashes,
+      managed: Object.fromEntries(
+        ownedFiles.map((x) => [relativePath(project, x.p), digest(Buffer.from(x.data))]),
+      ),
+      links: [],
+      agentsBlockHash: digest(agentBlock),
+      previous: null,
+    };
+    files.push({ p: pp.lock, data: json(projectState) });
+    for (const { p } of files) {
+      assertFile(p);
+      if (exists(p) && !fs.lstatSync(p).isFile()) throw Error('Not a regular file: ' + p);
+    }
+    noSymlinkParents(pp.base, true);
+    if (exists(path.join(pp.base, 'transaction.json')))
+      throw Error('Unfinished project transaction; run doctor and recover first');
+    const directories = projectDirectoryNames.map((name) => path.join(project, name));
+    for (const directory of directories) {
+      noSymlinkParents(directory, true);
+      let existing = directory;
+      while (existing !== project && !exists(existing)) existing = path.dirname(existing);
+      if (exists(existing) && !fs.lstatSync(existing).isDirectory())
+        throw Error('Project directory is occupied by a file: ' + existing);
+    }
+    return { ...pp, files, directories };
+  } finally {
+    context = previousContext;
+  }
+}
+
+function bindProject(project, binding, releaseId) {
+  context = { scope: 'project', root: project };
+  for (const directory of binding.directories) mkdir(directory);
+  transaction(binding.base, binding.files, [], { path: binding.lock, bytes: null });
+  console.log('Bound project to global release ' + releaseId);
+}
+
 async function prompt(out) {
   if (!process.stdin.isTTY) throw Error('Explicit choices required in non-interactive mode.\n' + usage());
   const catalog = read(path.join(source, 'dist', 'portable', 'manifest.json'));
@@ -445,6 +561,12 @@ export async function main(args) {
     'hook',
   ];
   if (runtimeCommands.includes(args[0]) || (args[0] === 'recover' && args.includes('--run'))) {
+    if (args[0] === 'handoff') {
+      args = args.flatMap((arg) => {
+        const option = /^(--(?:project|run|packet))=(.*)$/.exec(arg);
+        return option ? option.slice(1) : [arg];
+      });
+    }
     const command = args[0],
       i = args.indexOf('--project'),
       project = resolveProject(i >= 0 ? args[i + 1] : undefined),
@@ -468,7 +590,7 @@ export async function main(args) {
     const runIndex = args.indexOf('--run');
     if (command !== 'start' && runIndex >= 0) {
       const run = args[runIndex + 1];
-      if (!/^[a-zA-Z0-9_-]+$/.test(run || '')) throw Error('Invalid run ID');
+      if (!isRunId(run)) throw Error('Invalid run ID');
       const checkpoint = path.join(project, '.polyforge', 'local', 'runs', `${run}.json`);
       if (exists(checkpoint)) {
         const pinned = read(checkpoint).releaseId;
@@ -556,7 +678,9 @@ export async function main(args) {
     return;
   }
   const ownerRoot = out.scope === 'project' ? project : home;
-  const old = exists(lock) ? read(lock) : null;
+  const lockBytes = exists(lock) ? fs.readFileSync(lock, 'utf8') : null;
+  const old = lockBytes === null ? null : JSON.parse(lockBytes);
+  const expectedLock = { path: lock, bytes: lockBytes };
   if (old) validateState(old, ownerRoot, out.scope);
   if (out.scope === 'project' && old?.scope === 'global') base = path.join(home, '.polyforge');
   if (command === 'doctor') {
@@ -632,7 +756,7 @@ export async function main(args) {
         .filter((l) => l.mode !== 'copy' && !(prev.links || []).some((p) => p.p === l.p))
         .map((l) => ({ ...l, remove: true })),
       ...(prev.links || []).filter((l) => l.mode !== 'copy'),
-    ]);
+    ], expectedLock);
     console.log(`Rolled back to ${prev.release}`);
     return;
   }
@@ -648,7 +772,7 @@ export async function main(args) {
   const b = bundle(stacks);
   if (out.to && out.to !== b.id) throw Error(`Requested release is unavailable in this package: ${out.to}`);
   if (out.stack && !stacks.includes(normalize(out.stack))) throw Error('Requested stack is not installed');
-  if (out.stack && b.id !== old.release)
+  if (out.stack && b.id !== old?.release)
     throw Error(
       'Single-stack update is unavailable because this bundle is versioned as a unit; update the full selected combination.',
     );
@@ -663,6 +787,7 @@ export async function main(args) {
     retains: 'Knowledge, active runs, old releases and user files',
     discovery: 'Entries written; client discovery not verified',
   };
+  const binding = out.bind ? planProjectBinding(project, home, stacks, b) : null;
   if (out.check || out['dry-run']) {
     console.log(json(plan));
     return;
@@ -682,7 +807,6 @@ export async function main(args) {
   }
   if (
     old &&
-    !out.bind &&
     old.release === b.id &&
     JSON.stringify(old.stacks) === JSON.stringify(stacks) &&
     JSON.stringify(old.harnesses) === JSON.stringify(harnesses) &&
@@ -690,6 +814,7 @@ export async function main(args) {
   ) {
     verifyRelease(target, old.hashes);
     console.log(json({ ...plan, status: 'unchanged' }));
+    if (binding) bindProject(project, binding, b.id);
     return;
   }
   release(base, b);
@@ -790,14 +915,7 @@ export async function main(args) {
     )
       throw Error('PolyForge block in AGENTS.md is not owned or was modified');
     writes.push({ p: agents, data: block(original) });
-    for (const d of [
-      'docs',
-      'knowledge/intents',
-      'knowledge/contract',
-      'knowledge/contracts',
-      '.agents/polyforge/overrides',
-    ])
-      mkdir(path.join(project, d));
+    for (const directory of projectDirectoryNames) mkdir(path.join(project, directory));
   } else {
     for (const h of harnesses) {
       const [relative, type] = harnessPaths[h];
@@ -867,91 +985,8 @@ export async function main(args) {
     transactionBase,
     writes,
     links.filter((l) => l.mode !== 'copy'),
+    expectedLock,
   );
   console.log(json({ ...plan, status: old?.release === b.id ? 'unchanged release' : 'installed' }));
-  if (out.bind) {
-    const pp = statePaths('project', project, home);
-    context = { scope: 'project', root: project };
-    assertFile(pp.lock);
-    const oldProject = exists(pp.lock) ? read(pp.lock) : null;
-    if (oldProject) throw Error('Project is already initialized; its lock was preserved.');
-    const skillPath = path.join(project, '.agents', 'skills', 'polyforge', 'SKILL.md'),
-      index = path.join(project, '.agents', 'polyforge', 'index.md'),
-      config = path.join(project, '.agents', 'polyforge', 'project.json'),
-      agents = path.join(project, 'AGENTS.md');
-    for (const p of [skillPath, index, config])
-      if (exists(p)) throw Error('Existing file is not managed by PolyForge: ' + p);
-    const original = exists(agents) ? fs.readFileSync(agents, 'utf8') : '';
-    if (original.includes(markerStart) || original.includes(markerEnd))
-      throw Error('Existing PolyForge block is not owned by this installation');
-    const agentText = block(original),
-      agentBlock = agentText.slice(
-        agentText.indexOf(markerStart),
-        agentText.indexOf(markerEnd) + markerEnd.length,
-      );
-    const indexText =
-      '# PolyForge project\n\nStacks: ' +
-      stacks.join(', ') +
-      '\n\nGlobal release: ' +
-      b.id +
-      '\n\nRestore this exact release to the user global cache if missing. It is not silently replaced by the global default. Run the CLI at ~/.polyforge/releases/' +
-      b.id +
-      '/bin/polyforge.mjs from the project root.\n';
-    const configText = json({
-      stacks,
-      knowledge: { intents: 'knowledge/intents', contracts: 'knowledge/contracts' },
-      overrides: '.agents/polyforge/overrides',
-    });
-    const files = [
-      { p: skillPath, data: skill },
-      { p: index, data: indexText },
-      { p: config, data: configText },
-    ];
-    for (const stack of stacks) {
-      const p = path.join(project, '.agents', 'polyforge', 'stacks', stack + '.md');
-      if (exists(p)) throw Error('Existing stack guide is not managed: ' + p);
-      files.push({
-        p,
-        data:
-          '# ' +
-          stack +
-          '\n\nRead ~/.polyforge/releases/' +
-          b.id +
-          '/dist/portable/' +
-          stack +
-          '/README.md and its workflows, skills, roles, policies, templates and tools. Use bin/polyforge.mjs for commands.\n',
-      });
-    }
-    const localIgnore = path.join(project, '.polyforge', 'local', '.gitignore');
-    if (!exists(localIgnore)) files.push({ p: localIgnore, data: '*\n!.gitignore\n' });
-    else if (fs.readFileSync(localIgnore, 'utf8').trim() !== '*\n!.gitignore')
-      throw Error('Existing local .gitignore does not ignore runtime files');
-    const ownedFiles = [...files];
-    files.push({ p: agents, data: agentText });
-    const projectState = {
-      format: 1,
-      scope: 'global',
-      release: b.id,
-      stacks,
-      harnesses: [],
-      hashes: b.hashes,
-      managed: Object.fromEntries(
-        ownedFiles.map((x) => [relativePath(project, x.p), digest(Buffer.from(x.data))]),
-      ),
-      links: [],
-      agentsBlockHash: digest(agentBlock),
-      previous: null,
-    };
-    for (const d of [
-      'docs',
-      'knowledge/intents',
-      'knowledge/contract',
-      'knowledge/contracts',
-      '.agents/polyforge/overrides',
-    ])
-      mkdir(path.join(project, d));
-    files.push({ p: pp.lock, data: json(projectState) });
-    transaction(pp.base, files);
-    console.log('Bound project to global release ' + b.id);
-  }
+  if (binding) bindProject(project, binding, b.id);
 }

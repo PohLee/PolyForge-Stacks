@@ -67,7 +67,7 @@ try {
     cli(
       'start',
       '--run',
-      'smoke',
+      'smoke.1',
       '--stack',
       creative ? stacks : 'adlc',
       '--graph',
@@ -77,7 +77,7 @@ try {
       '--inputs',
       'inputs.json',
     );
-    assert.equal(JSON.parse(cli('hook', '--run', 'smoke')).action, 'inspect');
+    assert.equal(JSON.parse(cli('hook', '--run', 'smoke.1')).action, 'inspect');
     console.log('Offline npm exec passed for ' + stacks);
   }
 } finally {
