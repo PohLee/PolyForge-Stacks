@@ -6,6 +6,7 @@ import {
   hook,
   next,
   status,
+  portableReviewSummary,
   submit,
   review,
   decide,
@@ -104,7 +105,9 @@ try {
     if (!opts.run || !opts.data) throw new Error('--run and --data are required');
     result = { submit, review, decide }[command](common, JSON.parse(readFileSync(opts.data, 'utf8')));
   } else throw new Error(`Unknown command: ${command}`);
-  console.log(JSON.stringify(await result, null, 2));
+  const response = await result;
+  const view = ['submit', 'review', 'decide'].includes(command) ? { ...response, ...portableReviewSummary(response) } : response;
+  console.log(JSON.stringify(view, null, 2));
 } catch (error) {
   console.error(`PolyForge: ${error.message}`);
   process.exitCode = 1;

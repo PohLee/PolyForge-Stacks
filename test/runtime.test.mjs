@@ -6,6 +6,7 @@ import path from 'node:path';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import {
   decisionSigningMessage,
+  attestationSigningMessage,
   start,
   status,
   submit,
@@ -292,6 +293,55 @@ test('implicit rework is bounded across recovery and signatures cannot be replay
   const done = decide(f.opts, signGate('accept'));
   assert.equal(done.ends[0].output, 'accepted');
   assert.equal(done.artifactHistory.length, 2);
+});
+
+test('portable defect evidence is derived from a signed observation of the submitted PR', t => {
+  const f = fixture();
+  t.after(() => rmSync(f.dir, { recursive: true, force: true }));
+  const trustPath = process.env.POLYFORGE_AUTHORITY;
+  const trust = JSON.parse(readFileSync(trustPath));
+  const observer = generateKeyPairSync('ed25519');
+  trust.keys.push({ id: 'observer', kind: 'attestor', roles: ['evidence-attestor'],
+    publicKey: observer.publicKey.export({ type: 'spki', format: 'pem' }) });
+  writeFileSync(trustPath, JSON.stringify(trust));
+  // Exercise the real submit / signing / status entry points using only the three evidence-producing tasks.
+  const graph = { id: 'bug-fast-lane', version: '0.1.1', start: 'defect-red-check',
+    nodes: [
+      { id: 'defect-red-check', type: 'task', produces: ['red_test_commit'] },
+      { id: 'fix-defect', type: 'task', produces: ['defect_fix_proof'] },
+      { id: 'integrate-candidate', type: 'task', produces: ['implementation_pr'] },
+      { id: 'end', type: 'end', output: 'complete' },
+    ], edges: [
+      { from: 'defect-red-check', to: 'fix-defect' }, { from: 'fix-defect', to: 'integrate-candidate' },
+      { from: 'integrate-candidate', to: 'end' },
+    ] };
+  writeFileSync(path.join(f.release, 'dist', 'portable', 'example', 'definition.json'),
+    JSON.stringify({ ...f.definition, id: 'adlc', graphs: [graph] }));
+  const redCommit = 'a'.repeat(40), headSha = 'b'.repeat(40);
+  const checkName = 'defect', testPaths = ['export.test.js'], bddId = 'AC-26';
+  const report = { acceptanceId: bddId, caseId: 'export.large', assertion: 'all rows exported', executed: true, checkName };
+  const makeTask = (nodeId, kind, value) => ({ nodeId, actor: 'developer', session: nodeId,
+    artifacts: { [kind]: { version: 'v1', value } } });
+  for (const optIn of [false, true]) {
+    const opts = { ...f.opts, runId: optIn ? 'signed' : 'regular' };
+    start({ ...opts, stack: 'example', graphId: graph.id, mode: 'manual' });
+    submit(opts, makeTask('defect-red-check', 'red_test_commit', { redCommit, checkName, testPaths }));
+    submit(opts, makeTask('fix-defect', 'defect_fix_proof', { redCommit, bddId, testPaths, changedPaths: ['export.js'] }));
+    const data = makeTask('integrate-candidate', 'implementation_pr', { repository: 'team/app', pullNumber: 2, headSha });
+    if (optIn) {
+      data.attestation = { keyId: 'observer', claims: { defectCaseReports: {
+        red: { ...report, headSha: redCommit, result: 'failed' }, green: { ...report, headSha, result: 'passed' } } } };
+      data.attestation.signature = sign(null, Buffer.from(attestationSigningMessage(opts, data)), observer.privateKey).toString('base64');
+      const tampered = structuredClone(data);
+      tampered.attestation.claims.defectCaseReports.red.assertion = 'other';
+      assert.throws(() => submit(opts, tampered), /Invalid submission attestation/);
+    }
+    submit(opts, data);
+    const view = status(opts).defectCaseReview;
+    if (optIn) assert.deepEqual([view.status, view.source, view.acceptanceId, view.assertion],
+      ['matched', 'local-attestor', bddId, report.assertion]);
+    else assert.equal(view, undefined);
+  }
 });
 
 test('a Paperclip assignment cannot mutate an existing local run', (t) => {
