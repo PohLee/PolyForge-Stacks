@@ -15,6 +15,14 @@ PolyForge Stacks is a zero-dependency **Agentic ADLC Workflow** and creative del
 - **Software factory discipline, not prompt spaghetti** — Every transition is governed by versioned contracts, explicit gates (`G1`–`G5`), independent reviews, and cryptographic Ed25519 approvals.
 - **Works with the agents you already use** — Plugs into Codex, Claude Code, OpenCode, GitHub Copilot, and Gemini CLI with no daemon, no background service, and no external runtime dependencies.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/polyforge-adlc-workflow-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/polyforge-adlc-workflow-light.png">
+    <img alt="PolyForge Stacks — Agentic ADLC Workflow" src="docs/assets/polyforge-adlc-workflow-light.png" width="840">
+  </picture>
+</p>
+
 ---
 
 ## How It Works
