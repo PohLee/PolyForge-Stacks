@@ -9,6 +9,8 @@ Write G2 and G3 contract deliverables, file names and paths in English. Apply th
 
 Pin the exact subject version and review scope. Separate observed facts, expert judgments, and taste preferences. Use rendered evidence for visual contrast and layout claims; source scans alone cannot prove rendering. Static imagery cannot prove keyboard behavior. Keep author and reviewer execution identities distinct. Bound repair rounds, retest the same scope after changes, and state pass, fail, or unverified per check.
 
+Use seo-migration only for search continuity on a site change, ai-search for a scoped public-answer audit, and conversion-optimization for a scoped funnel question. Record unavailable production or business evidence as unverified. Independent reviewers report findings against the pinned subject and leave repairs to the author.
+
 ## Procedure and completion
 
 1. Freeze the artifact references, acceptance criteria, target environments and reviewer identity. Build a checklist of visual, behavioral, content, accessibility and baseline-consistency checks applicable to this scope.

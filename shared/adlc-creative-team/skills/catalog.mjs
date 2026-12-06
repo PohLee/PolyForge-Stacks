@@ -1,4 +1,10 @@
 const items = [
+["ai-search", "AI search and buyer shortlists", "Verify discoverability, citations, and answer accuracy against approved public facts. Use for AI shortlist audits, machine readability, and buyer-question coverage."],
+["conversion-optimization", "Conversion optimization", "Trace a website funnel from visitor action to business outcome and design a measurable change. Use for lead quality, booking or purchase drop-off, and trial activation."],
+["product-ux", "Product UX and dashboards", "Specify task flows, data states, and acceptance checks for operational interfaces. Use for data-heavy dashboards, recurring business tasks, and adoption of a replacement workflow."],
+["seo-migration", "SEO migration", "Inventory old URLs, test redirect and indexing outcomes, and plan recovery. Use when a redesign, replatforming, or domain move puts search continuity at risk."],
+["website-delivery", "Website project delivery", "Scope website procurement and client handover with measurable acceptance criteria. Use for marketing website briefs, RFPs, proposal scoring, statements of work, or editor handover."],
+["website-design", "Marketing website design", "Plan page hierarchy, evidence, and accessible calls to action within the approved brand direction. Use for marketing homepages, landing pages, and storefront relaunches."],
 ['creative-intake','Creative intake and brief','Turn a request or interview into a sourced, versioned creative brief. Use for G01 when intent, scope, audience, content, constraints, or approvals are unclear.'],
 ['product-design-discovery','Product design discovery','Research user needs, create distinct wireframe directions, and evaluate them against shared criteria. Use for substantial product-interface changes before visual candidates.'],
 ['minor-ui-change','Minor UI change','Make and independently review one bounded interface change against its accepted baseline. Use for a narrow, low-risk UI update.'],

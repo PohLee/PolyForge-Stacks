@@ -1,6 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { resolve, dirname } from 'node:path';
+import { resolve, dirname, posix, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { packVersion } from './version.mjs';
 import { roleCatalog, roleSkills } from './roles/catalog.mjs';
@@ -33,7 +33,32 @@ function readRole(spec) {
 }
 
 function readSkill(id) {
-  const source = `skills/${id}.md`, content = readText(resolve(root,source));
+  const source = `skills/${id}.md`;
+  let content = readText(resolve(root, source));
+  // Paperclip receives a single Markdown body for each managed skill.
+  const directory = resolve(root, 'skills', id);
+  if (existsSync(directory)) {
+    const documents = new Map();
+    for (const file of readdirSync(directory, { recursive: true }).map(path => path.split(sep).join('/')).sort()) {
+      if (file.endsWith('.md')) {
+        const path = `skills/${id}/${file}`;
+        documents.set(path, readText(resolve(root, path)));
+      }
+    }
+    const anchors = new Map();
+    for (const [path, body] of documents) {
+      const title = body.match(/^# ([^\n]+)/)?.[1];
+      if (!title) throw new Error(`Missing resource heading in ${path}`);
+      anchors.set(path, title.toLowerCase().replace(/[^a-z0-9 -]/g, '').replaceAll(' ', '-'));
+    }
+    const embed = (path, body) => body.replace(/\]\(([^)#\s]+\.md)\)/g, (link, href) => {
+      if (/^[a-z]+:/i.test(href)) return link;
+      const target = posix.join(posix.dirname(path), href);
+      if (!anchors.has(target)) throw new Error(`Unknown skill resource in ${path}: ${href}`);
+      return `](#${anchors.get(target)})`;
+    }).trimEnd();
+    content = [embed(source, content), ...Array.from(documents, ([path, body]) => embed(path, body))].join('\n\n') + '\n';
+  }
   return { id,source,content,digest:digest(content),...skillCatalog[id] };
 }
 

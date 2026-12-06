@@ -1,5 +1,5 @@
 ---
-name: UI prototype experiment
+name: ui-prototype-experiment
 description: Compare up to two shortlisted UI candidates using isolated prototypes or a documented direct-selection rationale. Use only when a prototype can resolve a stated uncertainty.
 ---
 

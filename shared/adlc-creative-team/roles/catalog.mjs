@@ -20,15 +20,15 @@ export const roleSkills = {
   'head-of-design':['decision-and-versioning','concept-sprint','design-system-evolution','product-design-discovery','ui-candidate-sprint','ui-prototype-experiment','minor-ui-change','brand-guidelines','brand-asset-adoption'],
   'design-director':['interface-critique','interface-technical-audit','hallmark-design-review','web-design-expansion','saas-feature-design','design-assurance','product-design-discovery','ui-candidate-sprint','ui-prototype-experiment','minor-ui-change'],
   'creative-director':['brand-foundation','brand-campaign-assets','concept-sprint','brand-architecture-naming','logo-concept-design','brand-identity-kit','brand-guidelines','brand-packaging-brief','brand-rollout-measurement'],
-  'design-ops-producer':['creative-intake','decision-and-versioning','design-handoff','brand-context','brand-guidelines','brand-rollout-measurement','brand-asset-adoption'],
-  'design-researcher':['creative-intake','research-synthesis','product-design-discovery','ui-prototype-experiment','brand-context','brand-architecture-naming','brand-rollout-measurement'],
-  'product-designer':['hallmark-design-review','creative-intake','concept-sprint','web-design-expansion','product-design-discovery','ui-candidate-sprint','minor-ui-change'],
-  'interaction-designer':['saas-feature-design','design-assurance'],
+  'design-ops-producer':['creative-intake','decision-and-versioning','design-handoff','brand-context','brand-guidelines','brand-rollout-measurement','brand-asset-adoption','website-delivery'],
+  'design-researcher':['creative-intake','research-synthesis','product-design-discovery','ui-prototype-experiment','brand-context','brand-architecture-naming','brand-rollout-measurement','conversion-optimization','ai-search'],
+  'product-designer':['hallmark-design-review','creative-intake','concept-sprint','web-design-expansion','product-design-discovery','ui-candidate-sprint','minor-ui-change','product-ux','website-design'],
+  'interaction-designer':['saas-feature-design','design-assurance','product-ux'],
   'design-systems-designer':['implementation-design-documentation','design-system-evolution','saas-feature-design'],
-  'design-engineer':['interface-adaptation-hardening','interface-technical-audit','hallmark-design-review','web-design-expansion','saas-feature-design','design-handoff','ui-candidate-sprint','ui-prototype-experiment'],
-  'design-qa-accessibility':['interface-critique','interface-technical-audit','interface-adaptation-hardening','hallmark-design-review','design-assurance','visual-direction-adapter','product-design-discovery','ui-candidate-sprint','minor-ui-change','logo-concept-design','brand-identity-kit'],
+  'design-engineer':['interface-adaptation-hardening','interface-technical-audit','hallmark-design-review','web-design-expansion','saas-feature-design','design-handoff','ui-candidate-sprint','ui-prototype-experiment','seo-migration'],
+  'design-qa-accessibility':['interface-critique','interface-technical-audit','interface-adaptation-hardening','hallmark-design-review','design-assurance','visual-direction-adapter','product-design-discovery','ui-candidate-sprint','minor-ui-change','logo-concept-design','brand-identity-kit','seo-migration','conversion-optimization','ai-search'],
   'brand-strategist':['brand-foundation','research-synthesis','brand-context','brand-architecture-naming','brand-verbal-identity','brand-rollout-measurement'],
   'brand-identity-designer':['brand-foundation','brand-campaign-assets','logo-concept-design','brand-identity-kit','brand-packaging-brief'],
   'art-director':['hallmark-design-review','concept-sprint','visual-direction-adapter','brand-campaign-assets','logo-concept-design'],
-  'brand-voice-content':['brand-foundation','brand-campaign-assets','web-design-expansion','brand-verbal-identity','brand-guidelines']
+  'brand-voice-content':['brand-foundation','brand-campaign-assets','web-design-expansion','brand-verbal-identity','brand-guidelines','ai-search','website-design']
 };
