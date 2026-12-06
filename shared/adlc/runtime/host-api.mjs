@@ -324,8 +324,13 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       if (proof && (!red || proof.redCommit !== red.redCommit || stableJson(proof.testPaths) !== stableJson(red.testPaths))) {
         throw new Error('Fix must preserve the independently recorded red test');
       }
-      if (payloads.implementation_pr) await services.inspectDefectFix({ run, pr: payloads.implementation_pr, red,
-        proof: read('fix-defect', 'defect_fix_proof') });
+      if (payloads.implementation_pr) {
+        // This map is host-owned. On self-review refresh the advisory for the revised PR.
+        delete payloads.defectCaseReview;
+        const review = await services.inspectDefectFix({ run, pr: payloads.implementation_pr, red,
+          proof: read('fix-defect', 'defect_fix_proof') });
+        if (review) payloads.defectCaseReview = review;
+      }
     }
     const authorization = payloads.architecture_authorization;
     if (improvement(run) && authorization && !read('select-candidates', 'tech_debt_items')?.items.some(item =>

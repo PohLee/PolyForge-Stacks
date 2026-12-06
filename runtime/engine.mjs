@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { evaluateAdmission, evaluateSubmission } from '../shared/adlc/runtime/small-change.mjs';
 import { validateWorkflowInput, childInputs, mappedChildInputs, mappedOutputs } from './composition.mjs';
 import { checkSeat } from './seats.mjs';
+import { triageSummary, defectCaseReview } from '../shared/adlc/review-summaries.mjs';
 import { isRunId } from './run-id.mjs';
 import { projectContractRun, validateDomain } from './domain.mjs';
 import { targetEntryVersion } from '../shared/adlc/product-method-contracts.mjs';
@@ -316,10 +317,31 @@ export function start({
     return state;
   });
 }
+export function portableReviewSummary(state) {
+  if (state?.packId !== 'adlc') return {};
+  if (state.graphId === 'request-triage') {
+    const gate = 'triage-disposition';
+    const decision = state.decisions.findLast(item => item.nodeId === gate);
+    const outcome = state.completed[gate]?.outcome;
+    if (!decision || decision.outcome !== outcome) return {};
+    const summary = triageSummary(state.artifacts.triage_report?.value, outcome, decision.rationale);
+    if (summary) {
+      if (outcome === 'ready' && state.completed.g1?.outcome === 'hold') summary.deliveryStatus = 'held';
+      return { triageSummary: summary };
+    }
+  }
+  if (state.graphId === 'bug-fast-lane' && state.artifacts.implementation_pr) {
+    const review = state.assignments?.['integrate-candidate']?.defectCaseReview;
+    if (review) return { defectCaseReview: review };
+  }
+  return {};
+}
+
 export function status(opts) {
   const c = readCheckpoint(opts);
   return {
     ...c.state,
+    ...portableReviewSummary(c.state),
     instructions: c.state.active.map((id) => {
       const n = c.graph.nodes.find((x) => x.id === id);
       const fields =
@@ -412,6 +434,14 @@ export function submit(opts, payload) {
       attestation: payload.attestation,
       seat,
     };
+    if (c.state.packId === 'adlc' && c.graph.id === 'bug-fast-lane' && c.graph.version === '0.1.1' &&
+        n.id === 'integrate-candidate' && observer?.roles.includes('evidence-attestor') &&
+        Object.hasOwn(payload.attestation.claims, 'defectCaseReports')) {
+      c.state.assignments[n.id].defectCaseReview = defectCaseReview({
+        pr: payload.artifacts.implementation_pr?.value, red: c.state.artifacts.red_test_commit?.value,
+        proof: c.state.artifacts.defect_fix_proof?.value,
+      }, payload.attestation.claims.defectCaseReports, 'local-attestor');
+    }
     const attempt = (c.state.attempts[n.id] || 0) + 1;
     c.state.attempts[n.id] = attempt;
     for (const [name, a] of Object.entries(payload.artifacts)) {
