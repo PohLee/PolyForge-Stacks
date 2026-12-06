@@ -322,7 +322,7 @@ test('portable defect evidence is derived from a signed observation of the submi
   const report = { acceptanceId: bddId, caseId: 'export.large', assertion: 'all rows exported', executed: true, checkName };
   const makeTask = (nodeId, kind, value) => ({ nodeId, actor: 'developer', session: nodeId,
     artifacts: { [kind]: { version: 'v1', value } } });
-  for (const scenario of ['regular', 'signed', 'changed-test', 'different-case', 'other-role']) {
+  for (const scenario of ['regular', 'signed', 'changed-test', 'different-case', 'oversize-id', 'other-role']) {
     trust.keys.at(-1).roles = scenario === 'other-role' ? ['other'] : ['evidence-attestor'];
     writeFileSync(trustPath, JSON.stringify(trust));
     const opts = { ...f.opts, runId: scenario };
@@ -330,7 +330,8 @@ test('portable defect evidence is derived from a signed observation of the submi
     submit(opts, makeTask('defect-red-check', 'red_test_commit', { redCommit, checkName, testPaths }));
     const paths = scenario === 'changed-test' ? { testPaths: ['other.js'], changedPaths: testPaths }
       : { testPaths, changedPaths: ['export.js'] };
-    submit(opts, makeTask('fix-defect', 'defect_fix_proof', { redCommit, bddId, ...paths }));
+    const ids = scenario === 'oversize-id' ? { bddId: 'a'.repeat(513), defectAcceptanceId: bddId } : { bddId };
+    submit(opts, makeTask('fix-defect', 'defect_fix_proof', { redCommit, ...ids, ...paths }));
     const data = makeTask('integrate-candidate', 'implementation_pr', { repository: 'team/app', pullNumber: 2, headSha });
     if (scenario !== 'regular') {
       data.attestation = { keyId: 'observer', claims: { defectCaseReports: {
@@ -347,7 +348,7 @@ test('portable defect evidence is derived from a signed observation of the submi
     else {
       assert.equal(view.advisory, true);
       assert.equal(view.source, 'local-attestor');
-      assert.equal(view.acceptanceId, bddId);
+      assert.equal(view.acceptanceId, scenario === 'oversize-id' ? undefined : bddId);
       assert.equal(view.status, scenario === 'signed' ? 'matched' : 'unverified');
       if (scenario === 'signed') {
         assert.equal(view.assertion, report.assertion);

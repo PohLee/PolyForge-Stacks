@@ -10,12 +10,17 @@ export function triageSummary(report, disposition, rationale) {
 
 const shortText = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 512;
 
+function proofAcceptanceId({ bddId, defectAcceptanceId } = {}) {
+  if (typeof bddId === 'string' && bddId.trim()) return shortText(bddId) ? bddId : undefined;
+  if (shortText(defectAcceptanceId) && defectAcceptanceId.startsWith('DEFECT-')) return defectAcceptanceId;
+}
+
 export function defectCaseReview({ pr, red, proof }, reports, source) {
-  const acceptanceId = [proof?.bddId, proof?.defectAcceptanceId].find(shortText);
+  const acceptanceId = proofAcceptanceId(proof ?? {});
   const context = { source, advisory: true, repository: pr?.repository, pullNumber: pr?.pullNumber, headSha: pr?.headSha,
     redCommit: red?.redCommit, checkName: red?.checkName, acceptanceId };
   const unavailable = reason => ({ ...context, status: 'unverified', reason });
-  if (!shortText(acceptanceId) || !red?.redCommit || proof?.redCommit !== red.redCommit ||
+  if (!acceptanceId || !red?.redCommit || proof?.redCommit !== red.redCommit ||
       !shortText(red.checkName) || !pr?.headSha || red.redCommit === pr.headSha)
     return unavailable('The defect acceptance item or its distinct commits are missing.');
   if (!Array.isArray(red.testPaths) || !red.testPaths.length || !Array.isArray(proof.testPaths) ||

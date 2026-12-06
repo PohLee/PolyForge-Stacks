@@ -89,7 +89,7 @@
         "product-method-contracts.mjs": "c48680348a00ee10e67bb3da4947f66751ff56ca5d2ba2a04b330cabee6178b8",
         "product-review.mjs": "232d4286364d9a0ad295588064e577f4d5eef21b34f0285e54a8ba338c3f0a98",
         "review-diversity.mjs": "471082347e9b6df7aa190e749601dacb02d66be568b6378fa746c6ebbf4fb3c5",
-        "review-summaries.mjs": "1c2629e4a48136f94ee6fdefb7032974443e96f3e4367d5df02504d0ac738b37",
+        "review-summaries.mjs": "822316d3d16180acab75042ef6581eb230b3a0c16da843d4e3132f79e6cdb76a",
         "runtime/engineering-principles.mjs": "dcb094ae81a2be079adefb947541e45d635a21c12e91dafa501c44e5ecce2abd",
         "runtime/host-api.mjs": "3f8f075db79e73eb2c6f01823f4bfdeac757e4b514a7e632cab0568064a27c63",
         "runtime/small-change.mjs": "784132d4d2a8cc08bc3590afaadabeb8618c3c9c6fb01918b2df2f855de0fd7f",
