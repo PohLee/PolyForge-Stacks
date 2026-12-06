@@ -321,9 +321,14 @@ export function portableReviewSummary(state) {
   if (state?.packId !== 'adlc') return {};
   if (state.graphId === 'request-triage') {
     const gate = 'triage-disposition';
-    const summary = triageSummary(state.artifacts.triage_report?.value, state.completed[gate]?.outcome,
-      state.decisions.findLast(decision => decision.nodeId === gate)?.rationale);
-    if (summary) return { triageSummary: summary };
+    const decision = state.decisions.findLast(item => item.nodeId === gate);
+    const outcome = state.completed[gate]?.outcome;
+    if (!decision || decision.outcome !== outcome) return {};
+    const summary = triageSummary(state.artifacts.triage_report?.value, outcome, decision.rationale);
+    if (summary) {
+      if (outcome === 'ready' && state.completed.g1?.outcome === 'hold') summary.deliveryStatus = 'held';
+      return { triageSummary: summary };
+    }
   }
   if (state.graphId === 'bug-fast-lane' && state.artifacts.implementation_pr) {
     const review = state.assignments?.['integrate-candidate']?.defectCaseReview;

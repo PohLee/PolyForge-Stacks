@@ -160,6 +160,7 @@ for (const disposition of ['needs-info', 'closed', 'ready'])
     decide('admission-route', 'human-review', ['routing_evidence'], proof);
     const held = decide('g1', 'hold', ['admission_plan']);
     assert.equal(engine.hook(opts).action, 'held');
+    assert.equal(engine.status(opts).triageSummary.deliveryStatus, 'held');
     engine.recover(opts);
     assert.deepEqual(held.active, []);
     assert.equal(held.ends[0].output, 'backlog_held');

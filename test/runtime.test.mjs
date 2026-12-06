@@ -309,7 +309,7 @@ test('portable defect evidence is derived from a signed observation of the submi
     nodes: [
       { id: 'defect-red-check', type: 'task', produces: ['red_test_commit'] },
       { id: 'fix-defect', type: 'task', produces: ['defect_fix_proof'] },
-      { id: 'integrate-candidate', type: 'task', produces: ['implementation_pr'] },
+      { id: 'integrate-candidate', type: 'task', produces: ['implementation_pr'], review: { maxSelfReviews: 2 } },
       { id: 'end', type: 'end', output: 'complete' },
     ], edges: [
       { from: 'defect-red-check', to: 'fix-defect' }, { from: 'fix-defect', to: 'integrate-candidate' },
@@ -322,15 +322,20 @@ test('portable defect evidence is derived from a signed observation of the submi
   const report = { acceptanceId: bddId, caseId: 'export.large', assertion: 'all rows exported', executed: true, checkName };
   const makeTask = (nodeId, kind, value) => ({ nodeId, actor: 'developer', session: nodeId,
     artifacts: { [kind]: { version: 'v1', value } } });
-  for (const optIn of [false, true]) {
-    const opts = { ...f.opts, runId: optIn ? 'signed' : 'regular' };
+  for (const scenario of ['regular', 'signed', 'changed-test', 'different-case', 'other-role']) {
+    trust.keys.at(-1).roles = scenario === 'other-role' ? ['other'] : ['evidence-attestor'];
+    writeFileSync(trustPath, JSON.stringify(trust));
+    const opts = { ...f.opts, runId: scenario };
     start({ ...opts, stack: 'example', graphId: graph.id, mode: 'manual' });
     submit(opts, makeTask('defect-red-check', 'red_test_commit', { redCommit, checkName, testPaths }));
-    submit(opts, makeTask('fix-defect', 'defect_fix_proof', { redCommit, bddId, testPaths, changedPaths: ['export.js'] }));
+    const paths = scenario === 'changed-test' ? { testPaths: ['other.js'], changedPaths: testPaths }
+      : { testPaths, changedPaths: ['export.js'] };
+    submit(opts, makeTask('fix-defect', 'defect_fix_proof', { redCommit, bddId, ...paths }));
     const data = makeTask('integrate-candidate', 'implementation_pr', { repository: 'team/app', pullNumber: 2, headSha });
-    if (optIn) {
+    if (scenario !== 'regular') {
       data.attestation = { keyId: 'observer', claims: { defectCaseReports: {
         red: { ...report, headSha: redCommit, result: 'failed' }, green: { ...report, headSha, result: 'passed' } } } };
+      if (scenario === 'different-case') data.attestation.claims.defectCaseReports.green.caseId = 'other';
       data.attestation.signature = sign(null, Buffer.from(attestationSigningMessage(opts, data)), observer.privateKey).toString('base64');
       const tampered = structuredClone(data);
       tampered.attestation.claims.defectCaseReports.red.assertion = 'other';
@@ -338,9 +343,23 @@ test('portable defect evidence is derived from a signed observation of the submi
     }
     submit(opts, data);
     const view = status(opts).defectCaseReview;
-    if (optIn) assert.deepEqual([view.status, view.source, view.acceptanceId, view.assertion],
-      ['matched', 'local-attestor', bddId, report.assertion]);
-    else assert.equal(view, undefined);
+    if (['regular', 'other-role'].includes(scenario)) assert.equal(view, undefined);
+    else {
+      assert.equal(view.advisory, true);
+      assert.equal(view.source, 'local-attestor');
+      assert.equal(view.acceptanceId, bddId);
+      assert.equal(view.status, scenario === 'signed' ? 'matched' : 'unverified');
+      if (scenario === 'signed') {
+        assert.equal(view.assertion, report.assertion);
+        review(opts, { nodeId: data.nodeId, actor: 'reviewer', session: 'other-session', outcome: 'rework',
+          isolationEvidence: 'fresh review', rationale: 'Revise the candidate' });
+        assert.equal(status(opts).defectCaseReview, undefined);
+        const retry = makeTask(data.nodeId, 'implementation_pr', { repository: 'team/app', pullNumber: 2, headSha: 'c'.repeat(40) });
+        retry.artifacts.implementation_pr.version = 'v2';
+        submit(opts, retry);
+        assert.equal(status(opts).defectCaseReview, undefined);
+      }
+    }
   }
 });
 

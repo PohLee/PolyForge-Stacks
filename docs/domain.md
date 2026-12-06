@@ -1,6 +1,6 @@
 # Portable domain checks
 
-### Optional defect case reports
+## Optional defect case reports
 
 For `bug-fast-lane@0.1.1`, an evidence-attestor may include `defectCaseReports` in the signed submission claims for `integrate-candidate`. Inspect both CI runs before signing. Provide a `red` and a `green` object in the format below. Use the red-test commit and the submitted PR head respectively. Use `failed` on red and `passed` on green. Both must identify the same case, assertion, configured check and acceptance item (the fix proof's BDD ID or DEFECT ID).
 
@@ -10,7 +10,7 @@ For `bug-fast-lane@0.1.1`, an evidence-attestor may include `defectCaseReports` 
 
 The portable CLI returns `defectCaseReview` on submission and subsequent status reads, labeled `local-attestor`. A missing or mismatched member of a supplied report pair produces an unverified advisory. Omit the claim to opt out. The report records the local observer's observation and does not authorize a merge.
 
-### Gate checks
+## Gate checks
 
 The runtime calls `validateDomain` at start, submission, decision and recovery. It uses the bundled ADLC and Creative pure validators and the evidence contracts translated from Core. The engine supplies the graph, current inputs, versioned artifacts, completed nodes and decision context. Errors stop the transition. A local checkpoint is not evidence of a Paperclip approval or merge.
 
