@@ -1,5 +1,5 @@
 ---
-name: Product design discovery
+name: product-design-discovery
 description: Research user needs, create distinct wireframe directions, and evaluate them against shared criteria. Use for substantial product-interface changes before visual candidates.
 ---
 

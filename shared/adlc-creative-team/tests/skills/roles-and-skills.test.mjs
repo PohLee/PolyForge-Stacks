@@ -20,7 +20,7 @@ test('the role catalog lists the decisions declared in each role document', asyn
 });
 test('skill discovery points to complete graph methods and mode routing',async()=>{
  assert.ok(Object.keys(skillCatalog).length>=10);
- for(const [id,s] of Object.entries(skillCatalog)){const md=await readFile(join(root,'skills',`${id}.md`),'utf8');assert.match(md,/^---\nname:/);assert.ok(md.includes(s.description));}
+ for(const [id,s] of Object.entries(skillCatalog)){const md=await readFile(join(root,'skills',`${id}.md`),'utf8');assert.equal(md.split('\n')[1], `name: ${id}`);assert.ok(md.includes(s.description));}
  const router=await readFile(join(root,'skills','visual-direction-adapter.md'),'utf8');
  for(const term of ['explorationMode','surfaceMode','brand-territory','product-structure','surface-composition','approved project brand']) assert.ok(router.includes(term));
  const sprint=await readFile(join(root,'skills','concept-sprint.md'),'utf8');assert.match(sprint,/3–5 distinct static concept images/);assert.match(sprint,/one HTML gallery/);

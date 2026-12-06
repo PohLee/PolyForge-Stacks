@@ -1,5 +1,5 @@
 ---
-name: Minor UI change
+name: minor-ui-change
 description: Make and independently review one bounded interface change against its accepted baseline. Use for a narrow, low-risk UI update.
 ---
 

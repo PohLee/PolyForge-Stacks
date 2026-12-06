@@ -1,0 +1,8 @@
+# Measurement, lead quality, and evidence
+
+1. **Define the measure.** Document the event, denominator, exclusions, deduplication unit, channel, window, time lag, source, and owner. Separate a browser event from actual delivery and CRM status. For published outcomes, state the starting point, time window, and scope.
+2. **Classify inquiries.** A valid lead is a reachable person with a genuine need. Apply business qualification separately according to coverage, fit, role, or need. Separate support, vendor offers, job seekers, duplicates, suspected junk, and unresolved inquiries. A personal email address, shared network, location, or submission speed alone provides little context. Review multiple independent signals and keep a way to recover false positives.
+3. **Protect forms proportionately.** Fix real delivery, deduplication, validation, and reasonable rate controls. Add friction in response to observed abuse and provide an accessible backup contact route. Track abandonment, false rejections, and actual lead quality on representative devices.
+4. **Compare equivalent cohorts.** Fix comparison windows and channels. Note spend, seasonality, campaigns, localization, response times, and instrumentation changes. Report counts and rates, with N/A for empty denominators. Verify data and operations before explaining a change.
+5. **Describe certainty.** Separate observations, self-reporting, hypotheses, and unknowns. Describe nonrandom results as changes observed in the same period. Use outside benchmarks only when metric definitions, cohorts, and dates are comparable.
+6. **Record missing evidence.** State what is available, what is unknown, and the quickest verification that could change the decision.

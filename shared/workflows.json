@@ -231,7 +231,8 @@
         ],
         "skills": [
           "creative-intake",
-          "brand-context"
+          "brand-context",
+          "website-delivery"
         ]
       },
       "brand-foundation": {
@@ -258,7 +259,8 @@
         ],
         "skills": [
           "web-design-expansion",
-          "hallmark-design-review"
+          "hallmark-design-review",
+          "website-design"
         ]
       },
       "saas-feature-design": {
@@ -267,7 +269,8 @@
         ],
         "skills": [
           "saas-feature-design",
-          "design-handoff"
+          "design-handoff",
+          "product-ux"
         ]
       },
       "design-system-evolution": {
@@ -287,7 +290,10 @@
           "design-assurance",
           "interface-critique",
           "interface-technical-audit",
-          "interface-adaptation-hardening"
+          "interface-adaptation-hardening",
+          "seo-migration",
+          "conversion-optimization",
+          "ai-search"
         ]
       },
       "brand-campaign-assets": {

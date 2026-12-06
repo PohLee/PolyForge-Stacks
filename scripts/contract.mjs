@@ -92,6 +92,6 @@ export function resources(directory) {
   const base = 'shared/' + directory + '/';
   return Object.fromEntries(readdirSync(new URL(base, root), { recursive: true, withFileTypes: true })
     .filter(f => f.isFile()).map(f => relative(fileURLToPath(new URL(base,root)), f.parentPath+'/'+f.name).replaceAll('\\','/'))
-    .filter(path => /^(templates|runtime|contracts|adapters)\//.test(path) || /^[^/]+\.mjs$/.test(path))
+    .filter(path => /^(templates|runtime|contracts|adapters)\//.test(path) || /^skills\/[^/]+\/(assets|references)\/.+\.md$/.test(path) || /^[^/]+\.mjs$/.test(path))
     .sort().map(path => [path,read(base+path)]));
 }

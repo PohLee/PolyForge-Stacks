@@ -1,5 +1,5 @@
 ---
-name: UI candidate sprint
+name: ui-candidate-sprint
 description: Create and shortlist versioned interface candidates from an approved product direction. Use after product design discovery when alternatives need comparison.
 ---
 

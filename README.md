@@ -23,7 +23,7 @@ Read the [installation guide](docs/install.md), [execution and operator setup](d
 | Selectable stack | Graph Pack | Version | Workflows | Graph versions | Skills | Virtual roles |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
 | adlc | adlc | 1.0.0 | 22 | 44 | 40 | 10 |
-| adlc-creative | creative-team | 1.0.0 | 23 | 26 | 30 | 14 |
+| adlc-creative | creative-team | 1.0.0 | 23 | 26 | 36 | 14 |
 
 There is no Marketing Pack or historical Pack catalog. Individual workflow versions identify contracts, including different entry paths used by Core. They have their own numbering.
 

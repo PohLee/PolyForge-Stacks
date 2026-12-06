@@ -20,3 +20,7 @@ The pack's original role descriptions, adapters, and graph guidance are maintain
 - `arnabbagxd/Brand-building-skills`, commit `4a0a8b5b7a0f64bf0fc551978a18a591670a5223` — MIT. Method adaptation only.
 
 See [docs/brand-stack.md](docs/brand-stack.md) for the capability mapping, exclusions and runtime boundaries.
+
+## Website and product skills
+
+The website-design, seo-migration, conversion-optimization, ai-search, product-ux and website-delivery methods and their supporting materials were adapted from the supplied dixi.agency agent-knowledge collection. Its source directory includes no separate license file. The SEO migration and AI search methods retain their links to the Google Search Central references used by the collection.

@@ -20,6 +20,35 @@ test('both projections match the reviewed definitions without importing Core', (
   assert.match(files.get('adlc/skills/sandboxed-execution.md'), /Docker/);
 });
 
+test('website methods reach the assigned workflow roles with usable guides and templates on both hosts', () => {
+  const pack = packs.find(p => p.id === 'creative-team');
+  const routes = {
+    'website-design': ['concept-to-web-design', 'product-designer'],
+    'website-delivery': ['creative-intake', 'design-ops-producer'],
+    'product-ux': ['saas-feature-design', 'interaction-designer'],
+    'ai-search': ['design-assurance', 'design-qa-accessibility'],
+    'seo-migration': ['design-assurance', 'design-qa-accessibility'],
+    'conversion-optimization': ['design-assurance', 'design-qa-accessibility'],
+  };
+  for (const [id, [workflow, role]] of Object.entries(routes)) {
+    assert.ok(mapping[pack.id].workflows[workflow].skills.includes(id), workflow);
+    assert.ok(pack.roles[role].skills.includes(id), role);
+    const { content, source } = pack.skills[id];
+    const entry = files.get('adlc-creative/' + source);
+    for (const group of ['assets', 'references']) {
+      const links = [...entry.matchAll(/\]\(([^)]+\.md)\)/g)]
+        .map(match => match[1]).filter(href => href.startsWith(id + '/' + group + '/'));
+      assert.ok(links.length, id + '/' + group);
+      for (const href of links) {
+        const body = files.get('adlc-creative/skills/' + href);
+        assert.ok(body, href);
+        assert.ok(content.includes(body.split('\n')[0]), href);
+      }
+    }
+    assert.doesNotMatch(content, /\]\((?!https?:)[^)]+\.md\)/);
+  }
+});
+
 test('a one-sided Graph edit, changed Markdown rule, missing evidence and extra file each fail', () => {
   const copy = structuredClone(packs);
   copy[0].graphs[0].edges.pop();

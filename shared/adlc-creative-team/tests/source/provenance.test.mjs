@@ -31,7 +31,7 @@ test('four optional method references retain provenance and license notices only
 test('serialized roles carry complete local methods without upstream runtime resolution',async()=>{
  assert.equal(pack.sourceSnapshot,undefined);
  const serialized=JSON.parse(JSON.stringify(pack));
- assert.equal(Object.keys(serialized.skills).length,30);
+ assert.equal(Object.keys(serialized.skills).length,36);
  for(const role of Object.values(serialized.roles)) for(const id of role.skills){
   const skill=serialized.skills[id];
   assert.ok(skill?.content.length>200,`${role.id}/${id} lacks embedded instructions`);
@@ -61,7 +61,7 @@ test('isolated package imports with filesystem reads confined to shipped files a
     assert.equal(pack,loadPack());
     assert.equal(pack.version,'1.0.0');
     assert.equal(pack.graphs.length,26);
-    assert.equal(Object.keys(pack.skills).length,30);
+    assert.equal(Object.keys(pack.skills).length,36);
     assert.equal(typeof createCreativeHostApi,'function');
     assert.equal(pack.methodReferences.runtimeRequired,false);
     assert.equal(process.permission.has('child'),false);

@@ -159,12 +159,19 @@ export function render(packs = definitions) {
       index.push('- ' + link(key(g), path));
     }
     index.push('', '## Methods');
+    const skillsWithResources = new Set();
+    for (const [path, text] of Object.entries(assets)) {
+      if (path.startsWith('skills/')) {
+        skillsWithResources.add(path.split('/')[1]);
+        add(path, text);
+      }
+    }
     for (const [id, { content, ...metadata }] of Object.entries(skills)) {
       index.push('- ' + link(id, 'skills/' + id + '.md') + ' — ' + metadata.description);
       add(
         'skills/' + id + '.md',
         'Use this method within the current assignment. Treat host-specific operations as capability requirements. Stop when a required service, permission or receipt is missing.\n\n' +
-          content,
+          (skillsWithResources.has(id) ? read('shared/' + directory + '/' + metadata.source) : content),
       );
     }
     index.push('', '## Virtual roles');

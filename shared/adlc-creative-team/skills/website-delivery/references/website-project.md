@@ -1,0 +1,7 @@
+# Website project from brief to handover
+
+1. **Define the project.** State one primary business metric, its baseline, the launch date and its business reason, scope, budget, approver, and future editor. Use the [brief](../assets/website-brief.md). Extend it to the [RFP](../assets/rfp-scorecard.md) for more complex procurement.
+2. **Make proposals comparable.** Estimate effort by template type and content volume. Identify separate work for copy, translations, assets, migration, integrations, measurement, QA, support, and internal review time. Compare a template, independent contractor, agency, or internal team on equal scope, first-year cost, and available staff.
+3. **Choose and agree.** Ask each candidate the same questions. Verify who will do the work and how the case-study outcome was measured. Agree milestones, review rounds, exclusions, change control, payment, support, and asset and account ownership in the SOW.
+4. **Work through dependencies.** Decide page purpose, information architecture, and measurement events early. Agree critical content before implementation. Preflight representative templates, accessibility, mobile layouts, and the end-to-end action.
+5. **Launch and hand over.** For an existing site, confirm the URL map, search baseline, production checks, and monitoring owner. Transfer editable content, design rules, permissions, subscriptions, backups or exports, and the support route. Have the new editor perform a representative update during handover. Review fixes and outcomes in an agreed window.
