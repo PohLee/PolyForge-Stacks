@@ -118,43 +118,40 @@ test('a personal manual decision advances only after a matching harness reply', 
   assert.throws(() => cli('recover', ...run), /no longer verifies/);
 });
 
-test('a personal decision can resume from an operator terminal when the embedded chat has no prompt hook', (t) => {
+test('a hookless personal chat can record one choice and resume without a terminal', (t) => {
   const { project, cli, env, invoke, write, proposal, run, trackReceipt } = personalDecision(t);
   env.T3CODE_THREAD_ID = 'embedded';
   env.CODEX_THREAD_ID = 'provider';
   const decide = () => cli('decide', ...run, '--data', 'decision.json');
   const pending = decide();
   assert.equal(pending.status, 'awaiting-confirmation');
-  assert.equal(pending.shortReplies, undefined);
-  assert.match(pending.instruction, /terminal/i);
+  assert.deepEqual(pending.shortReplies, { confirm: '\u786e\u8ba4', decline: '\u62d2\u7edd' });
+  assert.match(pending.instruction, /in chat/);
   assert.equal(pending.terminal.directory, project);
+  const relay = (command, extra) => invoke(command.slice(1), { input: '', ...extra });
+  const receipt = trackReceipt(pending);
   assert.deepEqual(decide(), pending);
-  const piped = invoke(pending.terminal.confirm.slice(1), { input: 'confirm\n' });
-  assert.notEqual(piped.status, 0);
-  assert.match(piped.stderr, /interactive terminal/i);
-
-  // Give the CLI terminal streams for this disposable operator session.
-  const tty = path.join(project, 'test-tty.cjs');
-  fs.writeFileSync(tty, 'process.stdin.isTTY = process.stdout.isTTY = true;');
-  const operator = (command, answer) => invoke(['--require', tty, ...command.slice(1)], { input: answer + '\n' });
-  trackReceipt(pending);
-  assert.match(operator(pending.terminal.confirm, '').stderr, /cancelled/i);
-  assert.deepEqual(decide(), pending);
+  assert.equal(fs.existsSync(receipt), false);
+  const assigned = relay(pending.terminal.confirm, { env: { ...env, PAPERCLIP_TASK_ID: 'assigned' } });
+  assert.match(assigned.stderr, /Paperclip/);
+  assert.equal(fs.existsSync(receipt), false);
   cli('recover', ...run);
-  assert.match(operator(pending.terminal.confirm, 'confirm').stderr, /stale/i);
+  assert.match(relay(pending.terminal.confirm).stderr, /stale/i);
   const updated = decide();
   trackReceipt(updated);
-  const declined = operator(updated.terminal.decline, 'decline');
+  const declined = relay(updated.terminal.decline);
   assert.equal(declined.status, 0, declined.stderr);
+  assert.equal(relay(updated.terminal.decline).status, 0);
+  assert.notEqual(relay(updated.terminal.confirm).status, 0);
   assert.throws(decide, /declined/);
 
   cli('update', '--scope', 'project', '--no-hooks');
   write('decision.json', { ...proposal, rationale: 'Owner inspected revised evidence' });
   const final = decide();
   trackReceipt(final);
-  const confirmed = operator(final.terminal.confirm, 'confirm');
+  const confirmed = relay(final.terminal.confirm);
   assert.equal(confirmed.status, 0, confirmed.stderr);
-  assert.match(confirmed.stdout, /Owner inspected revised evidence/);
+  assert.equal(relay(final.terminal.confirm).status, 0);
   assert.equal(decide().ends[0].nodeId, 'no-design-work');
   assert.equal(cli('recover', ...run).decisions.length, 1);
 });

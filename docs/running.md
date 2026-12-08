@@ -4,17 +4,15 @@ Start in the project root. Read `.agents/polyforge/index.md` and the selected st
 
 ## Personal harness confirmation
 
-For a new single-user manual run, leave `POLYFORGE_AUTHORITY` unset. The local operator starts as `local-owner` with the `human-owner` role. Project installation registers prompt hooks for the selected harnesses (Codex by default). Reload the client and trust the project hooks. To enable them on an existing project, use this release's `polyforge update --scope project --hooks`.
+For a single-user manual run, leave `POLYFORGE_AUTHORITY` unset. The local operator has the `human-owner` role. A governed `review` or `decide` submission includes the rationale and evidence and omits `actor` and `authority`. Preserve the independent review session where required.
 
-For a governed supervisor review or gate decision, prepare `review` or `decide` normally, omitting `actor` and `authority`. Keep the independent review session, rationale and evidence. Show the run, revision, outcome and evidence from the `awaiting-confirmation` response.
+When the response says `awaiting-confirmation`, show the run, revision, outcome and evidence. The user can accept or decline in ordinary chat. One clear reply to the specific proposal is sufficient, including a reply already given. If several proposals or revisions could match, clarify which one the user means.
 
-- **Chat.** Pass the `--reply-context` supplied by this session's PolyForge hook. Codex can also recognize a thread whose prompt hook has already run in this project. When the response includes `shortReplies`, show both words. The user's next message can be either word. If multiple proposals were offered, clarify which one and present it again. After an intervening message, present the proposal again before asking for a short reply. A hook-enabled chat also accepts the explicit coded replies.
-- **Terminal.** When `shortReplies` is absent, or a retry still says `awaiting-confirmation` after a chat reply, show the two commands in `terminal`, quoted for the user's shell. The operator runs one from `terminal.directory`, reviews the displayed proposal, and types the requested verdict. This works in embedded clients such as T3 Code even when the client never invokes project hooks. The terminal prompt belongs to the operator.
-- **Resume.** After the choice is recorded, retry the same review or decision on the same run. A decline ends that proposal. Changed inputs, proposals or checkpoints require fresh confirmation. Reviews without a decision rule continue through their existing independent-review checks.
+The harness records that choice by executing the matching `terminal.confirm` or `terminal.decline` argument list from `terminal.directory`. These commands work non-interactively. A native prompt hook can record the same choice first, and recording it again is idempotent while the proposal is current. Pass the hook's `--reply-context` when available. After acceptance, retry the original submission. A decline ends that proposal. Changed inputs or checkpoints require a fresh choice.
 
-For a pending personal proposal from an older release, run the updated dispatcher's `confirm <code> --project .` or `decline <code> --project .` from the original project directory. The original pinned runtime consumes the receipt when the submission is retried.
+For an older pending personal proposal, the harness uses the updated dispatcher's `confirm <code> --project .` or `decline <code> --project .` from the original project. The pinned runtime consumes the same receipt on retry.
 
-This path trusts the local harness and OS account. Keep its receipts in `~/.polyforge/confirmations` when backing up run state. Anyone who controls both the worker and the hook's OS permissions can impersonate a local confirmation. Managed signed runs retain their signer and role checks. External-fact attestations, model-seat inventories and roles beyond `human-owner` use the signed operator setup.
+Personal mode trusts the harness to relay what the user said. Any process running as that local account can record a choice. Receipts in `~/.polyforge/confirmations` bind the choice to the proposal and checkpoint. Back them up with run state. For independently authenticated approvals, external-fact attestations or additional roles, use the signed operator setup.
 
 ## Signed operator setup
 

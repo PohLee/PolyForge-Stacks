@@ -224,9 +224,9 @@ Use `--scope global` for global installations. See the [installation guide](docs
 
 ### 1. Confirm local work in your harness
 
-For personal use, start a manual workflow with `POLYFORGE_AUTHORITY` unset. A fresh project install enables hooks for the selected harness (Codex by default). When a review or decision is ready, the harness shows the outcome and evidence. When the harness offers short replies, send the displayed word for confirm or decline. If the client has no active prompt hook, or a chat reply leaves the proposal pending, run the displayed confirmation or decline command in your own terminal and inspect the proposal there. If several proposals are pending, ask the harness to present the one you want. Each reply applies to that proposal and checkpoint.
+For personal use, start a manual workflow with `POLYFORGE_AUTHORITY` unset. The harness shows the proposed outcome and evidence. Accept or decline once in the same chat. The harness records your choice and resumes the same run after acceptance. This also works in embedded clients without project hooks. If several proposals are pending, identify which one you mean.
 
-For an existing project, update from this release with `polyforge update --scope project --hooks`, reload the harness and trust its project hooks. Start a new run to use chat confirmation. See [local approvals](docs/running.md#personal-harness-confirmation).
+Personal mode trusts the local harness to relay your choice. Use signed operator setup when approvals require independent authentication. See [local approvals](docs/running.md#personal-harness-confirmation).
 
 #### Optional signed operator setup
 

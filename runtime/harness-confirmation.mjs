@@ -49,10 +49,8 @@ export function confirmation(state, message) {
           confirm: ['node', dispatcher, 'confirm', code, '--project', '.'],
           decline: ['node', dispatcher, 'decline', code, '--project', '.'],
         },
-        ...(replyContext && { shortReplies: { confirm: '\u786e\u8ba4', decline: '\u62d2\u7edd' } }),
-        instruction: replyContext
-          ? 'Show the proposal and ask for a short reply. Retry the same submission. If it is still pending after a reply, show the user the terminal commands to run from terminal.directory.'
-          : 'Show the proposal and format terminal.confirm and terminal.decline for the user to run in their own terminal from terminal.directory. Retry the same submission after the user records their choice.',
+        shortReplies: { confirm: '\u786e\u8ba4', decline: '\u62d2\u7edd' },
+        instruction: 'Show the proposal and ask for its acceptance or rejection in chat. Once the user has clearly chosen this exact proposal, execute the matching terminal.confirm or terminal.decline argument list yourself in terminal.directory. A matching reply already given is sufficient. Clarify ambiguous choices. After confirmation, retry the original submission.',
       };
     },
   };
