@@ -1,6 +1,6 @@
 # Run a workflow from a harness
 
-Start in the project root. Read `.agents/polyforge/index.md` and the selected stack guide. Use the **dispatcher** in the locked release, `node <release>/bin/polyforge.mjs`. The examples call this command `polyforge`. It verifies installed files and locates older runs after an update. Never substitute a different release for a missing pin.
+Start in the project root. Read `.agents/polyforge/index.md` and the selected stack guide. Use the **dispatcher** in the locked release, `node <release>/bin/polyforge.mjs`. The examples call this command `polyforge`. It verifies installed files and locates older runs after an update. When the project is not a Git repository, pass `--project .` to every workflow command. Never substitute a different release for a missing pin.
 
 ## Operator setup
 
@@ -22,8 +22,8 @@ For example, an owner can generate an Ed25519 key in a private directory with `o
 
 ## Execution loop
 
-1. Check for an existing Paperclip assignment or another owner of the delivery. Stay in that run when present. Resolve project overrides only when they preserve the pinned rules.
-2. Select an installed workflow from `dist/portable/<stack>/README.md` in the release. Agree on mode, project, delivery and scope. Read the workflow's inputs, stop conditions and required capabilities. Ask for missing information. Never fabricate approvals or evidence.
+1. Follow [automatic routing](automatic-routing.md) to identify the source, existing work, graph and mode. Stay in an existing Paperclip assignment or matching active run. Resolve project overrides only when they preserve the pinned rules.
+2. Read the selected installed workflow's inputs, stop conditions and required capabilities. Ask for missing information. Never fabricate approvals or evidence.
 3. Start once, then use `next` after each transition. Follow the returned graph version, active nodes, method files and virtual role instructions. Delegate isolated work to generic sub-agents where required. Keep parallel branches separate. Stop when blocked, held, frozen, waiting for a human or missing a capability.
 4. Save evidence under versioned project paths. Verify the prior version and ownership before writing. Preserve unrelated work. Record failures and unresolved checks. A terminal name describes the route taken. Check the actual host before reporting publication, merge or deployment.
 

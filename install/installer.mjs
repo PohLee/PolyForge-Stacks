@@ -122,11 +122,10 @@ const projectHarnessPaths = {
 const projectDirectoryNames = [
   'docs',
   'knowledge/intents',
-  'knowledge/contract',
   'knowledge/contracts',
   '.agents/polyforge/overrides',
 ];
-const skill = `---\nname: polyforge\ndescription: Select and use PolyForge stacks and workflows.\n---\n\n# PolyForge\n\nRead .agents/polyforge/stack.lock.json and index.md in the project; if unbound, read ~/.polyforge/global.lock.json and resolve its release under ~/.polyforge/releases/. A project lock takes precedence over the global default; never add unselected stacks. If a Paperclip assignment is present, perform only the assigned node and do not start a duplicate workflow. If the source is unclear, stop.\n\nRead the release docs/running.md, choose a stack and workflow that match the request, and follow their instructions. A global installation needs an explicit project binding before project workflow commands: run the installed global release's bin/polyforge.mjs init --scope global --bind --project <directory>. For init or update, ask in chat for missing scope, stack and harness choices, then pass explicit flags to the CLI. For init, install, update, doctor and rollback, use the PolyForge CLI in the installed release, as described by the index. Pass user choices as separate arguments, not shell text. For every workflow command run node <release>/bin/polyforge.mjs from the project directory; the dispatcher resolves the run's pinned release. For an upgrade use the CLI from the exact release package supplied by the operator. Preserve knowledge and existing approvals. Missing credentials or verifiable evidence must stop the affected workflow.\n`;
+const skill = `---\nname: polyforge\ndescription: Route software delivery requests through PolyForge, including planning, implementation, PRD orchestration and issue fixes.\n---\n\n# PolyForge\n\nRead .agents/polyforge/stack.lock.json and index.md in the project; if unbound, read ~/.polyforge/global.lock.json and resolve its release under ~/.polyforge/releases/. A project lock takes precedence over the global default; never add unselected stacks. If a Paperclip assignment is present, perform only the assigned node and do not start a duplicate workflow. If the source is unclear, stop.\n\nFor software delivery requests, including plan, implement, execute, orchestrate and fix, read the pinned release docs/automatic-routing.md and route the request before doing delivery work. Follow its steps and the release docs/running.md. A global installation needs an explicit project binding before project workflow commands: run the installed global release's bin/polyforge.mjs init --scope global --bind --project <directory>. For init or update, ask in chat for missing scope, stack and harness choices, then pass explicit flags to the CLI. For init, install, update, doctor and rollback, use the PolyForge CLI in the installed release, as described by the index. Pass user choices as separate arguments, not shell text. For every workflow command run node <release>/bin/polyforge.mjs from the project directory; the dispatcher resolves the run's pinned release. For an upgrade use the CLI from the exact release package supplied by the operator. Preserve knowledge and existing approvals. Missing credentials or verifiable evidence must stop the affected workflow.\n`;
 const markerStart = '<!-- polyforge:start -->',
   markerEnd = '<!-- polyforge:end -->';
 function block(old) {
@@ -141,7 +140,7 @@ function block(old) {
   const nl = old.includes('\r\n') ? '\r\n' : '\n';
   const content = [
     markerStart,
-    'For PolyForge workflows read `.agents/polyforge/index.md` and the `polyforge` skill. Paperclip assignments execute only their assigned node; do not start a duplicate workflow.',
+    'For software delivery tasks (planning, implementation, PRD orchestration, and issue fixes), use the `polyforge` skill and route the task before delivery work. Read `.agents/polyforge/index.md`. Paperclip assignments execute only their assigned node; do not start a duplicate workflow.',
     markerEnd,
   ].join(nl);
   return begin < 0

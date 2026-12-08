@@ -161,7 +161,7 @@ npx --package=/path/to/polyforge-stacks-1.0.0.tgz polyforge init \
 > **What project init creates:**
 > - `.agents/skills/polyforge/SKILL.md` and a managed block in `AGENTS.md`
 > - `.agents/polyforge/` configuration, stack guides, lockfile, and immutable hashed releases under `.agents/polyforge/releases/`
-> - `knowledge/` directories (including `knowledge/contract` and `knowledge/contracts`) without overwriting existing content
+> - `knowledge/` directories (including `knowledge/contracts`) without overwriting existing content
 > - `.polyforge/local/.gitignore` so local run state stays private and out of Git
 
 #### Global Installation & Project Binding
@@ -252,6 +252,8 @@ Create an authority JSON file (for example `/secure/authority.json`) bound to yo
 Keep private keys away from agents. Inspect checkpoints, inputs, and evidence before signing.
 
 ### 2. Run Workflows from Your Coding Harness
+
+After project installation, the project instruction routes software delivery tasks through the PolyForge skill when the harness loads and follows `AGENTS.md`. You can also invoke `$polyforge` (Codex) or `/polyforge` (supported command-oriented harnesses), for example `plan a password reset feature`, `implement PRD 42`, `orchestrate the remaining PRD`, or `fix GitHub issue 123`. The agent checks existing work, chooses an installed workflow and starts it when its inputs and authority are available. See [automatic routing](docs/automatic-routing.md) for routing and blockers. The local default is `manual`; to change it, create `.agents/polyforge/routing.json` with `{"defaultMode":"assisted"}` or `{"defaultMode":"autonomous"}` and grant that mode in the local authority file. An explicit user-selected mode takes precedence. This is agent-driven and depends on harness instruction discovery; no background hook is installed.
 1. Open the initialized repository in your harness and invoke `/polyforge` (Claude Code, OpenCode, Gemini CLI) or `$polyforge` (Codex).
 2. Read `.agents/polyforge/index.md` and the selected stack guide (`dist/portable/<stack>/README.md` inside the pinned release).
 3. Assign a generic agent or sub-agent to each authorized step using the virtual role instruction and method files returned by the dispatcher.
