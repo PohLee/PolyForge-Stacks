@@ -21,6 +21,7 @@ import { triageSummary, defectCaseReview } from '../shared/adlc/review-summaries
 import { isRunId } from './run-id.mjs';
 import { readProjectMemory } from './project-memory.mjs';
 import { hasPaperclipAssignment } from './harness-context.mjs';
+import { confirmation, localOwner } from './harness-confirmation.mjs';
 import { projectPath, sameProjectPath } from './project-path.mjs';
 import { verifyFrozenRedTests } from './frozen-red-tests.mjs';
 import { projectContractRun, validateDomain } from './domain.mjs';
@@ -121,13 +122,26 @@ function guard() {
   if (hasPaperclipAssignment())
     fail('Paperclip dispatch detected. Continue in the host.');
 }
-function mutation(opts, action, fn) {
+function mutation(opts, action, fn, proposal) {
   guard();
   return lock(opts.project, opts.runId, () => {
     const c = readCheckpoint(opts);
     if (c.state.handoff) fail('Run is frozen for handoff');
     checkDomain({ ...c, action: 'recover', node: null, payload: {} });
-    const result = fn(c);
+    let receipt;
+    const localNode = proposal && c.state.approvalMode === 'harness' &&
+      current(c, proposal.nodeId, action === 'review' ? 'task' : 'decision');
+    if (localNode && (localNode.type === 'decision' || localNode.review?.decisionType)) {
+      if (proposal.authority !== undefined) fail('Harness proposals must omit authority');
+      if (proposal.actor !== undefined && proposal.actor !== localOwner.id)
+        fail('For a harness confirmation omit actor or use local-owner');
+      proposal = { ...proposal, actor: localOwner.id };
+      receipt = confirmation(c.state, decisionBytes(c.state, localNode, proposal));
+      proposal.authority = { method: 'harness', digest: receipt.digest };
+    }
+    const result = fn(c, proposal, receipt ? localOwner : undefined);
+    // Validate the whole transition before presenting it. Only persist it after consent.
+    if (receipt && !receipt.accepted()) return receipt.request(opts.replyContext);
     save(opts.project, c.state);
     return result ?? c.state;
   });
@@ -226,6 +240,7 @@ export function start({
   dispatch,
   childOf,
   attestation,
+  approvalMode = !Object.hasOwn(process.env, 'POLYFORGE_AUTHORITY') && mode === 'manual' ? 'harness' : 'signed',
 } = {}) {
   project = root(project);
   if (dispatch === 'paperclip' || hasPaperclipAssignment())
@@ -265,8 +280,13 @@ export function start({
     revision: 0,
   };
   const allowed = definition.graphStartRoles?.[graph.id];
+  if (approvalMode === 'harness') {
+    if (mode !== 'manual' || Object.hasOwn(process.env, 'POLYFORGE_AUTHORITY'))
+      fail('Harness confirmation requires manual mode without a configured operator authority');
+    state.approvalMode = 'harness';
+  }
   if (allowed) {
-    const grant = trust(project).starter;
+    const grant = state.approvalMode === 'harness' ? { ...localOwner, modes: ['manual'] } : trust(project).starter;
     if (
       !grant?.id ||
       !Array.isArray(grant.roles) ||
@@ -386,7 +406,7 @@ function nextRoute(state, node) {
   if (node.type === 'workflow') return { nodeId, action: 'child-start' };
   if (node.type === 'decision') {
     if (!node.rules.length) return { nodeId, action: 'wait-rule' };
-    const human = state.escalated?.[nodeId] === true || node.rules.some((rule) => rule.requiresHuman ||
+    const human = state.approvalMode === 'harness' || state.escalated?.[nodeId] === true || node.rules.some((rule) => rule.requiresHuman ||
       (rule.allowedKinds && !rule.allowedKinds.includes('agent')));
     return { nodeId, action: human ? 'wait-human' : 'decide' };
   }
@@ -552,8 +572,8 @@ export function submit(opts, payload) {
     return c.state;
   });
 }
-export function review(opts, payload) {
-  return mutation(opts, 'review', (c) => {
+export function review(opts, proposal) {
+  return mutation(opts, 'review', (c, payload, owner) => {
     const n = current(c, payload.nodeId, 'task');
     const pending = c.state.pendingReview?.[n.id];
     if (!pending) fail('No submitted attempt awaiting review');
@@ -564,7 +584,7 @@ export function review(opts, payload) {
       fail('Review requires actor, session, rationale and approve or rework');
     if (payload.actor === pending.actor || payload.session === pending.session || !payload.isolationEvidence)
       fail('Review requires a distinct actor and session and isolation evidence');
-    if (n.review.decisionType) checkSupervisor(c, n, payload, pending.attempt);
+    if (n.review.decisionType) checkSupervisor(c, n, payload, pending.attempt, false, owner);
     checkDomain({ ...c, node: n, action: 'review', payload });
     c.state.reviews.push({
       ...payload,
@@ -588,7 +608,7 @@ export function review(opts, payload) {
     }
     advance(c);
     return c.state;
-  });
+  }, proposal);
 }
 export function startSigningMessage({
   project,
@@ -664,7 +684,7 @@ function decisionBytes(state, node, payload, checkpoint) {
   let subjects;
   if (node.type === 'decision') {
     if (checkpoint === undefined) subjects = decisionSubjects(state);
-    else if (payload.subjectsSigned === true) subjects = payload.subjects;
+    else if (payload.subjectsSigned === true || payload.authority?.method === 'harness') subjects = payload.subjects;
   }
   return JSON.stringify({
     purpose: 'polyforge-local-decision-v1',
@@ -751,6 +771,12 @@ function verifiedAttestation(state, node, payload) {
 }
 function authority(project, payload, state, node, checkpoint) {
   const auth = payload.authority;
+  if (auth?.method === 'harness') {
+    if (state.approvalMode !== 'harness' || state.mode !== 'manual' || !checkpoint || payload.actor !== localOwner.id)
+      return null;
+    const receipt = confirmation(state, decisionBytes(state, node, payload, checkpoint));
+    return receipt.digest === auth.digest && receipt.accepted() ? localOwner : null;
+  }
   if (!auth?.keyId || !auth?.signature) return false;
   let config;
   try {
@@ -771,8 +797,8 @@ function authority(project, payload, state, node, checkpoint) {
     return false;
   }
 }
-function checkSupervisor(c, node, payload, attempt, recorded = false) {
-  const key = authority(c.state.project, payload, c.state, node, recorded ? payload.signedCheckpoint : undefined);
+function checkSupervisor(c, node, payload, attempt, recorded = false, owner) {
+  const key = owner ?? authority(c.state.project, payload, c.state, node, recorded ? payload.signedCheckpoint : undefined);
   const rules = c.definition.decisionRules.filter(
     (rule) => rule.type === node.review.decisionType && rule.mode === c.state.mode,
   );
@@ -864,6 +890,8 @@ function loadApprovalSources({ state, graph, releaseRoot }) {
       fail('Source approval must belong to a different run in the same project');
     const sourceGraph = graphFor(definition, source.graphId, source.graphVersion);
     const record = source.decisions.find((decision) => decision.id === reference.decisionId);
+    if (record?.authority?.method === 'harness' && state.approvalMode !== 'harness')
+      fail('A signed run requires a signed source approval');
     const gate = sourceGraph.nodes.find((node) => node.id === record?.nodeId);
     if (gate?.decisionContract?.type !== type || record?.outcome !== 'accept' ||
         source.active.length || source.completed?.[gate.id]?.outcome !== 'accept' ||
@@ -908,8 +936,8 @@ function checkRecordedDecision(state, node, record, definition) {
     (rule.allowedRoles && !rule.allowedRoles.some((role) => key.roles.includes(role)))
   )) fail('Recorded approval is no longer authorized');
 }
-export function decide(opts, payload) {
-  return mutation(opts, 'decide', (c) => {
+export function decide(opts, proposal) {
+  return mutation(opts, 'decide', (c, payload, owner) => {
     const n = current(c, payload.nodeId, 'decision');
     requireInputs(c.state, n);
     if (Object.keys(payload.supportingEvidence || {}).some((k) => artifactValue(c.state, k) !== undefined))
@@ -938,7 +966,7 @@ export function decide(opts, payload) {
       if (!record || (n.candidateNodes && !n.candidateNodes.includes(record.nodeId)))
         fail('Missing current candidate ' + kind);
     }
-    const key = authority(c.state.project, payload, c.state, n);
+    const key = owner ?? authority(c.state.project, payload, c.state, n);
     if (!key) fail('A trusted decision signature is required');
     if (c.state.escalated?.[n.id] && key.kind !== 'human') fail('Escalated decision requires a human');
     if (
@@ -991,10 +1019,8 @@ export function decide(opts, payload) {
       id: randomUUID(),
       revision: c.state.revision,
       subjects,
-      subjectsSigned: true,
-      authority: payload.authority
-        ? { keyId: payload.authority.keyId, signature: payload.authority.signature }
-        : undefined,
+      subjectsSigned: !owner,
+      authority: owner ? payload.authority : { keyId: payload.authority.keyId, signature: payload.authority.signature },
     });
     event(c.state, 'decision', {
       nodeId: n.id,
@@ -1004,7 +1030,7 @@ export function decide(opts, payload) {
     });
     advance(c);
     return c.state;
-  });
+  }, proposal);
 }
 export function recover(opts) {
   return mutation(opts, 'recover', (c) => {
@@ -1105,6 +1131,7 @@ export function startChild(opts, nodeId) {
         graphId: node.workflow.graphId,
         graphVersion: node.workflow.graphVersion,
         mode: c.state.mode,
+        approvalMode: c.state.approvalMode ?? 'signed',
         inputs: childGraph.workflowContract ? childInputs(childGraph, inputs) : inputs,
         childOf: { runId: c.state.runId, nodeId, revision: c.state.revision },
       });

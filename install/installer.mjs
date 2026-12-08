@@ -814,7 +814,8 @@ export async function main(args) {
       )
         writes.push({ p: managedPath(ownerRoot, rel), remove: true });
     if (project && out.scope === 'project')
-      writes.push(...hookConfigWrites(project, old.nativeHooks ?? [], prev.state.nativeHooks ?? [], assertFile));
+      writes.push(...hookConfigWrites(project, old.nativeHooks ?? [], prev.state.nativeHooks ?? [], assertFile,
+        prev.state.harnessConfirmations === true));
     writes.push({ p: lock, data: json({ ...prev.state, previous: null }) });
     for (const l of old.links || [])
       if (l.mode === 'copy' && !(prev.links || []).some((p) => p.p === l.p))
@@ -837,7 +838,8 @@ export async function main(args) {
   if (harnesses.some((h) => !harnessPaths[h])) throw Error('Unknown harness');
   if (out.scope === 'global' && !harnesses.length) throw Error('Global installation requires --harnesses');
   if (old) checkManaged(old, ownerRoot);
-  const nativeHooks = !out['no-hooks'] && (out.hooks || old?.nativeHooks?.length)
+  const newPersonalProject = out.scope === 'project' && !old && !Object.hasOwn(process.env, 'POLYFORGE_AUTHORITY');
+  const nativeHooks = !out['no-hooks'] && (out.hooks || old?.nativeHooks?.length || newPersonalProject)
     ? [...new Set(harnesses.length ? harnesses : ['codex'])] : [];
   const hookWrites = out.scope === 'project'
     ? hookConfigWrites(project, old?.nativeHooks ?? [], nativeHooks, assertFile) : [];
@@ -1050,6 +1052,7 @@ export async function main(args) {
     harnesses,
     nativeHooks,
     hashes: b.hashes,
+    harnessConfirmations: nativeHooks.length > 0,
     managed,
     links: links.filter((l) => !l.remove),
     agentsBlockHash: agentBlock ? digest(agentBlock) : null,

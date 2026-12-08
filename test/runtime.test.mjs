@@ -194,6 +194,13 @@ test('durable task, independent review, signed decision, and freeze', async () =
     assert.deepEqual(hook(f.opts).routes, [{ nodeId: 'gate', action: 'wait-human' }]);
     const data = { nodeId: 'gate', actor: 'owner', outcome: 'accept', rationale: 'ok', evidence: ['result'] };
     assert.throws(() => decide(f.opts, data), /signature/);
+    const configuredAuthority = process.env.POLYFORGE_AUTHORITY;
+    try {
+      delete process.env.POLYFORGE_AUTHORITY;
+      assert.throws(() => decide(f.opts, { ...data, actor: 'local-owner' }), /signature/);
+    } finally {
+      process.env.POLYFORGE_AUTHORITY = configuredAuthority;
+    }
     const state = status(f.opts);
     const message = decisionSigningMessage(f.opts, data);
     data.authority = {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
-import { sign } from 'node:crypto';
+import { createHash, sign } from 'node:crypto';
 import {
   start,
   hook,
@@ -26,7 +26,8 @@ const usage = `PolyForge portable runtime
   sign-start --stack ID --mode MODE --run ID --graph ID --version VERSION --inputs FILE --data FILE --key FILE --key-id ID
   submit|review|decide --run ID --data FILE [--project DIR]
 
-Inputs and data are JSON files. For decision signing, see docs/running.md.`;
+Inputs and data are JSON files. Personal manual reviews and decisions return a chat confirmation request.
+See docs/running.md for harness replies and signed operator setup.`;
 try {
   const [command, ...args] = process.argv.slice(2);
   if (!command || command === 'help' || command === '--help') {
@@ -105,6 +106,9 @@ try {
     result = { next, status, hook, recover }[command](common);
   } else if (['submit', 'review', 'decide'].includes(command)) {
     if (!opts.run || !opts.data) throw new Error('--run and --data are required');
+    common.replyContext = opts['reply-context'];
+    if (!common.replyContext && process.env.CODEX_THREAD_ID)
+      common.replyContext = createHash('sha256').update('codex:' + process.env.CODEX_THREAD_ID).digest('hex');
     result = { submit, review, decide }[command](common, JSON.parse(readFileSync(opts.data, 'utf8')));
   } else throw new Error(`Unknown command: ${command}`);
   const response = await result;

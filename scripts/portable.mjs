@@ -233,7 +233,7 @@ export function render(packs = definitions) {
     for (const g of graphs) {
       const needs = [];
       if (g.nodes.some((n) => n.review)) needs.push('supervisor');
-      if (g.nodes.some((n) => n.type === 'decision')) needs.push('signed decision');
+      if (g.nodes.some((n) => n.type === 'decision')) needs.push('authorized decision');
       if (g.nodes.some((n) => n.seat)) needs.push('verified model inventory');
       if (g.nodes.some((n) => n.independentOf)) needs.push('independent execution');
       if (g.nodes.some((n) => n.workflow)) needs.push('child workflow');
