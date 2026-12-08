@@ -53,6 +53,10 @@ test('project install preserves existing content, checks integrity and routes ru
   let r = run(pkg, project, 'init', '--scope', 'project', '--stacks', 'adlc');
   assert.equal(r.status, 0, r.stderr);
   assert.match(fs.readFileSync(path.join(project, 'AGENTS.md'), 'utf8'), /^Keep this\.\r\n/);
+  assert.match(fs.readFileSync(path.join(project, 'AGENTS.md'), 'utf8'), /route the task before delivery work/);
+  const installedSkill = fs.readFileSync(path.join(project, '.agents/skills/polyforge/SKILL.md'), 'utf8');
+  assert.match(installedSkill, /docs\/automatic-routing\.md/);
+  assert.match(installedSkill, /planning, implementation, PRD orchestration and issue fixes/);
   let lock = JSON.parse(fs.readFileSync(path.join(project, '.agents/polyforge/stack.lock.json')));
   assert.deepEqual(lock.stacks, ['adlc']);
   assert.ok(
@@ -80,9 +84,15 @@ test('update and rollback keep prior immutable releases', () => {
   assert.equal(r.status, 0, r.stderr);
   const lockPath = path.join(project, '.agents/polyforge/stack.lock.json'),
     before = JSON.parse(fs.readFileSync(lockPath));
+  const legacy = path.join(project, 'knowledge/contract');
+  fs.mkdirSync(legacy, { recursive: true });
+  fs.writeFileSync(path.join(legacy, 'existing.md'), 'existing user content');
   r = run(second, project, 'update', '--scope', 'project');
   assert.equal(r.status, 0, r.stderr);
+  assert.equal(fs.readFileSync(path.join(legacy, 'existing.md'), 'utf8'), 'existing user content');
+  assert.ok(fs.existsSync(path.join(project, 'knowledge/contracts')));
   const after = JSON.parse(fs.readFileSync(lockPath));
+  assert.match(fs.readFileSync(path.join(project, 'AGENTS.md'), 'utf8'), /route the task before delivery work/);
   assert.notEqual(after.release, before.release);
   r = run(second, project, 'update', '--scope', 'project', '--rollback');
   assert.equal(r.status, 0, r.stderr);
@@ -293,7 +303,8 @@ test('same-release init rejects tampering and selected stack guides track rollba
     fs.readFileSync(path.join(project, '.polyforge/local/.gitignore'), 'utf8').trim(),
     '*\n!.gitignore',
   );
-  assert.ok(fs.existsSync(path.join(project, 'knowledge/contract')));
+  assert.ok(fs.existsSync(path.join(project, 'knowledge/contracts')));
+  assert.ok(!fs.existsSync(path.join(project, 'knowledge/contract')));
   const content = path.join(project, '.agents/polyforge/releases', lock.release, 'runtime/cli.mjs'),
     original = fs.readFileSync(content);
   fs.appendFileSync(content, 'tampered');
