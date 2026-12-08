@@ -138,8 +138,8 @@ test('update and rollback keep prior immutable releases', () => {
   assert.equal(JSON.parse(fs.readFileSync(lockPath)).release, before.release);
 });
 
-for (const legacyRollback of [false, true]) {
-  test(`rollback restores the prior AGENTS block${legacyRollback ? ' from a legacy rollback point' : ''}`, (t) => {
+for (const scenario of ['recorded block', 'legacy instruction', 'legacy line endings']) {
+  test(`rollback restores the prior AGENTS block with ${scenario}`, (t) => {
     const first = fixture('one'), second = fixture('two'), project = freshTemp('polyforge-agents-rollback-');
     t.after(() => [first, second, project].forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })));
     const agents = path.join(project, 'AGENTS.md');
@@ -152,17 +152,20 @@ for (const legacyRollback of [false, true]) {
     };
     fs.writeFileSync(agents, '# Team notes\r\n');
     invoke(first, 'init', '--stacks', 'adlc');
-    const priorBlock = ['<!-- polyforge:start -->',
+    const activeText = fs.readFileSync(agents, 'utf8');
+    const markers = /<!-- polyforge:start -->[\s\S]*?<!-- polyforge:end -->/;
+    const priorBlock = scenario === 'legacy line endings' ? activeText.match(markers)[0].replaceAll('\r\n', '\n')
+      : ['<!-- polyforge:start -->',
       'For PolyForge workflows read `.agents/polyforge/index.md` and the `polyforge` skill. Paperclip assignments execute only their assigned node; do not start a duplicate workflow.',
       '<!-- polyforge:end -->'].join('\r\n');
-    const before = fs.readFileSync(agents, 'utf8').replace(/<!-- polyforge:start -->[\s\S]*?<!-- polyforge:end -->/, priorBlock);
+    const before = activeText.replace(markers, priorBlock);
     fs.writeFileSync(agents, before);
     const prior = readLock();
     writeLock({ ...prior, agentsBlockHash: hash(priorBlock) });
     invoke(second, 'update');
     const after = readLock();
     assert.equal(after.previous.agentsBlock, priorBlock);
-    if (legacyRollback) {
+    if (scenario !== 'recorded block') {
       delete after.previous.agentsBlock;
       writeLock(after);
     }

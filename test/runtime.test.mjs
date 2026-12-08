@@ -18,6 +18,7 @@ import {
   freezeForHandoff,
   recover,
 } from '../runtime/engine.mjs';
+import { verifyFrozenRedTests } from '../runtime/frozen-red-tests.mjs';
 
 function fixture() {
   const dir = mkdtempSync(path.join(tmpdir(), 'polyforge-runtime-'));
@@ -472,6 +473,21 @@ test('portable defect evidence is derived from a signed observation of the submi
       }
     }
   }
+});
+
+test('frozen red test paths require regular Git files', (t) => {
+  const project = mkdtempSync(path.join(tmpdir(), 'polyforge-git-test-mode-'));
+  t.after(() => rmSync(project, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: project, encoding: 'utf8' }).trim();
+  git('init', '--quiet');
+  // An explicit index entry keeps the fixture independent of Windows symlink privileges.
+  writeFileSync(path.join(project, 'link-target'), 'fixture.test.js');
+  const target = git('hash-object', '-w', 'link-target');
+  git('update-index', '--add', '--cacheinfo', `120000,${target},linked.test.js`);
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', '-c', 'commit.gpgsign=false',
+    'commit', '-qm', 'Record fixture file modes');
+  const proof = { redCommit: git('rev-parse', 'HEAD'), testPaths: ['linked.test.js'] };
+  assert.throws(() => verifyFrozenRedTests(project, proof, proof), /tracked regular files/);
 });
 
 test('frozen runs expose no instructions to the local dispatcher', async (t) => {

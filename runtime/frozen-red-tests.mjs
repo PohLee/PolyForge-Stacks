@@ -16,10 +16,15 @@ export function verifyFrozenRedTests(project, red, proof, candidate) {
   const git = (...args) => spawnSync('git', ['--no-replace-objects', '--literal-pathspecs', ...args], {
     cwd: project, encoding: 'utf8', windowsHide: true, timeout: 10000,
   });
-  const tracked = git('ls-tree', '-r', '--name-only', '-z', `${redCommit}^{commit}`, '--', ...testPaths);
-  const trackedPaths = new Set(tracked.stdout?.split('\0'));
-  if (tracked.status !== 0 || testPaths.some((file) => !trackedPaths.has(file)))
-    throw new Error('Cannot verify frozen red test files at the recorded commit');
+  const tracked = git('ls-tree', '-r', '-z', `${redCommit}^{commit}`, '--', ...testPaths);
+  if (tracked.status !== 0) throw new Error('Cannot verify frozen red test files at the recorded commit');
+  const regularFiles = new Set();
+  for (const entry of tracked.stdout.split('\0')) {
+    const separator = entry.indexOf('\t');
+    if (/^100(?:644|755) blob /.test(entry.slice(0, separator))) regularFiles.add(entry.slice(separator + 1));
+  }
+  if (testPaths.some((file) => !regularFiles.has(file)))
+    throw new Error('Frozen red test paths must be tracked regular files at the recorded commit');
   const revisions = [`${redCommit}^{commit}`];
   if (candidate) revisions.push(`${candidate.headSha}^{commit}`);
   const diff = git('diff', '--quiet', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', ...revisions, '--', ...testPaths);

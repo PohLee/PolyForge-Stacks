@@ -66,6 +66,66 @@ test('technical and Creative gates honor the current assessment', () => {
   assert.match(check(accepted).errors.join(), /complete independent evaluation/);
 });
 
+function creativeDecisionFixture(graphId, nodeId) {
+  const definition = JSON.parse(readFileSync(new URL('../dist/portable/adlc-creative/definition.json', import.meta.url)));
+  const graph = definition.graphs.find((item) => item.id === graphId);
+  const state = { inputs: {}, completed: {}, artifacts: {}, artifactHistory: [], decisions: [] };
+  const save = (producer, name, value) => {
+    const record = { version: value.version, value, nodeId: producer, attempt: 1 };
+    state.artifacts[name] = record;
+    state.artifactHistory.push({ name, ...record });
+    state.completed[producer] = { attempt: 1 };
+  };
+  const invoke = (action, id, payload) => validateDomain({ definition, graph, state, action,
+    node: graph.nodes.find((item) => item.id === id), payload });
+  return { state, save, invoke, decide: (payload) => invoke('decide', nodeId, payload) };
+}
+
+test('portable product direction requires complete independent reviews of both wireframes', () => {
+  const { save, decide } = creativeDecisionFixture('product-design-discovery', 'promote-directions');
+  const a = { id: 'direction-a', version: '1' }, b = { id: 'direction-b', version: '1' };
+  save('wireframe-a', 'wireframe_a', a);
+  save('wireframe-b', 'wireframe_b', b);
+  const reviewed = { id: 'review', version: '1', directionRefs: [a, b], disposition: 'complete' };
+  save('design-norms-review', 'direction_norms_review', { ...reviewed, id: 'norms' });
+  save('requirement-fit-review', 'direction_fit_review', { ...reviewed, id: 'requirements' });
+  const record = (changes = {}) => save('blind-direction-evaluation', 'blind_direction_evaluation', {
+    ...reviewed, id: 'blind', ...changes,
+  });
+  record({ disposition: 'incomplete' });
+  assert.match(decide({ outcome: 'both' }).errors.join(), /three complete independent reviews/);
+  record({ directionRefs: [a, { ...b, version: 'old' }] });
+  assert.match(decide({ outcome: 'both' }).errors.join(), /both exact current wireframe references/);
+  record();
+  assert.deepEqual(decide({ outcome: 'both' }).errors, []);
+});
+
+test('portable prototype selection binds resolved evidence and the published finalist to the decision', () => {
+  const { state, save, decide, invoke } = creativeDecisionFixture('ui-prototype-experiment', 'select-final-ui');
+  const a = { id: 'finalist-a', version: '1' }, b = { id: 'finalist-b', version: '2' };
+  const candidateSetRef = { id: 'candidate-set', version: '1' };
+  state.inputs.uiCandidateSetRef = candidateSetRef;
+  save('pin-ui-shortlist', 'pinned_ui_finalists', { id: 'finalists', version: '1', candidateRefs: [a, b] });
+  state.completed['prototype-route'] = { outcome: 'prototype' };
+  const comparisonRef = { id: 'comparison', version: '1' };
+  const compare = (findings) => save('compare-prototypes', 'ui_prototype_comparison', { ...comparisonRef, findings });
+  const selection = { outcome: 'selected', supportingEvidence: { selected_candidate_version: { ref: a } } };
+  compare([{ status: 'open' }]);
+  assert.match(decide(selection).errors.join(), /prototype comparison with unresolved findings/);
+  compare([{ status: 'resolved' }]);
+  assert.match(decide({ outcome: 'selected' }).errors.join(), /bind one current pinned finalist/);
+  assert.deepEqual(decide(selection).errors, []);
+  const decision = { ...selection, id: 'choice', revision: 7, nodeId: 'select-final-ui', authorityVerified: true };
+  state.decisions.push(decision);
+  state.completed[decision.nodeId] = { outcome: decision.outcome };
+  const published = { id: 'selection', version: '1', selectedCandidateRef: a,
+    candidateSetRef, selectionEvidenceRef: comparisonRef, decisionRef: { id: decision.id, version: '7' } };
+  const publish = (candidate) => invoke('submit', 'freeze-ui-selection', { artifacts: { ui_design_selection: art(candidate) } });
+  assert.match(publish({ ...published, selectedCandidateRef: b }).errors.join(), /differs from the signed selection/);
+  assert.match(publish({ ...published, decisionRef: { ...published.decisionRef, version: '5' } }).errors.join(), /exact accepted decision record/);
+  assert.deepEqual(publish(published).errors, []);
+});
+
 test('current verification rejects compatibility proof for a superseded plan at the same head', () => {
   const headSha = 'a'.repeat(40);
   const plan = { id: 'plan', version: '2', headSha, riskProbe: { applicable: true, checkName: 'compatibility' } };
@@ -597,18 +657,29 @@ test('contract-receipt implementation validates a supplied triage handoff', () =
   const payload = { attestationVerified: true, attestorRoles: ['evidence-attestor'], verifiedClaims: publication };
   const args = { definition, graph, node: null, action: 'start', state: { project, inputs: input }, payload };
   assert.equal(validateDomain(args).ok, true);
-  const startFrom = (source) => validateDomain({ ...args,
-    state: { project, inputs: { ...input, triage_handoff: reportRef } }, payload: source
+  const startFrom = (source, handoff = reportRef) => validateDomain({ ...args,
+    state: { project, inputs: { ...input, triage_handoff: handoff } }, payload: source
       ? { ...payload, verifiedClaims: { ...publication, crossRunVerified: true, sourceRuns: [source] } } : payload,
   });
   assert.match(startFrom().errors.join(), /signed local source-run attestation/);
+  const grillRef = { id: 'grill-record', version: '1' };
   const source = { id: 'triage-run', project, packId: 'adlc', status: 'completed', input: { projectId: 'product' },
     graph: { id: 'request-triage', version: '0.2.2' }, nodeStates: {
-      'assess-request': { artifacts: [reportRef], output: { brief: { nextGraph: 'implementation' } } },
+      'assess-request': { status: 'completed', artifacts: [
+        { ...reportRef, kind: 'triage_report' }, { ...grillRef, kind: 'grill_record' },
+      ], output: { ...reportRef, brief: { nextGraph: 'implementation' } } },
       'triage-disposition': { outcome: 'ready' }, 'triage-ready': { status: 'completed' }, g1: { outcome: 'accept' },
     },
   };
   assert.equal(startFrom(source).ok, true);
+  assert.match(startFrom(source, grillRef).errors.join(), /exactly one current triage report/);
+  assert.match(startFrom(source, [reportRef, grillRef]).errors.join(), /exactly one current triage report/);
+  const assessment = source.nodeStates['assess-request'];
+  const olderRef = { id: reportRef.id, version: '0' };
+  const stale = { ...source, nodeStates: { ...source.nodeStates, 'assess-request': {
+    ...assessment, artifacts: [...assessment.artifacts, { ...olderRef, kind: 'triage_report' }],
+  } } };
+  assert.match(startFrom(stale, olderRef).errors.join(), /exactly one current triage report/);
   assert.match(startFrom({ ...source, nodeStates: { ...source.nodeStates, g1: { outcome: 'hold' } } }).errors.join(),
     /Triage handoff needs a ready report/);
 });

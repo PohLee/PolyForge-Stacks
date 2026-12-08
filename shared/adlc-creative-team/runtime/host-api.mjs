@@ -465,33 +465,7 @@ export function createCreativeHostApi({engine,artifactRootForRun,hasImageProvide
       assertMinorEvaluation(evaluation);
       createArtifactLineage(run).submission('independent-evaluation',{minor_ui_evaluation:evaluation});
     }
-    if(nodeId==='promote-directions'&&['a','b','both'].includes(outcome)) {
-      const directions={a:latestPayload(run,'wireframe-a','wireframe_a'),b:latestPayload(run,'wireframe-b','wireframe_b')};
-      const reviewKinds={
-        'design-norms-review':'direction_norms_review',
-        'requirement-fit-review':'direction_fit_review',
-        'blind-direction-evaluation':'blind_direction_evaluation'
-      };
-      const reviews=Object.entries(reviewKinds).map(([id,kind])=>latestPayload(run,id,kind));
-      if(!directions.a||!directions.b||reviews.some(item=>!item||item.disposition!=='complete')) throw new Error('Product direction promotion requires both current wireframes and all three complete independent reviews');
-      for(const review of reviews) if(review.directionRefs?.length!==2||!review.directionRefs.every(ref=>[directions.a,directions.b].some(direction=>sameRef(ref,direction)))||!directions.a||!directions.b||!review.directionRefs.some(ref=>sameRef(ref,directions.a))||!review.directionRefs.some(ref=>sameRef(ref,directions.b))) throw new Error('Product direction review must retain both exact current wireframe references');
-    }
-    if(nodeId==='candidate-disposition'&&outcome==='ready') {
-      const shortlist=latestPayload(run,'shortlist-ui-candidates','ui_candidate_shortlist');
-      if(!shortlist||!shortlist.candidateRefs?.length||shortlist.candidateRefs.length>2) throw new Error('UI candidate acceptance requires a non-empty shortlist of at most two candidates');
-      createArtifactLineage(run).submission('shortlist-ui-candidates',{ui_candidate_shortlist:shortlist});
-    }
-    if(nodeId==='select-final-ui'&&outcome==='selected') {
-      selectedFinalist(run, artifacts);
-      const route=run.nodeStates['prototype-route']?.outcome;
-      const evidence=route==='direct'?latestPayload(run,'record-no-prototype','ui_no_prototype_record'):route==='prototype'?latestPayload(run,'compare-prototypes','ui_prototype_comparison'):null;
-      if(!evidence) throw new Error('Final UI selection requires the route-specific direct rationale or completed prototype comparison');
-      if(route==='prototype'&&evidence.findings?.some(item=>!['resolved','accepted-exception'].includes(item.status))) throw new Error('Final UI selection cannot rely on a prototype comparison with unresolved findings');
-    }
-    if(nodeId==='prototype-route'&&outcome==='prototype') {
-      const finalists=latestPayload(run,'pin-ui-shortlist','pinned_ui_finalists');
-      if(!finalists||finalists.candidateRefs?.length!==2||refId(finalists.candidateRefs[0])===refId(finalists.candidateRefs[1])&&finalists.candidateRefs[0]?.version===finalists.candidateRefs[1]?.version) throw new Error('Prototype route requires exactly two distinct pinned finalists');
-    }
+    if(nodeId==='select-final-ui'&&outcome==='selected') selectedFinalist(run, artifacts);
     const accepted = acceptanceReview(nodeId, outcome, (producer, kind) => latestPayload(run, producer, kind));
     if(accepted) {
       const { report, kind } = accepted;

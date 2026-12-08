@@ -7,6 +7,12 @@ const isRef=ref=>ref&&typeof ref==='object'&&refId(ref)&&ref.version;
 const same=(left,right)=>isRef(left)&&isRef(right)&&refId(left)===refId(right)&&left.version===right.version;
 export const equalArtifactRefs=(left,right)=>Array.isArray(left)&&Array.isArray(right)&&left.length===right.length&&left.every((ref,index)=>same(ref,right[index])&&ref.digest===right[index].digest);
 
+const directionReviewKinds = {
+  'design-norms-review': 'direction_norms_review',
+  'requirement-fit-review': 'direction_fit_review',
+  'blind-direction-evaluation': 'blind_direction_evaluation',
+};
+
 const acceptanceReviews = new Map([
   ['accept-brand-foundation:ready', ['review-brand-foundation', 'brand_foundation_review', 'accepted']],
   ['brand-disposition:ready', ['brand-review', 'brand_review', 'accepted']],
@@ -89,24 +95,15 @@ export function createArtifactLineage(run) {
     }
     if(nodeId==='research-user-needs'&&!same(payloads.product_design_research.briefRef,run.input.creative_brief)) throw new Error('Product research must pin the current creative brief');
     if(nodeId==='wireframe-a'||nodeId==='wireframe-b') current(payloads[nodeId==='wireframe-a'?'wireframe_a':'wireframe_b'].researchRef,'research-user-needs','product_design_research','Wireframe direction must cite the current product research');
-    if(['design-norms-review','requirement-fit-review','blind-direction-evaluation'].includes(nodeId)) {
-      const kind={
-        'design-norms-review':'direction_norms_review',
-        'requirement-fit-review':'direction_fit_review',
-        'blind-direction-evaluation':'blind_direction_evaluation'
-      }[nodeId];
-      const review=payloads[kind];
+    if (Object.hasOwn(directionReviewKinds, nodeId)) {
+      const review = payloads[directionReviewKinds[nodeId]];
       const expected=[latest('wireframe-a','wireframe_a'),latest('wireframe-b','wireframe_b')];
       if(!equalArtifactRefs(review.directionRefs,expected)) throw new Error('Product-direction review must cite both exact current wireframe versions');
     }
     if(nodeId==='freeze-product-direction') {
       const direction=payloads.product_design_direction;
       current(direction.researchRef,'research-user-needs','product_design_research','Product direction must cite current research');
-      const currentReviews=[
-        latest('design-norms-review','direction_norms_review'),
-        latest('requirement-fit-review','direction_fit_review'),
-        latest('blind-direction-evaluation','blind_direction_evaluation')
-      ];
+      const currentReviews = Object.entries(directionReviewKinds).map(([node, kind]) => completed(node, kind));
       if(!equalArtifactRefs(direction.reviewRefs,currentReviews)) throw new Error('Product direction must retain all three exact current direction review versions');
       const outcome=run.nodeStates['promote-directions']?.outcome;
       const expected=outcome==='a'?['wireframe-a']:outcome==='b'?['wireframe-b']:['wireframe-a','wireframe-b'];
@@ -296,6 +293,36 @@ export function createArtifactLineage(run) {
     }
   }
   function decision(nodeId,outcome) {
+    if (nodeId === 'promote-directions' && ['a', 'b', 'both'].includes(outcome)) {
+      const directions = [completed('wireframe-a', 'wireframe_a'), completed('wireframe-b', 'wireframe_b')];
+      const reviews = Object.entries(directionReviewKinds).map(([node, kind]) => completed(node, kind));
+      if (directions.some((direction) => !direction) || reviews.some((review) => review?.disposition !== 'complete'))
+        throw new Error('Product direction promotion requires both current wireframes and all three complete independent reviews');
+      for (const review of reviews) {
+        if (!equalArtifactRefs(review.directionRefs, directions))
+          throw new Error('Product direction review must retain both exact current wireframe references');
+      }
+    }
+    if (nodeId === 'candidate-disposition' && outcome === 'ready') {
+      const shortlist = completed('shortlist-ui-candidates', 'ui_candidate_shortlist');
+      if (!shortlist?.candidateRefs?.length || shortlist.candidateRefs.length > 2)
+        throw new Error('UI candidate acceptance requires a non-empty shortlist of at most two candidates');
+      submission('shortlist-ui-candidates', { ui_candidate_shortlist: shortlist });
+    }
+    if (nodeId === 'prototype-route' && outcome === 'prototype') {
+      const finalists = completed('pin-ui-shortlist', 'pinned_ui_finalists')?.candidateRefs;
+      if (finalists?.length !== 2 || same(...finalists))
+        throw new Error('Prototype route requires exactly two distinct pinned finalists');
+    }
+    if (nodeId === 'select-final-ui' && outcome === 'selected') {
+      const route = run.nodeStates['prototype-route']?.outcome;
+      const evidence = route === 'direct' ? completed('record-no-prototype', 'ui_no_prototype_record')
+        : route === 'prototype' ? completed('compare-prototypes', 'ui_prototype_comparison') : null;
+      if (!evidence)
+        throw new Error('Final UI selection requires the route-specific direct rationale or completed prototype comparison');
+      if (route === 'prototype' && evidence.findings?.some((item) => !['resolved', 'accepted-exception'].includes(item.status)))
+        throw new Error('Final UI selection cannot rely on a prototype comparison with unresolved findings');
+    }
     if(nodeId==='campaign-disposition'&&outcome==='ready') current(latest('campaign-review','campaign_review')?.assetPackageRef,'produce-assets','campaign_asset_package','Campaign acceptance review must cite the exact current asset package version');
     if (nodeId === 'accept-brand-foundation' && outcome === 'ready') {
       submission('review-brand-foundation', {brand_foundation_review: latest('review-brand-foundation', 'brand_foundation_review')});

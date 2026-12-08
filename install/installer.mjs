@@ -139,6 +139,7 @@ const skill = `---\nname: polyforge\ndescription: Route software delivery reques
 const markerStart = '<!-- polyforge:start -->',
   markerEnd = '<!-- polyforge:end -->';
 const legacyAgentInstruction = 'For PolyForge workflows read `.agents/polyforge/index.md` and the `polyforge` skill. Paperclip assignments execute only their assigned node; do not start a duplicate workflow.';
+const agentInstruction = 'For software delivery tasks (planning, implementation, PRD orchestration, and issue fixes), use the `polyforge` skill and route the task before delivery work. Read `.agents/polyforge/index.md`. Paperclip assignments execute only their assigned node; do not start a duplicate workflow.';
 
 function blockRange(old) {
   const begin = old.indexOf(markerStart),
@@ -168,7 +169,8 @@ function rollbackAgents(agents, previous) {
   let block = previous.agentsBlock;
   if (block === undefined) {
     // Older rollback points stored only the hash. Recover the historical block by its exact hash.
-    const historical = ['\n', '\r\n'].map((nl) => [markerStart, legacyAgentInstruction, markerEnd].join(nl));
+    const historical = [legacyAgentInstruction, agentInstruction].flatMap((instruction) =>
+      ['\n', '\r\n'].map((nl) => [markerStart, instruction, markerEnd].join(nl)));
     block = expected === null ? null : [agents.current, ...historical].find((item) => item && digest(item) === expected);
   }
   if (block === null && expected === null) return '';
@@ -181,11 +183,7 @@ function rollbackAgents(agents, previous) {
 function block(old) {
   const range = blockRange(old);
   const nl = old.includes('\r\n') ? '\r\n' : '\n';
-  const content = [
-    markerStart,
-    'For software delivery tasks (planning, implementation, PRD orchestration, and issue fixes), use the `polyforge` skill and route the task before delivery work. Read `.agents/polyforge/index.md`. Paperclip assignments execute only their assigned node; do not start a duplicate workflow.',
-    markerEnd,
-  ].join(nl);
+  const content = [markerStart, agentInstruction, markerEnd].join(nl);
   return range
     ? old.slice(0, range[0]) + content + old.slice(range[1])
     : old + (old && !old.endsWith('\n') ? nl : '') + (old ? nl : '') + content + nl;
@@ -332,7 +330,7 @@ function transaction(base, writes, links, expectedLock) {
       if (exists(p) && !fs.lstatSync(p).isFile()) throw Error(`Not a regular file: ${p}`);
       const previous = exists(p) ? fs.readFileSync(p) : null;
       if (expectedText !== undefined && (previous?.toString('utf8') ?? null) !== expectedText)
-        throw Error(`Hook settings changed during planning: ${p}. Retry the command.`);
+        throw Error(`Installation file changed during planning: ${p}. Retry the command.`);
       backups.push({ p, data: previous?.toString('base64') ?? null });
     }
     for (const { p, target, type, remove } of links) {
