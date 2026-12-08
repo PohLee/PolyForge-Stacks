@@ -4,7 +4,9 @@ Start in the project root. Read `.agents/polyforge/index.md` and the selected st
 
 ## Personal harness confirmation
 
-For a single-user manual run, leave `POLYFORGE_AUTHORITY` unset. The local operator has the `human-owner` role. A governed `review` or `decide` submission includes the rationale and evidence and omits `actor` and `authority`. Preserve the independent review session where required.
+For a single-user manual run, leave `POLYFORGE_AUTHORITY` unset. The local operator has the `human-owner` role. Every governed submission includes the rationale and evidence. For a human decision, omit `actor` and `authority`. Keep the independent review session where required.
+
+When `next` reports `harnessAgentRole`, perform the decision as the node's assigned role, or the review as its supervisor role. Supply the actual execution's `actor` and `session` and omit `authority`. The runtime records the execution, role and checkpoint. Independent reviews still require a separate actor, session and evidence. All tool calls use the harness's existing file, network and approval settings.
 
 When the response says `awaiting-confirmation`, show the run, revision, outcome and evidence. The user can accept or decline in ordinary chat. One clear reply to the specific proposal is sufficient, including a reply already given. If several proposals or revisions could match, clarify which one the user means.
 
@@ -12,7 +14,7 @@ The harness records that choice by executing the matching `terminal.confirm` or 
 
 For an older pending personal proposal, the harness uses the updated dispatcher's `confirm <code> --project .` or `decline <code> --project .` from the original project. The pinned runtime consumes the same receipt on retry.
 
-Personal mode trusts the harness to relay what the user said. Any process running as that local account can record a choice. Receipts in `~/.polyforge/confirmations` bind the choice to the proposal and checkpoint. Back them up with run state. For independently authenticated approvals, external-fact attestations or additional roles, use the signed operator setup.
+Personal mode trusts the harness to relay what the user said. Any process running as that local account can record a choice. New personal runs store confirmation receipts under `.polyforge/local/confirmations/receipts/` in the project. Older runs keep using `~/.polyforge/confirmations` so that their pinned runtimes and existing receipts still work. Back up the applicable receipts with the checkpoints. For independently authenticated approvals, external-fact attestations or additional roles, use the signed operator setup.
 
 ## Signed operator setup
 

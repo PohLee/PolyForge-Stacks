@@ -170,14 +170,21 @@ export function readPendingConfirmation(project, code) {
     throw new Error('Confirmation does not match this project or run');
   const state = JSON.parse(readFileSync(path.join(project, '.polyforge/local/runs', proposal.runId + '.json'), 'utf8'));
   const message = JSON.parse(proposal.message);
-  if (state.approvalMode !== 'harness' || state.handoff ||
+  if (state.approvalMode !== 'harness' || state.handoff || state.runId !== proposal.runId ||
+      state.project !== proposal.project ||
       createHash('sha256').update(JSON.stringify(state)).digest('hex') !== message.checkpoint)
     throw new Error('Proposal is stale. Request the current review or decision.');
-  return { digest, runId: proposal.runId, revision: state.revision, message };
+  return { digest, directory: confirmationReceiptDirectory(state), runId: proposal.runId, revision: state.revision, message };
 }
 
-export function recordConfirmation(digest, verdict) {
-  const directory = path.join(userInfo().homedir, '.polyforge/confirmations');
+// The checkpoint selects the store understood by its pinned runtime.
+export function confirmationReceiptDirectory(state) {
+  if (state.confirmationStore === 'project') return path.join(state.project, '.polyforge/local/confirmations/receipts');
+  if (state.confirmationStore !== undefined) throw new Error('Unknown confirmation receipt store');
+  return path.join(userInfo().homedir, '.polyforge/confirmations');
+}
+
+export function recordConfirmation({ directory, digest }, verdict) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const receipt = path.join(directory, digest);
   try {
@@ -211,7 +218,7 @@ function runHook() {
       throw new Error('Multiple proposals were shown in this chat. Ask which one the user meant and present it again.');
     const verdict = coded?.[1] ?? short;
     const pending = readPendingConfirmation(project, coded?.[2] ?? offers[0]);
-    if (pending) recordConfirmation(pending.digest, verdict);
+    if (pending) recordConfirmation(pending, verdict);
     return;
   }
   if (event !== 'SessionStart') return;

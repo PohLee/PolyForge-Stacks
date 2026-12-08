@@ -38,18 +38,16 @@ function personalDecision(t) {
   const proposal = { nodeId: 'route-work', outcome: 'no-design-work', rationale: 'No design requested',
     evidence: ['creative_brief', 'scope', 'surfaceMode', 'explorationMode'] };
   write('decision.json', proposal);
-  const trackReceipt = (request) => {
+  const receiptPath = (request) => {
     const code = request.confirm.split(' ').at(-1);
     const bytes = fs.readFileSync(path.join(project, '.polyforge/local/confirmations', code + '.pending'));
-    const file = path.join(os.userInfo().homedir, '.polyforge/confirmations', hash(bytes));
-    t.after(() => fs.rmSync(file, { force: true }));
-    return file;
+    return path.join(project, '.polyforge/local/confirmations/receipts', hash(bytes));
   };
-  return { project, cli, env, invoke, installed, write, proposal, run, trackReceipt };
+  return { project, cli, env, invoke, installed, write, proposal, run, receiptPath };
 }
 
 test('a personal manual decision advances only after a matching harness reply', (t) => {
-  const { project, cli, env, invoke, installed, write, proposal, run, trackReceipt } = personalDecision(t);
+  const { project, cli, env, invoke, installed, write, proposal, run, receiptPath } = personalDecision(t);
   assert.deepEqual(installed.nativeHooks, ['codex']);
   const hook = JSON.parse(fs.readFileSync(path.join(project, '.codex/hooks.json'))).hooks.UserPromptSubmit;
   assert.match(hook[0].hooks[0].command, /harness-hook/);
@@ -70,7 +68,7 @@ test('a personal manual decision advances only after a matching harness reply', 
     });
     return result;
   };
-  const initialReceipt = trackReceipt(pending);
+  const initialReceipt = receiptPath(pending);
   const { confirm, decline } = pending.shortReplies;
   assert.equal(confirm, '\u786e\u8ba4');
   assert.equal(decline, '\u62d2\u7edd');
@@ -90,16 +88,15 @@ test('a personal manual decision advances only after a matching harness reply', 
   assert.match(reply(confirm).stderr, /stale/);
   assert.match(reply(pending.confirm).stderr, /stale/);
   const updated = decide();
-  trackReceipt(updated);
   assert.notEqual(updated.confirm, pending.confirm);
   assert.equal(reply(decline).status, 0);
   assert.throws(decide, /declined/);
   write('decision.json', { ...proposal, rationale: 'Owner checked the revised brief' });
   const final = decide();
-  const receipt = trackReceipt(final);
+  const receipt = receiptPath(final);
   assert.notEqual(final.confirm, updated.confirm);
   write('decision.json', { ...proposal, rationale: 'Alternative proposal' });
-  const alternative = trackReceipt(decide());
+  const alternative = receiptPath(decide());
   assert.match(reply(confirm).stderr, /Multiple proposals/);
   assert.equal(fs.existsSync(receipt), false);
   assert.equal(fs.existsSync(alternative), false);
@@ -119,7 +116,7 @@ test('a personal manual decision advances only after a matching harness reply', 
 });
 
 test('a hookless personal chat can record one choice and resume without a terminal', (t) => {
-  const { project, cli, env, invoke, write, proposal, run, trackReceipt } = personalDecision(t);
+  const { project, cli, env, invoke, write, proposal, run, receiptPath } = personalDecision(t);
   env.T3CODE_THREAD_ID = 'embedded';
   env.CODEX_THREAD_ID = 'provider';
   const decide = () => cli('decide', ...run, '--data', 'decision.json');
@@ -129,7 +126,7 @@ test('a hookless personal chat can record one choice and resume without a termin
   assert.match(pending.instruction, /in chat/);
   assert.equal(pending.terminal.directory, project);
   const relay = (command, extra) => invoke(command.slice(1), { input: '', ...extra });
-  const receipt = trackReceipt(pending);
+  const receipt = receiptPath(pending);
   assert.deepEqual(decide(), pending);
   assert.equal(fs.existsSync(receipt), false);
   const assigned = relay(pending.terminal.confirm, { env: { ...env, PAPERCLIP_TASK_ID: 'assigned' } });
@@ -138,7 +135,6 @@ test('a hookless personal chat can record one choice and resume without a termin
   cli('recover', ...run);
   assert.match(relay(pending.terminal.confirm).stderr, /stale/i);
   const updated = decide();
-  trackReceipt(updated);
   const declined = relay(updated.terminal.decline);
   assert.equal(declined.status, 0, declined.stderr);
   assert.equal(relay(updated.terminal.decline).status, 0);
@@ -148,10 +144,32 @@ test('a hookless personal chat can record one choice and resume without a termin
   cli('update', '--scope', 'project', '--no-hooks');
   write('decision.json', { ...proposal, rationale: 'Owner inspected revised evidence' });
   const final = decide();
-  trackReceipt(final);
-  const confirmed = relay(final.terminal.confirm);
+  const confirmed = invoke(['--permission', '--allow-fs-read=*', '--allow-fs-write=' + project,
+    ...final.terminal.confirm.slice(1)], { input: '' });
   assert.equal(confirmed.status, 0, confirmed.stderr);
+  assert.equal(fs.readFileSync(receiptPath(final), 'utf8'), 'confirm');
   assert.equal(relay(final.terminal.confirm).status, 0);
+  assert.equal(decide().ends[0].nodeId, 'no-design-work');
+  assert.equal(cli('recover', ...run).decisions.length, 1);
+});
+
+test('an earlier personal checkpoint keeps its original receipt store across a dispatcher update', (t) => {
+  const { project, cli, run, invoke, receiptPath } = personalDecision(t);
+  const file = path.join(project, '.polyforge/local/runs/personal.json');
+  const { confirmationStore, checksum, ...legacy } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(confirmationStore, 'project');
+  fs.writeFileSync(file, JSON.stringify({ ...legacy, checksum: hash(JSON.stringify(legacy)) }));
+  const decide = () => cli('decide', ...run, '--data', 'decision.json');
+  const pending = decide();
+  const projectReceipt = receiptPath(pending);
+  const legacyReceipt = path.join(os.userInfo().homedir, '.polyforge/confirmations', path.basename(projectReceipt));
+  t.after(() => fs.rmSync(legacyReceipt, { force: true }));
+  fs.mkdirSync(path.dirname(projectReceipt), { recursive: true });
+  fs.writeFileSync(projectReceipt, 'confirm');
+  assert.equal(decide().status, 'awaiting-confirmation');
+  const recorded = invoke(pending.terminal.confirm.slice(1));
+  assert.equal(recorded.status, 0, recorded.stderr);
+  assert.equal(fs.readFileSync(legacyReceipt, 'utf8'), 'confirm');
   assert.equal(decide().ends[0].nodeId, 'no-design-work');
   assert.equal(cli('recover', ...run).decisions.length, 1);
 });

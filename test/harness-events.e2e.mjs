@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir, userInfo } from 'node:os';
+import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -164,8 +164,8 @@ test('Codex user messages confirm a keyless triage review and decision', async (
     const code = pending.confirm.split(' ').at(-1);
     const bytes = readFileSync(path.join(f.project, '.polyforge/local/confirmations', code + '.pending'));
     const digest = createHash('sha256').update(bytes).digest('hex');
-    t.after(() => rmSync(path.join(userInfo().homedir, '.polyforge/confirmations', digest), { force: true }));
     await codexPrompt(t, f, pending.shortReplies.confirm, { persist: true, resume: true });
+    assert.equal(readFileSync(path.join(f.project, '.polyforge/local/confirmations/receipts', digest), 'utf8'), 'confirm');
     assert.ok(submit().revision > pending.revision);
   }
   const recovered = JSON.parse(f.polyforge('recover', '--run', opts.runId));

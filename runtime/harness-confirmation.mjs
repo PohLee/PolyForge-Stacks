@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { userInfo } from 'node:os';
+import { confirmationReceiptDirectory } from '../install/harness-hook.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -13,7 +13,7 @@ export function confirmation(state, message) {
   const code = digest.slice(0, 20);
   const directory = path.join(state.project, '.polyforge/local/confirmations');
   const file = path.join(directory, code);
-  const receipt = path.join(userInfo().homedir, '.polyforge/confirmations', digest);
+  const receipt = path.join(confirmationReceiptDirectory(state), digest);
   const verdict = () => existsSync(receipt) ? readFileSync(receipt, 'utf8') : undefined;
   return {
     digest,
