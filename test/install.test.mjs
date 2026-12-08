@@ -183,41 +183,71 @@ for (const scenario of ['recorded block', 'legacy instruction', 'legacy line end
   });
 }
 
+function nativeHookFixture(t, alternateCase = false) {
+  const project = freshTemp('PolyForge-HookCase-');
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const alias = alternateCase ? path.join(path.dirname(project), path.basename(project).toLowerCase()) : project;
+  const env = { ...process.env, POLYFORGE_AUTHORITY: path.join(project, 'authority.json') };
+  for (const key of ['POLYFORGE_RUN_ID', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_TASK_ID']) delete env[key];
+  fs.writeFileSync(env.POLYFORGE_AUTHORITY, JSON.stringify({
+    project: alias, starter: { id: 'owner', roles: ['human-owner'], modes: ['manual'] }, keys: [],
+  }));
+  const inputs = path.join(project, 'input.json');
+  fs.writeFileSync(inputs, JSON.stringify({ source_request: { id: 'fixture', version: '1' } }));
+  const invoke = (args, extra = {}) => spawnSync(process.execPath, args, { cwd: alias, encoding: 'utf8', env, ...extra });
+  const decode = (result) => {
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const cli = (...args) => decode(invoke([path.join(root, 'bin/polyforge.mjs'), ...args, '--project', alias]));
+  cli('init', '--scope', 'project', '--stacks', 'adlc', '--hooks');
+  const startRun = (runId) => cli('start', '--stack', 'adlc', '--graph', 'request-triage', '--mode', 'manual',
+    '--inputs', inputs, '--run', runId);
+  const hook = (explicit) => invoke([path.join(alias, '.agents/polyforge/harness-hook.mjs'), 'codex'], {
+    env: explicit ? { ...env, POLYFORGE_RUN_ID: explicit } : env,
+    input: JSON.stringify({ hook_event_name: 'SessionStart' }),
+  });
+  const context = (explicit) => decode(hook(explicit)).hookSpecificOutput.additionalContext;
+  return { project, alias, cli, startRun, hook, context };
+}
+
+test('automatic native hook discovery reports damaged checkpoints and still inspects valid runs', (t) => {
+  const { project, startRun, hook, context } = nativeHookFixture(t);
+  startRun('valid-run');
+  const directory = path.join(project, '.polyforge/local/runs');
+  fs.writeFileSync(path.join(directory, 'broken.json'), '{');
+  fs.writeFileSync(path.join(directory, 'empty.json'), 'null');
+  const valid = JSON.parse(fs.readFileSync(path.join(directory, 'valid-run.json'), 'utf8'));
+  fs.writeFileSync(path.join(directory, 'wrong-checksum.json'), JSON.stringify({ ...valid, runId: 'wrong-checksum' }));
+  const discovered = context();
+  assert.match(discovered, /Skipped unreadable or invalid PolyForge checkpoints: broken, empty, wrong-checksum/);
+  assert.match(discovered, /Local run valid-run\./);
+  assert.deepEqual(JSON.parse(discovered.split('\n').at(-1)).routes, [{ nodeId: 'assess-request', action: 'dispatch' }]);
+  assert.doesNotMatch(context('valid-run'), /Skipped unreadable/);
+  assert.equal(hook('broken').status, 1);
+
+  startRun('other-run');
+  assert.match(context(), /Multiple local PolyForge runs are active/);
+  fs.unlinkSync(path.join(directory, 'valid-run.json'));
+  fs.unlinkSync(path.join(directory, 'other-run.json'));
+  assert.match(context(), /Skipped unreadable or invalid PolyForge checkpoints/);
+  assert.doesNotMatch(context(), /Local run /);
+});
+
 test('Windows native hook discovers and inspects a run through alternate project path casing',
   { skip: process.platform !== 'win32' }, (t) => {
-    const project = freshTemp('PolyForge-HookCase-');
-    t.after(() => fs.rmSync(project, { recursive: true, force: true }));
-    const alias = path.join(path.dirname(project), path.basename(project).toLowerCase());
+    const { project, alias, cli, startRun, context } = nativeHookFixture(t, true);
     assert.notEqual(alias, project);
-    const env = { ...process.env, POLYFORGE_AUTHORITY: path.join(project, 'authority.json') };
-    for (const key of ['POLYFORGE_RUN_ID', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_TASK_ID']) delete env[key];
-    fs.writeFileSync(env.POLYFORGE_AUTHORITY, JSON.stringify({
-      project: alias, starter: { id: 'owner', roles: ['human-owner'], modes: ['manual'] }, keys: [],
-    }));
-    const inputs = path.join(project, 'input.json');
-    fs.writeFileSync(inputs, JSON.stringify({ source_request: { id: 'fixture', version: '1' } }));
-    const invoke = (args, extra = {}) => {
-      const result = spawnSync(process.execPath, args, { cwd: alias, encoding: 'utf8', env, ...extra });
-      assert.equal(result.status, 0, result.stderr);
-      return JSON.parse(result.stdout);
-    };
-    const cli = (...args) => invoke([path.join(root, 'bin/polyforge.mjs'), ...args, '--project', alias]);
-    cli('init', '--scope', 'project', '--stacks', 'adlc', '--hooks');
     const runId = 'windows-hook';
-    assert.equal(cli('start', '--stack', 'adlc', '--graph', 'request-triage', '--mode', 'manual',
-      '--inputs', inputs, '--run', runId).project, project);
-    const hook = (environment) => invoke([path.join(alias, '.agents/polyforge/harness-hook.mjs'), 'codex'], {
-      env: environment, input: JSON.stringify({ hook_event_name: 'SessionStart' }),
-    });
-    const checkRoute = (result) => assert.match(result.hookSpecificOutput.additionalContext, /Local run windows-hook\./);
-    checkRoute(hook(env));
-    checkRoute(hook({ ...env, POLYFORGE_RUN_ID: runId }));
+    assert.equal(startRun(runId).project, project);
+    assert.match(context(), /Local run windows-hook\./);
+    assert.match(context(runId), /Local run windows-hook\./);
 
     const checkpoint = path.join(project, '.polyforge/local/runs', runId + '.json');
     const { checksum, ...saved } = JSON.parse(fs.readFileSync(checkpoint, 'utf8'));
     saved.project = alias;
     fs.writeFileSync(checkpoint, JSON.stringify({ ...saved, checksum: hash(JSON.stringify(saved)) }));
-    checkRoute(hook(env));
+    assert.match(context(), /Local run windows-hook\./);
     assert.equal(cli('status', '--run', runId).project, alias);
   });
 

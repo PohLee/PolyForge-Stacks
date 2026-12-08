@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createCreativeHostApi } from '../runtime/host-api.mjs';
 
 test('self-review validates revised artifact references before recording',async()=>{
@@ -36,6 +37,49 @@ test('self-review rejects a reference to a superseded upstream revision',async()
   await assert.rejects(api.recordSelfReview({runId:'run',nodeId:'work',actor,revisedArtifact:{...artifact,version:'2'},revisedPayload}),/not the current brand_strategy/);
 });
 
+for (const [kind, fields, mismatch] of [
+  ['brand_territories', (ref) => ({ strategyRef: ref, territories: ['one'] }), /digest does not match the current brand_strategy/],
+  ['brand_evidence_ledger', (ref) => ({ sources: ['interviews'], unknowns: [],
+    claims: [{ text: 'An established audience', assessment: 'supported', sourceRefs: [ref] }] }),
+  /digest does not match the local brand_strategy/],
+]) test(`submission and self-review verify local reference digests in ${kind}`, async () => {
+  const actor = { id: 'author', kind: 'agent', roles: ['brand-strategist'], executionId: 'author-execution' };
+  const strategy = { version: '1', id: 'strategy', audience: 'Readers' };
+  const { id, version } = strategy;
+  const expected = createHash('sha256').update(JSON.stringify({ audience: strategy.audience, id, version })).digest('hex');
+  const strategyArtifact = { id, version, kind: 'brand_strategy' };
+  const current = { id: 'candidate', version: '1', kind };
+  const publish = { id: 'work', type: 'task', produces: [kind] };
+  const run = { id: 'run', packId: 'creative-team', input: {},
+    graph: { id: 'brand-foundation', nodes: [{ id: 'positioning', type: 'task' }, publish] }, nodeStates: {
+      positioning: { artifacts: [strategyArtifact], attempts: [{ artifacts: [strategyArtifact],
+        output: { creativeArtifacts: { brand_strategy: strategy } } }] },
+      work: { artifacts: [current], attempts: [{ actor, artifacts: [current], output: { creativeArtifacts: {} } }] },
+    },
+  };
+  const saved = [];
+  const api = createCreativeHostApi({ runValidationDigest: () => 'digest', resolveActor: ({ claimedActor }) => claimedActor,
+    engine: { getRun: async () => run, getReadyNodes: async () => [publish],
+      submitNode: async (data) => saved.push(data), recordSelfReview: async (data) => saved.push(data) },
+  });
+  const payload = (digest, revision) => ({ id: current.id, version: revision,
+    ...fields({ id, version, ...(digest === undefined ? {} : { digest }) }) });
+  const submit = (digest) => api.submitNode({ runId: run.id, nodeId: publish.id, actor,
+    artifacts: [current], payloads: { [kind]: payload(digest, '1') } });
+  const revise = (digest) => api.recordSelfReview({ runId: run.id, nodeId: publish.id, actor,
+    revisedArtifact: { ...current, version: '2' }, revisedPayload: payload(digest, '2') });
+
+  for (const digest of ['0'.repeat(64), '']) {
+    await assert.rejects(submit(digest), mismatch);
+    await assert.rejects(revise(digest), mismatch);
+  }
+  assert.equal(saved.length, 0);
+  await submit(expected);
+  await revise(expected);
+  await submit();
+  assert.equal(saved.length, 3);
+});
+
 test('recovery rejects stale and wrong-kind linked references',async()=>{
   const state=(...attempts)=>({status:'completed',artifacts:attempts.at(-1).artifacts,output:attempts.at(-1).output,attempts});
   const revision=(kind,payload)=>({artifacts:[{id:payload.id,version:payload.version,kind}],output:{creativeArtifacts:{[kind]:payload}}});
@@ -45,6 +89,7 @@ test('recovery rejects stale and wrong-kind linked references',async()=>{
   const api=createCreativeHostApi({engine:{},runValidationDigest:()=> 'digest'});
   const codes=async ref=>(await api.validateRun({run:run(ref),decisions:[]})).issues.filter(issue=>issue.path.endsWith('brand_territories.strategyRef')).map(issue=>issue.code);
   assert.deepEqual(await codes({id:'strategy',version:'2'}),[]);
+  assert.ok((await codes({id:'strategy',version:'2',digest:'0'.repeat(64)})).includes('local-reference-digest-mismatch'));
   assert.ok((await codes({id:'strategy',version:'1'})).includes('local-reference-stale'));
   assert.ok((await codes({id:'other',version:'1',kind:'context_inventory'})).includes('link-kind-mismatch'));
   assert.ok((await codes({id:'brief',version:'1'})).includes('link-kind-mismatch'));

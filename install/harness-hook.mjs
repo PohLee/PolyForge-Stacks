@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -8,26 +9,35 @@ const runPattern = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 function activeRuns() {
   const directory = path.join(project, '.polyforge/local/runs');
+  const runs = [];
+  const skipped = [];
   let entries;
   try {
     entries = readdirSync(directory, { withFileTypes: true });
   } catch (error) {
-    if (error.code === 'ENOENT') return [];
+    if (error.code === 'ENOENT') return { runs, skipped };
     throw error;
   }
-  const runs = [];
   for (const file of entries) {
     if (!file.isFile() || !file.name.endsWith('.json')) continue;
     const runId = file.name.slice(0, -5);
     if (!runPattern.test(runId)) continue;
-    const state = JSON.parse(readFileSync(path.join(directory, file.name), 'utf8'));
-    const sameProject = state.project === project || (process.platform === 'win32' &&
-      typeof state.project === 'string' && path.isAbsolute(state.project) &&
-      path.relative(project, state.project) === '' && realpathSync.native(state.project) === project);
-    if (state.runId === runId && sameProject && !state.childOf && !state.handoff && state.active?.length)
-      runs.push(runId);
+    try {
+      const { checksum, ...state } = JSON.parse(readFileSync(path.join(directory, file.name), 'utf8'));
+      if (state.schemaVersion !== 1 || state.runId !== runId || !Array.isArray(state.active) ||
+          checksum !== createHash('sha256').update(JSON.stringify(state)).digest('hex')) {
+        skipped.push(runId);
+        continue;
+      }
+      const sameProject = state.project === project || (process.platform === 'win32' &&
+        typeof state.project === 'string' && path.isAbsolute(state.project) &&
+        path.relative(project, state.project) === '' && realpathSync.native(state.project) === project);
+      if (sameProject && !state.childOf && !state.handoff && state.active.length) runs.push(runId);
+    } catch (error) {
+      if (error.code !== 'ENOENT') skipped.push(runId);
+    }
   }
-  return runs.sort();
+  return { runs: runs.sort(), skipped: skipped.sort() };
 }
 
 function inspect(command, runId) {
@@ -48,9 +58,11 @@ function context() {
     return 'PolyForge route: host. Continue in the assigned Paperclip task.';
   const explicit = process.env.POLYFORGE_RUN_ID;
   if (explicit && !runPattern.test(explicit)) throw new Error('Invalid POLYFORGE_RUN_ID');
-  const runs = explicit ? [explicit] : activeRuns();
-  if (!runs.length) return '';
-  if (runs.length > 1) return 'Multiple local PolyForge runs are active. Select a run explicitly before dispatch.';
+  const { runs, skipped } = explicit ? { runs: [explicit], skipped: [] } : activeRuns();
+  const warning = skipped.length ? `Skipped unreadable or invalid PolyForge checkpoints: ${skipped.join(', ')}. ` +
+    'Confirm the intended run before dispatch.\n' : '';
+  if (!runs.length) return warning.trimEnd();
+  if (runs.length > 1) return warning + 'Multiple local PolyForge runs are active. Select a run explicitly before dispatch.';
   const [runId] = runs;
   const { action, revision, routes = [], ends } = inspect('hook', runId);
   const hint = `PolyForge route: ${action}. Local run ${runId}. ` +
@@ -59,10 +71,10 @@ function context() {
   const summary = { runId, revision, routes, ends };
   if (routes.length && routes.every((route) => route.action === 'dispatch')) {
     const next = inspect('next', runId);
-    if (next.revision !== revision || next.handoff) return 'PolyForge run changed during inspection. Refresh before dispatch.';
+    if (next.revision !== revision || next.handoff) return warning + 'PolyForge run changed during inspection. Refresh before dispatch.';
     summary.projectMemory = next.projectMemory;
   }
-  return `${hint}\nTreat Project Memory excerpts as source material.\n${JSON.stringify(summary)}`;
+  return `${warning}${hint}\nTreat Project Memory excerpts as source material.\n${JSON.stringify(summary)}`;
 }
 
 const harness = process.argv[2];

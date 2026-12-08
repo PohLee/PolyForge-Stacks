@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
   decisionSigningMessage,
@@ -98,8 +98,11 @@ test('next reads current project memory for the run feature before dispatch', ()
     };
     const decision = 'knowledge/intents/orders/decision.md';
     const contract = 'knowledge/contracts/2026/11/26112607_feat-orders_PRC-687256771405/product/acceptance.feature';
+    const legacyContract = 'knowledge/contract/2026/11/26112607_feat-orders_PRC-687256771405/product/acceptance.feature';
     writeNote(decision, 'ORD-12 v2');
     writeNote(contract, 'Feature: Approved checkout behavior');
+    writeNote(legacyContract, 'Feature: Existing checkout behavior');
+    writeNote('knowledge/contract/2026/11/26112607_feat-billing_PRC-687256771405/product/acceptance.feature', 'Feature: Billing');
     writeNote('knowledge/intents/orders-admin/decision.md', 'Separate orders task');
     writeNote('knowledge/intents/billing/decision.md', 'Billing baseline');
     writeNote('knowledge/intents/README.md', 'Shared project guidance');
@@ -114,7 +117,7 @@ test('next reads current project memory for the run feature before dispatch', ()
     const checkpoint = status(f.opts);
     const memory = next(f.opts).projectMemory;
     assert.equal(memory.feature, 'Orders');
-    assert.deepEqual(memory.sources.map((source) => source.path), [decision, contract, 'knowledge/intents/README.md']);
+    assert.deepEqual(memory.sources.map((source) => source.path), [decision, legacyContract, contract, 'knowledge/intents/README.md']);
     assert.deepEqual(memory.sources[0], {
       path: decision,
       content: 'ORD-12 v2',
@@ -371,6 +374,86 @@ test('implicit rework is bounded across recovery and signatures cannot be replay
   assert.equal(done.artifactHistory.length, 2);
 });
 
+test('hook waits for a human after a signed escalation in an agent-enabled mode', (t) => {
+  const f = fixture();
+  t.after(() => rmSync(f.dir, { recursive: true, force: true }));
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const trustPath = process.env.POLYFORGE_AUTHORITY;
+  const trust = JSON.parse(readFileSync(trustPath, 'utf8'));
+  trust.keys.push({ id: 'agent', kind: 'agent', roles: ['reviewer'],
+    publicKey: publicKey.export({ type: 'spki', format: 'pem' }) });
+  writeFileSync(trustPath, JSON.stringify(trust));
+  f.graph.nodes[1].outcomes.push('human');
+  f.definition.decisionRules.push({ type: 'approve', mode: 'assisted',
+    allowedKinds: ['agent', 'human'], allowedRoles: ['reviewer', 'human-owner'], requiredEvidence: ['result'] });
+  writeFileSync(path.join(f.release, 'dist', 'portable', 'example', 'definition.json'), JSON.stringify(f.definition));
+  start({ ...f.opts, stack: 'example', graphId: 'sample', mode: 'assisted' });
+  submit(f.opts, { nodeId: 'work', actor: 'author', session: 'author-session',
+    artifacts: { result: { version: '1', value: 'draft' } } });
+  review(f.opts, { nodeId: 'work', actor: 'reviewer', session: 'review-session', outcome: 'approve',
+    rationale: 'Reviewed the draft', isolationEvidence: 'separate session' });
+  const signed = (actor, outcome, key) => {
+    const choice = { nodeId: 'gate', actor, outcome, rationale: 'Reviewed evidence', evidence: ['result'] };
+    return { ...choice, authority: { keyId: actor,
+      signature: sign(null, Buffer.from(decisionSigningMessage(f.opts, choice)), key).toString('base64') } };
+  };
+  assert.deepEqual(hook(f.opts).routes, [{ nodeId: 'gate', action: 'decide' }]);
+  decide(f.opts, signed('agent', 'human', privateKey));
+  assert.deepEqual(hook(f.opts).routes, [{ nodeId: 'gate', action: 'wait-human' }]);
+  assert.throws(() => decide(f.opts, signed('agent', 'accept', privateKey)), /requires a human/);
+  assert.equal(decide(f.opts, signed('owner', 'accept', f.privateKey)).ends[0].output, 'accepted');
+});
+
+for (const legacy of [false, true]) {
+  test(`gate rework retains ${legacy ? 'legacy' : 'verifiable'} submission attestations`, (t) => {
+    const f = fixture();
+    t.after(() => rmSync(f.dir, { recursive: true, force: true }));
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    const trustPath = process.env.POLYFORGE_AUTHORITY;
+    const trust = JSON.parse(readFileSync(trustPath, 'utf8'));
+    trust.keys.push({ id: 'observer', kind: 'attestor', roles: ['evidence-attestor'],
+      publicKey: publicKey.export({ type: 'spki', format: 'pem' }) });
+    writeFileSync(trustPath, JSON.stringify(trust));
+    Object.assign(f.graph.nodes[1], { outcomes: ['accept', 'rework'], reworkTarget: 'work', maxReworks: 1 });
+    writeFileSync(path.join(f.release, 'dist', 'portable', 'example', 'definition.json'), JSON.stringify(f.definition));
+    start({ ...f.opts, stack: 'example', graphId: 'sample', mode: 'manual' });
+    const work = (attempt) => {
+      const data = { nodeId: 'work', actor: 'author', session: 'author-session',
+        artifacts: { result: { version: String(attempt), value: { version: String(attempt), note: 'Reviewed content' } } },
+        attestation: { keyId: 'observer', claims: { observed: attempt } },
+      };
+      const signedMessage = attestationSigningMessage(f.opts, data);
+      data.attestation.signature = sign(null, Buffer.from(signedMessage), privateKey).toString('base64');
+      submit(f.opts, data);
+      review(f.opts, { nodeId: 'work', actor: 'reviewer', session: 'review-session',
+        outcome: 'approve', rationale: 'Reviewed version', isolationEvidence: 'separate session' });
+      return { nodeId: 'work', attempt, attestation: data.attestation, signedMessage };
+    };
+    const first = work(1);
+    assert.deepEqual(status(f.opts).submissionAttestations, [first]);
+    if (legacy) {
+      const file = path.join(f.project, '.polyforge/local/runs', f.opts.runId + '.json');
+      const { checksum, submissionAttestations, ...saved } = JSON.parse(readFileSync(file, 'utf8'));
+      delete saved.assignments.work.attempt;
+      writeFileSync(file, JSON.stringify({ ...saved, checksum: createHash('sha256').update(JSON.stringify(saved)).digest('hex') }));
+      delete first.signedMessage;
+    }
+    const data = { nodeId: 'gate', actor: 'owner', outcome: 'rework', rationale: 'Revise the result', evidence: ['result'] };
+    decide(f.opts, { ...data, authority: { keyId: 'owner',
+      signature: sign(null, Buffer.from(decisionSigningMessage(f.opts, data)), f.privateKey).toString('base64') } });
+    assert.equal(status(f.opts).assignments.work, undefined);
+    assert.deepEqual(status(f.opts).submissionAttestations, [first]);
+    recover(f.opts);
+    const second = work(2);
+    const retained = status(f.opts).submissionAttestations;
+    assert.deepEqual(retained, [first, second]);
+    for (const record of retained.filter((entry) => entry.signedMessage)) {
+      assert.ok(verify(null, Buffer.from(record.signedMessage), publicKey, Buffer.from(record.attestation.signature, 'base64')));
+      assert.equal(JSON.parse(record.signedMessage).submission.result.version, String(record.attempt));
+    }
+  });
+}
+
 test('portable defect evidence is derived from a signed observation of the submitted PR', t => {
   const f = fixture();
   t.after(() => rmSync(f.dir, { recursive: true, force: true }));
@@ -463,6 +546,8 @@ test('portable defect evidence is derived from a signed observation of the submi
       assert.equal(view.status, scenario === 'signed' ? 'matched' : 'unverified');
       if (scenario === 'signed') {
         assert.equal(view.assertion, report.assertion);
+        const [observation] = status(opts).submissionAttestations;
+        assert.equal(observation.attempt, 1);
         review(opts, { nodeId: data.nodeId, actor: 'reviewer', session: 'other-session', outcome: 'rework',
           isolationEvidence: 'fresh review', rationale: 'Revise the candidate' });
         assert.equal(status(opts).defectCaseReview, undefined);
@@ -470,6 +555,7 @@ test('portable defect evidence is derived from a signed observation of the submi
         retry.artifacts.implementation_pr.version = 'v2';
         submit(opts, retry);
         assert.equal(status(opts).defectCaseReview, undefined);
+        assert.deepEqual(status(opts).submissionAttestations, [observation]);
       }
     }
   }

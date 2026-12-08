@@ -4,7 +4,8 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { parseContractFolder } from '../shared/adlc/product-method-contracts.mjs';
 
-const directories = ['intents', 'contract', 'contracts'];
+const contractDirectories = ['contract', 'contracts'];
+const directories = ['intents', ...contractDirectories];
 const maxSources = 12;
 const maxBytes = 16 * 1024;
 const maxSourceBytes = 4 * 1024;
@@ -25,7 +26,7 @@ export function readProjectMemory(project, featureInput) {
     const [, directory, ...parts] = relative(file).split('/');
     const name = parts.pop();
     if ([...parts, path.basename(name, path.extname(name))].some((part) => words(part) === scope)) return true;
-    if (directory !== 'contracts' || parts.length < 3) return false;
+    if (!contractDirectories.includes(directory) || parts.length < 3) return false;
     try {
       return parseContractFolder(parts.slice(0, 3).join('/')).slug === scope;
     } catch {
