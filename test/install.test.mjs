@@ -184,7 +184,7 @@ test('an earlier personal checkpoint keeps its original receipt store across a d
 test('a project-scoped run honors a decline written by a legacy hook after rollback', (t) => {
   const previousPackage = fixture('before-project-receipts');
   t.after(() => fs.rmSync(previousPackage, { recursive: true, force: true }));
-  const { cli, run, invoke, receiptPath } = personalDecision(t, previousPackage);
+  const { cli, run, invoke, receiptPath, write, proposal } = personalDecision(t, previousPackage);
   const decide = () => cli('decide', ...run, '--data', 'decision.json');
   const pending = decide();
   assert.equal(pending.status, 'awaiting-confirmation');
@@ -211,15 +211,25 @@ test('a project-scoped run honors a decline written by a legacy hook after rollb
     const { readPendingConfirmation, recordConfirmation } = await import(source);
     recordConfirmation(readPendingConfirmation(project, code), 'confirm');
   `;
-  const restricted = invoke(['--permission', '--allow-fs-read=' + pending.terminal.directory,
+  const relayWithProjectPermissions = request => invoke(['--permission', '--allow-fs-read=' + pending.terminal.directory,
     '--allow-fs-read=' + root, '--allow-fs-write=' + pending.terminal.directory, '--input-type=module', '--eval',
     receiptProbe, new URL('../install/harness-hook.mjs', import.meta.url).href, pending.terminal.directory,
-    pending.confirm.split(' ').at(-1)]);
-  assert.match(restricted.stderr, /active legacy hook uses the home confirmation store/);
+    request.confirm.split(' ').at(-1)]);
+  assert.match(relayWithProjectPermissions(pending).stderr, /active legacy hook uses the home confirmation store/);
   assert.equal(fs.existsSync(projectReceipt), false);
   fs.mkdirSync(path.dirname(projectReceipt), { recursive: true });
   fs.writeFileSync(projectReceipt, 'confirm');
   assert.throws(decide, /Conflicting confirmation receipts/);
+
+  cli('update', '--scope', 'project');
+  assert.match(relayWithProjectPermissions(pending).stderr, /pending proposal may have a legacy receipt/);
+  assert.throws(decide, /Conflicting confirmation receipts/);
+
+  write('decision.json', { ...proposal, rationale: 'Updated after reviewing new evidence' });
+  const fresh = decide();
+  const recorded = relayWithProjectPermissions(fresh);
+  assert.equal(recorded.status, 0, recorded.stderr);
+  assert.equal(decide().ends[0].nodeId, 'no-design-work');
 });
 
 function fixture(version = 'one') {

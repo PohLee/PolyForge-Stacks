@@ -6,14 +6,14 @@ import { fileURLToPath } from 'node:url';
 
 export const localOwner = Object.freeze({ id: 'local-owner', kind: 'human', roles: Object.freeze(['human-owner']) });
 
-export function confirmation(state, message) {
+export function confirmation(state, message, { recorded = false } = {}) {
   const { revision } = state;
   const bytes = JSON.stringify({ project: state.project, runId: state.runId, message });
   const digest = createHash('sha256').update(bytes).digest('hex');
   const code = digest.slice(0, 20);
   const directory = path.join(state.project, '.polyforge/local/confirmations');
   const file = path.join(directory, code);
-  const verdict = () => readConfirmation(state, digest);
+  const verdict = () => readConfirmation(state, digest, { recorded });
   return {
     digest,
     accepted: () => verdict() === 'confirm',

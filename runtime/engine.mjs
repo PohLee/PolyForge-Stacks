@@ -823,7 +823,7 @@ function authority(project, payload, state, node, checkpoint) {
   if (auth?.method === 'harness') {
     if (state.approvalMode !== 'harness' || state.mode !== 'manual' || !checkpoint || payload.actor !== localOwner.id)
       return null;
-    const receipt = confirmation(state, decisionBytes(state, node, payload, checkpoint));
+    const receipt = confirmation(state, decisionBytes(state, node, payload, checkpoint), { recorded: true });
     return receipt.digest === auth.digest && receipt.accepted() ? localOwner : null;
   }
   if (!auth?.keyId || !auth?.signature) return false;

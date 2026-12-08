@@ -112,6 +112,9 @@ function validateState(state, root, scope) {
   }
   if (state.nativeHooks !== undefined && (!Array.isArray(state.nativeHooks) ||
       state.nativeHooks.some((harness) => !Object.hasOwn(harnessPaths, harness)))) throw Error('Invalid native hook selection');
+  if (state.legacyConfirmationCodes !== undefined && (!Array.isArray(state.legacyConfirmationCodes) ||
+      state.legacyConfirmationCodes.some(code => typeof code !== 'string' || !/^[0-9a-f]{20}$/.test(code))))
+    throw Error('Invalid legacy confirmation codes');
   for (const l of state.links || []) {
     if (l.mode === 'copy') {
       const match = Object.values(harnessPaths).some(
@@ -598,6 +601,22 @@ function recordPersonalReply([verdict, code, ...args]) {
   console.log(`Recorded ${verdict} for ${pending.runId}. Retry the same review or decision.`);
 }
 
+function legacyConfirmationCodes(project, installation) {
+  const recorded = installation?.legacyConfirmationCodes ?? [];
+  if (!project || !installation || installation.projectConfirmationReceipts) return recorded;
+  const directory = path.join(project, '.polyforge/local/confirmations');
+  let entries;
+  try {
+    entries = fs.readdirSync(directory);
+  } catch (error) {
+    if (error.code === 'ENOENT') return recorded;
+    throw error;
+  }
+  // A legacy hook could have written a home receipt for any offer made before this upgrade.
+  const pending = entries.filter(name => /^[0-9a-f]{20}\.pending$/.test(name)).map(name => name.slice(0, 20));
+  return [...new Set([...recorded, ...pending])].sort();
+}
+
 export async function main(args) {
   if (['confirm', 'decline'].includes(args[0])) return recordPersonalReply(args);
   if (args[0] === 'hook' && hasPaperclipAssignment()) {
@@ -829,7 +848,10 @@ export async function main(args) {
     if (project && out.scope === 'project')
       writes.push(...hookConfigWrites(project, old.nativeHooks ?? [], prev.state.nativeHooks ?? [], assertFile,
         prev.state.harnessConfirmations === true));
-    writes.push({ p: lock, data: json({ ...prev.state, previous: null }) });
+    const legacyCodes = [...new Set([...(prev.state.legacyConfirmationCodes ?? []),
+      ...legacyConfirmationCodes(out.scope === 'project' ? project : null, old)])].sort();
+    writes.push({ p: lock, data: json({ ...prev.state, previous: null,
+      ...(legacyCodes.length && { legacyConfirmationCodes: legacyCodes }) }) });
     for (const l of old.links || [])
       if (l.mode === 'copy' && !(prev.links || []).some((p) => p.p === l.p))
         writes.push({ p: l.target, remove: true });
@@ -1056,6 +1078,7 @@ export async function main(args) {
         links: old.links || [],
       }
     : null;
+  const legacyCodes = legacyConfirmationCodes(out.scope === 'project' ? project : null, old);
   const state = {
     format: 1,
     scope: out.scope === 'project' && old?.scope === 'global' ? 'global' : out.scope,
@@ -1067,6 +1090,7 @@ export async function main(args) {
     hashes: b.hashes,
     harnessConfirmations: nativeHooks.length > 0,
     projectConfirmationReceipts: true,
+    ...(legacyCodes.length && { legacyConfirmationCodes: legacyCodes }),
     managed,
     links: links.filter((l) => !l.remove),
     agentsBlockHash: agentBlock ? digest(agentBlock) : null,

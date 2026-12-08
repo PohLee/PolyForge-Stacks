@@ -14,7 +14,7 @@ The harness records that choice by executing the matching `terminal.confirm` or 
 
 For an older pending personal proposal, the harness uses the updated dispatcher's `confirm <code> --project .` or `decline <code> --project .` from the original project. The pinned runtime consumes the same receipt on retry.
 
-Personal mode trusts the harness to relay what the user said. Any process running as that local account can record a choice. New personal runs store confirmation receipts under `.polyforge/local/confirmations/receipts/` in the project. Older runs keep using `~/.polyforge/confirmations` so that their pinned runtimes and existing receipts still work. A project-scoped run can also read a matching home-directory receipt recorded by an older hook after an installation rollback. Back up the applicable receipts with the checkpoints. For independently authenticated approvals, external-fact attestations or additional roles, use the signed operator setup.
+Personal mode trusts the harness to relay what the user said. Any process running as that local account can record a choice. New personal runs store confirmation receipts under `.polyforge/local/confirmations/receipts/` in the project. Older runs keep using `~/.polyforge/confirmations` so that their pinned runtimes and existing receipts still work. A project-scoped run can also read a matching home-directory receipt recorded by an older hook after an installation rollback. Updating again preserves the home-store check for proposals already pending when the old hook was replaced. Back up the applicable receipts with the checkpoints. For independently authenticated approvals, external-fact attestations or additional roles, use the signed operator setup.
 
 ## Signed operator setup
 

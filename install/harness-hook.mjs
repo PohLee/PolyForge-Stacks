@@ -169,7 +169,7 @@ function isPermissionError(error) {
   return ['EACCES', 'EPERM', 'EROFS', 'ERR_ACCESS_DENIED'].includes(error.code);
 }
 
-export function readConfirmation(state, digest) {
+export function readConfirmation(state, digest, { recorded = false } = {}) {
   const current = readRun(path.join(confirmationReceiptDirectory(state), digest));
   if (state.confirmationStore !== 'project') return current;
   // An older hook restored by rollback still writes to the home directory.
@@ -180,11 +180,14 @@ export function readConfirmation(state, digest) {
     if (!isPermissionError(error)) throw error;
     const lock = JSON.parse(readRun(path.join(state.project, '.agents/polyforge/stack.lock.json')));
     if (lock?.harnessConfirmations && !lock.projectConfirmationReceipts)
-      throw new Error('The active legacy hook uses the home confirmation store. Grant read access or reinstall the current hook.');
+      throw new Error('The active legacy hook uses the home confirmation store. Grant read access to check this proposal.');
+    const code = digest.slice(0, 20);
+    if (!recorded && lock?.legacyConfirmationCodes?.includes(code))
+      throw new Error('This pending proposal may have a legacy receipt. Grant read access to the home confirmation store.');
     return current;
   }
   if (current !== null && legacy !== null && current !== legacy)
-    throw new Error('Conflicting confirmation receipts. Request a fresh proposal before proceeding.');
+    throw new Error('Conflicting confirmation receipts. Run recover, then request a fresh proposal before proceeding.');
   return current ?? legacy;
 }
 
