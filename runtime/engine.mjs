@@ -141,7 +141,7 @@ function mutation(opts, action, fn, proposal) {
     }
     const result = fn(c, proposal, receipt ? localOwner : undefined);
     // Validate the whole transition before presenting it. Only persist it after consent.
-    if (receipt && !receipt.accepted()) return receipt.request();
+    if (receipt && !receipt.accepted()) return receipt.request(opts.replyContext);
     save(opts.project, c.state);
     return result ?? c.state;
   });

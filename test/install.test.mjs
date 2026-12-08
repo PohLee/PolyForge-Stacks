@@ -41,13 +41,20 @@ test('a personal manual decision advances only after a matching harness reply', 
   const proposal = { nodeId: 'route-work', outcome: 'no-design-work', rationale: 'No design requested',
     evidence: ['creative_brief', 'scope', 'surfaceMode', 'explorationMode'] };
   write('decision.json', proposal);
-  const decide = () => cli('decide', ...run, '--data', 'decision.json');
+  const session = 'personal-chat';
+  const hookFile = path.join(project, '.agents/polyforge/harness-hook.mjs');
+  const startEvent = invoke([hookFile, 'codex'], {
+    input: JSON.stringify({ hook_event_name: 'SessionStart', session_id: session }),
+  });
+  const hint = JSON.parse(startEvent.stdout).hookSpecificOutput.additionalContext;
+  const [, chat] = /--reply-context ([0-9a-f]{64})/.exec(hint);
+  const decide = () => cli('decide', ...run, '--data', 'decision.json', '--reply-context', chat);
   const pending = decide();
   assert.equal(pending.status, 'awaiting-confirmation');
   assert.equal(pending.proposal.subjects.creative_brief.version, '1');
   const reply = (prompt, fields = {}, environment = env) => {
-    const result = invoke([path.join(project, '.agents/polyforge/harness-hook.mjs'), 'codex'], {
-      input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt, ...fields }), env: environment,
+    const result = invoke([hookFile, 'codex'], {
+      input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: session, prompt, ...fields }), env: environment,
     });
     return result;
   };
@@ -58,24 +65,39 @@ test('a personal manual decision advances only after a matching harness reply', 
     t.after(() => fs.rmSync(file, { force: true }));
     return file;
   };
-  trackReceipt(pending);
+  const initialReceipt = trackReceipt(pending);
+  const { confirm, decline } = pending.shortReplies;
+  assert.equal(confirm, '\u786e\u8ba4');
+  assert.equal(decline, '\u62d2\u7edd');
+  assert.equal(reply(confirm, { session_id: 'another-chat' }).status, 0);
+  assert.equal(fs.existsSync(initialReceipt), false);
   assert.equal(reply('yes').status, 0);
+  assert.equal(reply(confirm).status, 0);
+  assert.equal(fs.existsSync(initialReceipt), false);
   assert.equal(reply(pending.confirm, { agent_id: 'child' }).status, 0);
   assert.equal(reply(pending.confirm, {}, { ...env, PAPERCLIP_RUN_ID: 'host' }).status, 0);
   assert.deepEqual(decide(), pending);
   assert.equal(cli('status', ...run).revision, pending.revision);
   cli('recover', ...run);
+  assert.match(reply(confirm).stderr, /stale/);
   assert.match(reply(pending.confirm).stderr, /stale/);
   const updated = decide();
   trackReceipt(updated);
   assert.notEqual(updated.confirm, pending.confirm);
-  assert.equal(reply(updated.decline).status, 0);
+  assert.equal(reply(decline).status, 0);
   assert.throws(decide, /declined/);
   write('decision.json', { ...proposal, rationale: 'Owner checked the revised brief' });
   const final = decide();
   const receipt = trackReceipt(final);
   assert.notEqual(final.confirm, updated.confirm);
-  assert.equal(reply(final.confirm).status, 0);
+  write('decision.json', { ...proposal, rationale: 'Alternative proposal' });
+  const alternative = trackReceipt(decide());
+  assert.match(reply(confirm).stderr, /Multiple proposals/);
+  assert.equal(fs.existsSync(receipt), false);
+  assert.equal(fs.existsSync(alternative), false);
+  write('decision.json', { ...proposal, rationale: 'Owner checked the revised brief' });
+  assert.deepEqual(decide(), final);
+  assert.equal(reply(confirm).status, 0);
   write('decision.json', { ...proposal, rationale: 'Different rationale' });
   assert.equal(decide().status, 'awaiting-confirmation');
   write('decision.json', { ...proposal, rationale: 'Owner checked the revised brief' });

@@ -19,25 +19,30 @@ const bootstrap = [
 ].join('');
 const command = (harness) => `node -e "${bootstrap}" ${harness}`;
 export const openCodeSource = `import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const PolyForge = async ({ worktree, directory, client }) => ({
   'chat.message': async ({ sessionID }, { message, parts }) => {
-    if (message.role !== 'user' || parts.length !== 1) return;
+    if (message.role !== 'user') return;
     const [part] = parts;
-    if (part.type !== 'text' || part.synthetic || part.ignored || !/^polyforge (confirm|decline) [0-9a-f]{20}$/.test(part.text.trim())) return;
+    const prompt = parts.length === 1 && part.type === 'text' && !part.synthetic && !part.ignored ? part.text : '';
+    const root = worktree || directory;
+    const chat = createHash('sha256').update('opencode:' + sessionID).digest('hex');
+    if (!existsSync(join(root, '.polyforge/local/confirmations/chats', chat)) &&
+        !/^polyforge (confirm|decline) [0-9a-f]{20}$/.test(prompt.trim())) return;
     const { data: session } = await client.session.get({ path: { id: sessionID } });
     if (session?.id !== sessionID || session.parentID) return;
-    const root = worktree || directory;
     const result = spawnSync('node', [join(root, '${hookLauncher}'), 'opencode'], {
-      cwd: root, input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: part.text }), encoding: 'utf8', timeout: 18000,
+      cwd: root, input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: sessionID, prompt }), encoding: 'utf8', timeout: 18000,
     });
     if (result.status !== 0) throw new Error(result.stderr || 'PolyForge confirmation failed');
   },
-  'experimental.chat.system.transform': async (_input, output) => {
+  'experimental.chat.system.transform': async (input, output) => {
     const root = worktree || directory;
     const result = spawnSync('node', [join(root, '${hookLauncher}'), 'opencode'], {
-      cwd: root, input: JSON.stringify({ hook_event_name: 'SessionStart' }), encoding: 'utf8', timeout: 18000,
+      cwd: root, input: JSON.stringify({ hook_event_name: 'SessionStart', session_id: input.sessionID }), encoding: 'utf8', timeout: 18000,
     });
     if (result.status !== 0 || !result.stdout.trim()) return;
     const { additionalContext } = JSON.parse(result.stdout);

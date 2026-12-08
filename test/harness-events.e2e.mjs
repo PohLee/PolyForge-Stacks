@@ -100,7 +100,7 @@ test('Claude Code SessionStart receives the installed PolyForge route and projec
   assert.match(session('host', { ...env, PAPERCLIP_RUN_ID: 'assigned' }), /PolyForge route: host\./);
 });
 
-async function codexPrompt(t, { project, env }, prompt) {
+async function codexPrompt(t, { project, env }, prompt, { persist, resume } = {}) {
   const requests = [];
   const server = createServer(async (request, response) => {
     const body = Buffer.concat(await Array.fromAsync(request)).toString('utf8');
@@ -112,7 +112,7 @@ async function codexPrompt(t, { project, env }, prompt) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
 
-  const args = ['exec', '--ephemeral', '--json', '--sandbox', 'read-only',
+  const args = ['exec', ...(persist ? [] : ['--ephemeral']), '--json', '--sandbox', 'read-only',
     // The test owns this disposable project and only runs the installed hook it generated.
     '--dangerously-bypass-hook-trust',
     '-c', `projects={${JSON.stringify(project)}={trust_level="trusted"}}`,
@@ -122,7 +122,7 @@ async function codexPrompt(t, { project, env }, prompt) {
     '-c', 'model_providers.polyforge_fixture.wire_api="responses"',
     '-c', 'model_providers.polyforge_fixture.request_max_retries=0',
     '-c', 'model_providers.polyforge_fixture.stream_max_retries=0',
-    '-m', 'gpt-5', prompt];
+    '-m', 'gpt-5', ...(resume ? ['resume', '--last'] : []), prompt];
   const child = spawn(env.POLYFORGE_CODEX_BIN || 'codex', args, {
     cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   });
@@ -147,6 +147,10 @@ test('Codex SessionStart includes the installed hook context in the model reques
 
 test('Codex user messages confirm a keyless triage review and decision', async (t) => {
   const f = fixture(t, 'codex', false);
+  f.env.CODEX_HOME = path.join(f.project, 'codex-home');
+  mkdirSync(f.env.CODEX_HOME);
+  const initial = await codexPrompt(t, f, 'Review the triage proposal.', { persist: true });
+  const [, chat] = /--reply-context ([0-9a-f]{64})/.exec(initial.join('\n'));
   const opts = submitAssessment(f);
   const nodeId = 'assess-request';
   f.write('review.json', { nodeId, session: 'independent-review', isolationEvidence: 'separate review session',
@@ -154,14 +158,14 @@ test('Codex user messages confirm a keyless triage review and decision', async (
   f.write('decision.json', { nodeId: 'triage-disposition', outcome: 'needs-info', rationale: 'Missing reproduction',
     evidence: ['triage_report', 'source_request'] });
   for (const [command, file] of [['review', 'review.json'], ['decide', 'decision.json']]) {
-    const submit = () => JSON.parse(f.polyforge(command, '--run', opts.runId, '--data', file));
+    const submit = () => JSON.parse(f.polyforge(command, '--run', opts.runId, '--data', file, '--reply-context', chat));
     const pending = submit();
     assert.equal(pending.status, 'awaiting-confirmation');
     const code = pending.confirm.split(' ').at(-1);
     const bytes = readFileSync(path.join(f.project, '.polyforge/local/confirmations', code + '.pending'));
     const digest = createHash('sha256').update(bytes).digest('hex');
     t.after(() => rmSync(path.join(userInfo().homedir, '.polyforge/confirmations', digest), { force: true }));
-    await codexPrompt(t, f, pending.confirm);
+    await codexPrompt(t, f, pending.shortReplies.confirm, { persist: true, resume: true });
     assert.ok(submit().revision > pending.revision);
   }
   const recovered = JSON.parse(f.polyforge('recover', '--run', opts.runId));
