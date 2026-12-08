@@ -136,6 +136,12 @@ function hasExecutionIdentity(payload) {
   return typeof payload.actor === 'string' && !!payload.actor.trim() && payload.actor !== localOwner.id &&
     typeof payload.session === 'string' && !!payload.session.trim();
 }
+function harnessExecution() {
+  const codex = process.env.CODEX_THREAD_ID;
+  const t3 = process.env.T3CODE_THREAD_ID;
+  if (codex) return hash(`codex:${codex}`);
+  if (t3) return hash(`t3:${t3}`);
+}
 function mutation(opts, action, fn, proposal) {
   guard();
   return lock(opts.project, opts.runId, () => {
@@ -152,13 +158,14 @@ function mutation(opts, action, fn, proposal) {
         if (!hasExecutionIdentity(proposal)) fail(`Supply the actual agent actor and session executing the ${role} role`);
         if (proposal.role !== undefined && proposal.role !== role) fail(`This node assigns the ${role} role`);
         localActor = { id: proposal.actor, kind: 'agent', roles: [role] };
+        proposal = { ...proposal, harnessExecution: harnessExecution(), authority: { method: 'harness-agent', role } };
         const digest = hash(decisionBytes(c.state, localNode, proposal));
-        proposal = { ...proposal, kind: localActor.kind, roles: localActor.roles, authority: { method: 'harness-agent', role, digest } };
+        proposal = { ...proposal, kind: localActor.kind, roles: localActor.roles, authority: { ...proposal.authority, digest } };
       } else {
         if (proposal.actor !== undefined && proposal.actor !== localOwner.id)
           fail('For a harness confirmation omit actor or use local-owner');
         localActor = localOwner;
-        proposal = { ...proposal, actor: localOwner.id };
+        proposal = { ...proposal, actor: localOwner.id, kind: localOwner.kind, roles: localOwner.roles };
         receipt = confirmation(c.state, decisionBytes(c.state, localNode, proposal));
         proposal.authority = { method: 'harness', digest: receipt.digest };
       }
@@ -582,7 +589,11 @@ export function submit(opts, payload) {
     if (n.review)
       c.state.pendingReview = {
         ...(c.state.pendingReview || {}),
-        [n.id]: { actor: payload.actor, session: payload.session, attempt },
+        [n.id]: { actor: payload.actor, session: payload.session, attempt,
+          ...(harnessAgentRole(c.state, n, rulesFor(c.state, n, c.definition)) && {
+            harnessExecution: harnessExecution(),
+          }),
+        },
       };
     else {
       move(c, n);
@@ -609,6 +620,9 @@ export function review(opts, proposal) {
       fail('Review requires actor, session, rationale and approve or rework');
     if (payload.actor === pending.actor || payload.session === pending.session || !payload.isolationEvidence)
       fail('Review requires a distinct actor and session and isolation evidence');
+    if (payload.authority?.method === 'harness-agent' && pending.harnessExecution &&
+        pending.harnessExecution === payload.harnessExecution)
+      fail('Review requires a different harness execution from the author');
     if (n.review.decisionType) checkSupervisor(c, n, payload, pending.attempt, false, owner);
     checkDomain({ ...c, node: n, action: 'review', payload });
     c.state.reviews.push({
@@ -723,6 +737,7 @@ function decisionBytes(state, node, payload, checkpoint) {
     attestation: payload.attestation,
     session: payload.session,
     isolationEvidence: payload.isolationEvidence,
+    harnessExecution: payload.authority?.method === 'harness-agent' ? payload.harnessExecution : undefined,
     subjects,
     scope: subjects ? { project: state.project, runId: state.runId, definitionDigest: state.definitionDigest } : undefined,
   });
@@ -837,6 +852,10 @@ function checkSupervisor(c, node, payload, attempt, recorded = false, owner) {
     (rule.allowedRoles && !rule.allowedRoles.some((role) => key.roles.includes(role))) ||
     (rule.requiresHuman && key.kind !== 'human')
   )) fail('Authorized supervisor signature required');
+  if (recorded && payload.authority?.method === 'harness-agent' &&
+      (payload.kind !== key.kind || !Array.isArray(payload.roles) ||
+        payload.roles.length !== 1 || payload.roles[0] !== key.roles[0]))
+    fail('Recorded supervisor role no longer verifies');
   if (key.kind === 'agent' && !key.roles.includes(node.review.supervisorRole)) fail('Wrong supervisor role');
   if (c.definition.id === 'adlc' && c.graph.id === 'architecture-improvement' &&
       node.id === 'prioritize-tech-debt' && !key.roles.includes(node.review.supervisorRole))

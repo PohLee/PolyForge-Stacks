@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { confirmationReceiptDirectory } from '../install/harness-hook.mjs';
+import { readConfirmation } from '../install/harness-hook.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -13,8 +13,7 @@ export function confirmation(state, message) {
   const code = digest.slice(0, 20);
   const directory = path.join(state.project, '.polyforge/local/confirmations');
   const file = path.join(directory, code);
-  const receipt = path.join(confirmationReceiptDirectory(state), digest);
-  const verdict = () => existsSync(receipt) ? readFileSync(receipt, 'utf8') : undefined;
+  const verdict = () => readConfirmation(state, digest);
   return {
     digest,
     accepted: () => verdict() === 'confirm',
@@ -46,11 +45,11 @@ export function confirmation(state, message) {
         confirm: 'polyforge confirm ' + code, decline: 'polyforge decline ' + code,
         terminal: {
           directory: state.project,
-          confirm: ['node', dispatcher, 'confirm', code, '--project', '.'],
-          decline: ['node', dispatcher, 'decline', code, '--project', '.'],
+          confirm: [process.execPath, dispatcher, 'confirm', code, '--project', '.'],
+          decline: [process.execPath, dispatcher, 'decline', code, '--project', '.'],
         },
         shortReplies: { confirm: '\u786e\u8ba4', decline: '\u62d2\u7edd' },
-        instruction: 'Show the proposal and ask for its acceptance or rejection in chat. Once the user has clearly chosen this exact proposal, execute the matching terminal.confirm or terminal.decline argument list yourself in terminal.directory. A matching reply already given is sufficient. Clarify ambiguous choices. After confirmation, retry the original submission.',
+        instruction: 'Show the exact proposal and its evidence in chat. Record only an explicit reply to that proposal after it was shown. Reuse that reply if this exact proposal is still pending. Execute the matching terminal.confirm or terminal.decline in terminal.directory. After confirmation, retry the original submission.',
       };
     },
   };

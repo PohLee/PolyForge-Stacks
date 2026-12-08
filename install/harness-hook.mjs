@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
 
@@ -141,6 +141,7 @@ const harness = process.argv[2];
 function takeChatOffers(chat) {
   if (!chat) return [];
   const file = path.join(project, '.polyforge/local/confirmations/chats', chat);
+  if (!existsSync(file)) return [];
   const taken = file + '.' + randomUUID();
   try {
     renameSync(file, taken);
@@ -168,23 +169,45 @@ export function readPendingConfirmation(project, code) {
       !runPattern.test(proposal.runId) || path.relative(project, proposal.project) !== '' ||
       (process.env.POLYFORGE_RUN_ID && process.env.POLYFORGE_RUN_ID !== proposal.runId))
     throw new Error('Confirmation does not match this project or run');
-  const state = JSON.parse(readFileSync(path.join(project, '.polyforge/local/runs', proposal.runId + '.json'), 'utf8'));
+  const state = JSON.parse(readRun(path.join(project, '.polyforge/local/runs', proposal.runId + '.json')));
   const message = JSON.parse(proposal.message);
-  if (state.approvalMode !== 'harness' || state.handoff || state.runId !== proposal.runId ||
+  if (!state || state.approvalMode !== 'harness' || state.handoff || state.runId !== proposal.runId ||
       state.project !== proposal.project ||
       createHash('sha256').update(JSON.stringify(state)).digest('hex') !== message.checkpoint)
     throw new Error('Proposal is stale. Request the current review or decision.');
-  return { digest, directory: confirmationReceiptDirectory(state), runId: proposal.runId, revision: state.revision, message };
+  return { digest, state, runId: proposal.runId };
 }
 
 // The checkpoint selects the store understood by its pinned runtime.
+const legacyReceiptDirectory = () => path.join(userInfo().homedir, '.polyforge/confirmations');
+
 export function confirmationReceiptDirectory(state) {
   if (state.confirmationStore === 'project') return path.join(state.project, '.polyforge/local/confirmations/receipts');
   if (state.confirmationStore !== undefined) throw new Error('Unknown confirmation receipt store');
-  return path.join(userInfo().homedir, '.polyforge/confirmations');
+  return legacyReceiptDirectory();
 }
 
-export function recordConfirmation({ directory, digest }, verdict) {
+function isPermissionError(error) {
+  return ['EACCES', 'EPERM', 'EROFS', 'ERR_ACCESS_DENIED'].includes(error.code);
+}
+
+export function readConfirmation(state, digest) {
+  const current = readRun(path.join(confirmationReceiptDirectory(state), digest));
+  // An older hook restored by rollback still writes to the home directory.
+  if (current !== null || state.confirmationStore !== 'project') return current;
+  try {
+    return readRun(path.join(legacyReceiptDirectory(), digest));
+  } catch (error) {
+    if (!isPermissionError(error)) throw error;
+    return null;
+  }
+}
+
+export function recordConfirmation({ state, digest }, verdict) {
+  const previous = readConfirmation(state, digest);
+  if (previous === verdict) return;
+  if (previous !== null) throw new Error('This proposal already has a different verdict.');
+  const directory = confirmationReceiptDirectory(state);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const receipt = path.join(directory, digest);
   try {
@@ -206,8 +229,12 @@ function runHook() {
     if (process.env.PAPERCLIP_RUN_ID || process.env.PAPERCLIP_TASK_ID || input.agent_id || input.agentId) return;
     if (harness === 'codex' && chat) {
       const sessions = path.join(project, '.polyforge/local/confirmations/sessions');
-      mkdirSync(sessions, { recursive: true });
-      writeFileSync(path.join(sessions, chat), '', { mode: 0o600 });
+      try {
+        mkdirSync(sessions, { recursive: true, mode: 0o700 });
+        writeFileSync(path.join(sessions, chat), '', { mode: 0o600 });
+      } catch (error) {
+        if (!isPermissionError(error)) throw error;
+      }
     }
     const offers = takeChatOffers(chat);
     const text = typeof input.prompt === 'string' ? input.prompt.trim() : '';

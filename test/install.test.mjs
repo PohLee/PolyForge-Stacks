@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hash = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const freshTemp = (prefix) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
-function personalDecision(t) {
+function personalDecision(t, previousPackage) {
   const project = freshTemp('polyforge-personal-');
   t.after(() => fs.rmSync(project, { recursive: true, force: true }));
   const env = { ...process.env };
@@ -21,7 +21,13 @@ function personalDecision(t) {
     return JSON.parse(result.stdout);
   };
   const write = (name, value) => fs.writeFileSync(path.join(project, name), JSON.stringify(value));
-  const installed = cli('init', '--scope', 'project', '--stacks', 'adlc-creative');
+  if (previousPackage) {
+    const previous = invoke([path.join(previousPackage, 'bin/polyforge.mjs'), 'init', '--scope', 'project',
+      '--stacks', 'adlc-creative', '--project', project]);
+    assert.equal(previous.status, 0, previous.stderr);
+  }
+  const installed = previousPackage ? cli('update', '--scope', 'project') :
+    cli('init', '--scope', 'project', '--stacks', 'adlc-creative');
   write('inputs.json', { scope: 'none', surfaceMode: 'none', explorationMode: 'none' });
   const run = ['--run', 'personal'];
   const started = cli('start', ...run, '--stack', 'adlc-creative', '--graph', 'creative-intake',
@@ -119,6 +125,11 @@ test('a hookless personal chat can record one choice and resume without a termin
   const { project, cli, env, invoke, write, proposal, run, receiptPath } = personalDecision(t);
   env.T3CODE_THREAD_ID = 'embedded';
   env.CODEX_THREAD_ID = 'provider';
+  const readonlyPrompt = invoke(['--permission', '--allow-fs-read=*',
+    path.join(project, '.agents/polyforge/harness-hook.mjs'), 'codex'], {
+    input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 'readonly', prompt: 'What is this project?' }),
+  });
+  assert.equal(readonlyPrompt.status, 0, readonlyPrompt.stderr);
   const decide = () => cli('decide', ...run, '--data', 'decision.json');
   const pending = decide();
   assert.equal(pending.status, 'awaiting-confirmation');
@@ -172,6 +183,29 @@ test('an earlier personal checkpoint keeps its original receipt store across a d
   assert.equal(fs.readFileSync(legacyReceipt, 'utf8'), 'confirm');
   assert.equal(decide().ends[0].nodeId, 'no-design-work');
   assert.equal(cli('recover', ...run).decisions.length, 1);
+});
+
+test('a project-scoped run honors a decline written by a legacy hook after rollback', (t) => {
+  const previousPackage = fixture('before-project-receipts');
+  t.after(() => fs.rmSync(previousPackage, { recursive: true, force: true }));
+  const { cli, run, invoke, receiptPath } = personalDecision(t, previousPackage);
+  const decide = () => cli('decide', ...run, '--data', 'decision.json');
+  const pending = decide();
+  assert.equal(pending.status, 'awaiting-confirmation');
+  const rollback = invoke([path.join(root, 'bin/polyforge.mjs'), 'update', '--scope', 'project', '--rollback',
+    '--project', pending.terminal.directory]);
+  assert.equal(rollback.status, 0, rollback.stderr);
+  const projectReceipt = receiptPath(pending);
+  const oldStore = path.join(os.userInfo().homedir, '.polyforge/confirmations');
+  const oldReceipt = path.join(oldStore, path.basename(projectReceipt));
+  t.after(() => fs.rmSync(oldReceipt, { force: true }));
+  // The restored hook from releases before project receipts writes to this store.
+  fs.mkdirSync(oldStore, { recursive: true });
+  fs.writeFileSync(oldReceipt, 'decline', { flag: 'wx' });
+  assert.equal(fs.existsSync(projectReceipt), false);
+  assert.throws(decide, /declined/);
+  assert.equal(invoke(pending.terminal.decline.slice(1)).status, 0);
+  assert.match(invoke(pending.terminal.confirm.slice(1)).stderr, /different verdict/);
 });
 
 function fixture(version = 'one') {

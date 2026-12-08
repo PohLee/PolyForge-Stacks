@@ -91,11 +91,15 @@ function fixture() {
 
 test('personal technical review and decision use the assigned roles and actual executions', (t) => {
   const previous = process.env.POLYFORGE_AUTHORITY;
+  const previousThread = process.env.CODEX_THREAD_ID;
   const f = fixture();
   delete process.env.POLYFORGE_AUTHORITY;
+  process.env.CODEX_THREAD_ID = 'test-author-thread';
   t.after(() => {
     if (previous === undefined) delete process.env.POLYFORGE_AUTHORITY;
     else process.env.POLYFORGE_AUTHORITY = previous;
+    if (previousThread === undefined) delete process.env.CODEX_THREAD_ID;
+    else process.env.CODEX_THREAD_ID = previousThread;
     rmSync(f.dir, { recursive: true, force: true });
   });
   f.graph.nodes[0].review = { decisionType: 'independent-review', supervisorRole: 'principal-engineer', maxSelfReviews: 2 };
@@ -114,6 +118,8 @@ test('personal technical review and decision use the assigned roles and actual e
     rationale: 'Checked the result', outcome: 'approve', evidence: supervisorEvidence(f.opts, 'work') };
   assert.throws(() => review(f.opts, { ...proposal, actor: 'author' }), /distinct actor/);
   assert.throws(() => review(f.opts, { ...proposal, session: 'a' }), /distinct actor/);
+  assert.throws(() => review(f.opts, proposal), /different harness execution/);
+  process.env.CODEX_THREAD_ID = 'test-reviewer-thread';
   assert.throws(() => review(f.opts, { ...proposal, evidence: [] }), /review-report/);
   review(f.opts, proposal);
   assert.deepEqual(hook(f.opts).routes, [{ nodeId: 'gate', action: 'decide', role: 'product-owner' }]);
@@ -134,6 +140,10 @@ test('personal technical review and decision use the assigned roles and actual e
   }
   const file = path.join(f.project, '.polyforge/local/runs/run.json');
   const { checksum, ...state } = JSON.parse(readFileSync(file, 'utf8'));
+  state.reviews[0].roles = ['product-owner'];
+  writeFileSync(file, JSON.stringify({ ...state, checksum: createHash('sha256').update(JSON.stringify(state)).digest('hex') }));
+  assert.throws(() => recover(f.opts), /supervisor role no longer verifies/);
+  state.reviews[0].roles = ['principal-engineer'];
   state.decisions[0].session = 'different-execution';
   writeFileSync(file, JSON.stringify({ ...state, checksum: createHash('sha256').update(JSON.stringify(state)).digest('hex') }));
   assert.throws(() => recover(f.opts), /no longer verifies/);
