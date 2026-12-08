@@ -100,6 +100,8 @@ try {
     result = (command === 'child-start' ? startChild : collectChild)(common, opts.node);
   } else if (['next', 'status', 'hook', 'recover'].includes(command)) {
     if (!opts.run) throw new Error('--run is required');
+    if (command === 'hook' && Object.keys(opts).some((option) => !['run', 'project'].includes(option)))
+      throw new Error('hook accepts --run and --project');
     result = { next, status, hook, recover }[command](common);
   } else if (['submit', 'review', 'decide'].includes(command)) {
     if (!opts.run || !opts.data) throw new Error('--run and --data are required');

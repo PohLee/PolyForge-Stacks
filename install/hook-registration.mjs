@@ -1,0 +1,72 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const hookLauncher = '.agents/polyforge/harness-hook.mjs';
+export const openCodePlugin = '.opencode/plugins/polyforge.js';
+const registrations = {
+  codex: '.codex/hooks.json',
+  claude: '.claude/settings.json',
+  gemini: '.gemini/settings.json',
+  copilot: '.github/hooks/polyforge.json',
+};
+export const hookConfigPaths = Object.values(registrations);
+const bootstrap = [
+  "const fs=require('node:fs'),p=require('node:path'),cp=require('node:child_process');",
+  'let root=process.cwd(),entry;',
+  `for(;;){entry=p.join(root,'${hookLauncher}');if(fs.existsSync(entry))break;`,
+  "const up=p.dirname(root);if(up===root||fs.existsSync(p.join(root,'.git')))process.exit(0);root=up}",
+  "const run=cp.spawnSync(process.execPath,[entry,process.argv[1]],{cwd:root,stdio:'inherit'});process.exitCode=run.status??1;",
+].join('');
+const command = (harness) => `node -e "${bootstrap}" ${harness}`;
+export const openCodeSource = `import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+
+export const PolyForge = async ({ worktree, directory }) => ({
+  'experimental.chat.system.transform': async (_input, output) => {
+    const root = worktree || directory;
+    const result = spawnSync('node', [join(root, '${hookLauncher}'), 'opencode'], {
+      cwd: root, input: JSON.stringify({ hook_event_name: 'SessionStart' }), encoding: 'utf8', timeout: 18000,
+    });
+    if (result.status !== 0 || !result.stdout.trim()) return;
+    const { additionalContext } = JSON.parse(result.stdout);
+    if (additionalContext) output.system[0] = [output.system[0], additionalContext].filter(Boolean).join('\\n\\n');
+  },
+});
+`;
+
+export function hookConfigWrites(project, previous, selected, assertFile) {
+  const writes = [];
+  for (const [harness, relative] of Object.entries(registrations)) {
+    if (!previous.includes(harness) && !selected.includes(harness)) continue;
+    const file = path.join(project, relative);
+    assertFile(file);
+    const copilot = harness === 'copilot';
+    const event = copilot ? 'sessionStart' : 'SessionStart';
+    const original = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+    const settings = original === null ? (copilot ? { version: 1 } : {}) : JSON.parse(original);
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings) ||
+        (settings.hooks && (typeof settings.hooks !== 'object' || Array.isArray(settings.hooks))) ||
+        (copilot && settings.version !== 1)) throw new Error(`Invalid hook settings: ${relative}`);
+    const hooks = settings.hooks ?? {};
+    const current = hooks[event] ?? [];
+    if (!Array.isArray(current)) throw new Error(`Invalid ${event} hooks in ${relative}`);
+    const script = command(harness);
+    const owns = (handler) => handler?.command === script;
+    const next = copilot ? current.filter((hook) => !owns(hook)) : current.flatMap((group) => {
+      if (!Array.isArray(group?.hooks) || !group.hooks.some(owns)) return [group];
+      const handlers = group.hooks.filter((handler) => !owns(handler));
+      return handlers.length ? [{ ...group, hooks: handlers }] : [];
+    });
+    if (selected.includes(harness)) {
+      const handler = { type: 'command', command: script, timeout: harness === 'gemini' ? 20000 : 20 };
+      next.push(copilot ? handler : { hooks: [handler] });
+    }
+    if (next.length) hooks[event] = next;
+    else delete hooks[event];
+    if (Object.keys(hooks).length) settings.hooks = hooks;
+    else delete settings.hooks;
+    const data = `${JSON.stringify(settings, null, 2)}\n`;
+    if (original !== data) writes.push({ p: file, data, expectedText: original });
+  }
+  return writes;
+}

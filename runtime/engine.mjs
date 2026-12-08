@@ -19,6 +19,9 @@ import { validateWorkflowInput, childInputs, mappedChildInputs, mappedOutputs } 
 import { checkSeat } from './seats.mjs';
 import { triageSummary, defectCaseReview } from '../shared/adlc/review-summaries.mjs';
 import { isRunId } from './run-id.mjs';
+import { readProjectMemory } from './project-memory.mjs';
+import { hasPaperclipAssignment } from './harness-context.mjs';
+import { verifyFrozenRedTests } from './frozen-red-tests.mjs';
 import { projectContractRun, validateDomain } from './domain.mjs';
 import { targetEntryVersion } from '../shared/adlc/product-method-contracts.mjs';
 import { reviewPacket, validateSelfReviews, validateSupervisorEvidence } from './review-evidence.mjs';
@@ -114,7 +117,7 @@ function event(state, type, details) {
   state.revision++;
 }
 function guard() {
-  if (process.env.PAPERCLIP_RUN_ID || process.env.PAPERCLIP_TASK_ID)
+  if (hasPaperclipAssignment())
     fail('Paperclip dispatch detected. Continue in the host.');
 }
 function mutation(opts, action, fn) {
@@ -224,7 +227,7 @@ export function start({
   attestation,
 } = {}) {
   project = root(project);
-  if (dispatch === 'paperclip' || process.env.PAPERCLIP_RUN_ID || process.env.PAPERCLIP_TASK_ID)
+  if (dispatch === 'paperclip' || hasPaperclipAssignment())
     fail('Paperclip dispatch detected; continue in the existing host run instead of starting another run');
   if (!['manual', 'assisted', 'autonomous'].includes(mode))
     fail('Explicit mode must be manual, assisted or autonomous');
@@ -357,12 +360,38 @@ export function status(opts) {
     }),
   };
 }
-export const next = status;
+export function next(opts) {
+  const state = status(opts);
+  if (state.handoff) return { ...state, instructions: [] };
+  if (!state.instructions.length) return state;
+  const feature = artifactValue(state, 'feature') ?? state.inputs.workflowInput?.feature;
+  return { ...state, projectMemory: readProjectMemory(state.project, feature) };
+}
+
+function nextRoute(state, node) {
+  const nodeId = node.id;
+  if (state.pendingReview?.[nodeId]) return { nodeId, action: 'review' };
+  if (node.type === 'join') return { nodeId, action: 'wait-join' };
+  const childRunId = state.children?.[nodeId];
+  if (childRunId) return { nodeId, action: 'inspect-child', childRunId };
+  try {
+    requireInputs(state, node);
+  } catch (error) {
+    return { nodeId, action: 'wait-input', reason: error.message };
+  }
+  if (node.type === 'workflow') return { nodeId, action: 'child-start' };
+  if (node.type === 'decision') {
+    if (!node.rules.length) return { nodeId, action: 'wait-rule' };
+    const human = node.rules.some((rule) => rule.requiresHuman ||
+      (rule.allowedKinds && !rule.allowedKinds.includes('agent')));
+    return { nodeId, action: human ? 'wait-human' : 'decide' };
+  }
+  return { nodeId, action: 'dispatch' };
+}
 
 // A passive integration point. It never submits work or resumes a gate.
 export function hook(opts) {
-  if (process.env.PAPERCLIP_RUN_ID || process.env.PAPERCLIP_TASK_ID)
-    return { action: 'host', dispatch: false };
+  if (hasPaperclipAssignment()) return { action: 'host', dispatch: false };
   const s = status(opts);
   const action = s.handoff
     ? 'frozen'
@@ -371,7 +400,8 @@ export function hook(opts) {
       : !s.active.length
         ? 'ended'
         : 'inspect';
-  return { action, dispatch: false, runId: s.runId, revision: s.revision, active: s.active, ends: s.ends };
+  const routes = action === 'inspect' ? s.instructions.map((node) => nextRoute(s, node)) : [];
+  return { action, dispatch: false, runId: s.runId, revision: s.revision, active: s.active, ends: s.ends, routes };
 }
 export function submit(opts, payload) {
   return mutation(opts, 'submit', (c) => {
@@ -387,6 +417,12 @@ export function submit(opts, payload) {
     for (const key of n.produces || []) {
       const a = payload.artifacts[key];
       if (!a || !a.version || a.value === undefined) fail(`Missing versioned artifact: ${key}`);
+    }
+    if (c.state.packId === 'adlc' && c.graph.id === 'bug-fast-lane' && c.graph.version === '0.1.1' &&
+        n.id === 'fix-defect') {
+      const red = c.state.artifacts.red_test_commit;
+      if (red?.nodeId !== 'defect-red-check' || !c.state.completed['defect-red-check']) fail('Missing recorded red test');
+      verifyFrozenRedTests(c.state.project, red.value, payload.artifacts.defect_fix_proof?.value);
     }
     if (c.graph.hostAdmission?.reviewedNodeId === n.id) {
       const key = verifiedAttestation(opts, payload);

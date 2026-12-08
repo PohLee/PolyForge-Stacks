@@ -2,11 +2,14 @@
   "format": 2,
   "workflowContracts": "f3b9f6ff428408d99df0ff75716d37cd42acfbd08d395cae8f26cb512929f3ce",
   "runtime": {
-    "cli.mjs": "0d7cd14d62e01fc667c5bc79640c2ef45a3a8d9fdf4698f5f6262109134b8511",
+    "cli.mjs": "a2e7919ff661301bf2a178b545b8e25e8bae6356ca3ae9c7920283875ebca807",
     "composition.mjs": "9733808856e70b587cecc70738956eae6bf25cc668e765967963dc038a382a2e",
     "domain.mjs": "786bb8404ac400dd94fc99db0bff35dd460584e6260f15b4b574c0f2c87de314",
-    "engine.mjs": "d895c8246f37a70fbcf88c1c7cd76f105fa6ce1eda992dbd67d1c31164f5b714",
+    "engine.mjs": "691e05ba608cf8adfd53dbf7b191a2705f2843d5e0e11c359579461648ea9eaa",
+    "frozen-red-tests.mjs": "c8d08c9f78701365c86ef4b7160b839e4ead1c609664d3b3f80408bad7a208f9",
     "handoff.mjs": "e5a1402aa583b19483aba05b9a45cd6fc36ff9e1c07ae3098e8e74ccac9124f3",
+    "harness-context.mjs": "37686785bde4be7a4ba08cbfc33709454d9edd9fdf8e63f796ad1df592b399e4",
+    "project-memory.mjs": "f062d9e9dbf1202e673adfc9e95357b944e7eafd2e12624fbb039c529e1b5c1e",
     "review-evidence.mjs": "c96075db9a5663053617f8399ec8c459422ba46c02648104126ef11c3677c5f6",
     "run-id.mjs": "caa420b923dc8a3354b60baee4ed6bf5a9674c4a661de1546b57f6d76e595539",
     "seats.mjs": "6902433107f1fb4319e6123ebbe4e7fce79310d5c70e3141a70909758978d4ea"

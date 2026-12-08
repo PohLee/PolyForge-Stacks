@@ -48,9 +48,11 @@ try {
         ],
         project,
       );
-    cli('init', '--scope', 'project', '--stacks', stacks);
+    cli('init', '--scope', 'project', '--stacks', stacks, '--harnesses', 'codex', '--hooks');
     cli('doctor', '--scope', 'project');
     cli('update', '--scope', 'project', '--check');
+    const config = JSON.parse(readFileSync(join(project, '.codex', 'hooks.json')));
+    assert.equal(config.hooks.SessionStart[0].hooks[0].type, 'command');
     writeFileSync(
       join(tmp, 'trust.json'),
       JSON.stringify({
@@ -63,6 +65,7 @@ try {
       join(project, 'inputs.json'),
       JSON.stringify({ source_request: { id: 'request', version: '1' } }),
     );
+    writeFileSync(join(project, 'knowledge', 'intents', 'overview.md'), 'Project context for the smoke run');
     const creative = stacks === 'adlc-creative';
     cli(
       'start',
@@ -77,6 +80,9 @@ try {
       '--inputs',
       'inputs.json',
     );
+    const { projectMemory } = JSON.parse(cli('next', '--run', 'smoke.1'));
+    assert.equal(projectMemory.sources[0].path, 'knowledge/intents/overview.md');
+    assert.equal(projectMemory.sources[0].content, 'Project context for the smoke run');
     assert.equal(JSON.parse(cli('hook', '--run', 'smoke.1')).action, 'inspect');
     console.log('Offline npm exec passed for ' + stacks);
   }

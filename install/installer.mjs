@@ -6,6 +6,8 @@ import readline from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { isRunId } from '../runtime/run-id.mjs';
+import { hasPaperclipAssignment } from '../runtime/harness-context.mjs';
+import { hookConfigPaths, hookConfigWrites, hookLauncher, openCodePlugin, openCodeSource } from './hook-registration.mjs';
 
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const relativePath = (root, p) => path.relative(root, p).split(path.sep).join('/');
@@ -50,6 +52,7 @@ function allowedFile(p) {
   if (scope === 'project')
     return (
       Object.values(projectHarnessPaths).includes(rel) ||
+      hookConfigPaths.includes(rel) ||
       [
         'AGENTS.md',
         '.agents/skills/polyforge/SKILL.md',
@@ -57,6 +60,8 @@ function allowedFile(p) {
         '.agents/polyforge/project.json',
         '.agents/polyforge/stack.lock.json',
         '.polyforge/local/.gitignore',
+        hookLauncher,
+        openCodePlugin,
       ].includes(rel) ||
       /^\.agents\/polyforge\/stacks\/[a-z0-9-]+\.md$/.test(rel)
     );
@@ -101,6 +106,8 @@ function validateState(state, root, scope) {
     assertFile(p);
     if (!/^[a-f0-9]{64}$/.test(h)) throw Error('Invalid managed hash');
   }
+  if (state.nativeHooks !== undefined && (!Array.isArray(state.nativeHooks) ||
+      state.nativeHooks.some((harness) => !Object.hasOwn(harnessPaths, harness)))) throw Error('Invalid native hook selection');
   for (const l of state.links || []) {
     if (l.mode === 'copy') {
       const match = Object.values(harnessPaths).some(
@@ -154,7 +161,7 @@ function parse(args) {
     const a = args.shift();
     if (!a.startsWith('--')) throw Error(`Unexpected argument ${a}`);
     const k = a.slice(2);
-    if (['check', 'dry-run', 'rollback', 'bind', 'help'].includes(k)) out[k] = true;
+    if (['check', 'dry-run', 'rollback', 'bind', 'help', 'hooks', 'no-hooks'].includes(k)) out[k] = true;
     else {
       if (!args.length || args[0].startsWith('--')) throw Error(`Missing value for ${a}`);
       out[k] = args.shift();
@@ -285,9 +292,12 @@ function transaction(base, writes, links, expectedLock) {
     const currentLock = exists(expectedLock.path) ? fs.readFileSync(expectedLock.path, 'utf8') : null;
     if (currentLock !== expectedLock.bytes) throw Error('Installation changed during planning; retry the command');
     const backups = [];
-    for (const { p } of writes) {
+    for (const { p, expectedText } of writes) {
       if (exists(p) && !fs.lstatSync(p).isFile()) throw Error(`Not a regular file: ${p}`);
-      backups.push({ p, data: exists(p) ? fs.readFileSync(p).toString('base64') : null });
+      const previous = exists(p) ? fs.readFileSync(p) : null;
+      if (expectedText !== undefined && (previous?.toString('utf8') ?? null) !== expectedText)
+        throw Error(`Hook settings changed during planning: ${p}. Retry the command.`);
+      backups.push({ p, data: previous?.toString('base64') ?? null });
     }
     for (const { p, target, type, remove } of links) {
       try {
@@ -409,7 +419,7 @@ function checkManaged(old, root) {
   }
 }
 function usage() {
-  return `Usage: polyforge init|install --scope project|global --stacks adlc,adlc-creative [--harnesses codex,claude,opencode,copilot,gemini] [--project PATH] [--bind]\n       polyforge update --scope project|global [--check|--dry-run|--rollback] [--project PATH]\n       polyforge doctor|recover --scope project|global [--project PATH]\nProject writes a shared skill; global requires at least one harness. Harness discovery is not yet verified.\n`;
+  return `Usage: polyforge init|install --scope project|global --stacks adlc,adlc-creative [--harnesses codex,claude,opencode,copilot,gemini] [--project PATH] [--bind] [--hooks]\n       polyforge update --scope project|global [--check|--dry-run|--rollback] [--project PATH] [--hooks|--no-hooks]\n       polyforge doctor|recover --scope project|global [--project PATH]\nProject installs can enable native lifecycle hooks. Global installs require at least one harness.\n`;
 }
 function planProjectBinding(project, home, stacks, bundle) {
   const previousContext = context;
@@ -540,6 +550,10 @@ async function prompt(out) {
   }
 }
 export async function main(args) {
+  if (args[0] === 'hook' && hasPaperclipAssignment()) {
+    console.log(json({ action: 'host', dispatch: false }));
+    return;
+  }
   if (args[0] === '--help' || args[0] === '-h') {
     console.log(usage());
     return;
@@ -657,6 +671,8 @@ export async function main(args) {
   if (out.bind && out.scope !== 'global') throw Error('--bind requires --scope global');
   if (!['project', 'global'].includes(out.scope))
     throw Error(`Specify --scope project or --scope global.\n${usage()}`);
+  if ((out.hooks || out['no-hooks']) && out.scope !== 'project') throw Error('Native hooks require --scope project');
+  if (out.hooks && out['no-hooks']) throw Error('Choose --hooks or --no-hooks');
   const home = os.homedir(),
     project = out.scope === 'project' || out.bind ? resolveProject(out.project) : null,
     paths = statePaths(out.scope, project, home),
@@ -691,6 +707,7 @@ export async function main(args) {
         release: old?.release,
         stacks: old?.stacks,
         harnesses: old?.harnesses,
+        nativeHooks: old?.nativeHooks ?? [],
         unfinished: exists(path.join(transactionBase, 'transaction.json')),
         discovery: 'Not verified',
       }),
@@ -742,10 +759,13 @@ export async function main(args) {
     for (const rel of Object.keys(old.managed || {}))
       if (
         (/^\.agents[\\/]polyforge[\\/]stacks[\\/]/.test(rel) ||
-          Object.values(projectHarnessPaths).includes(rel.replaceAll('\\', '/'))) &&
+          Object.values(projectHarnessPaths).includes(rel.replaceAll('\\', '/')) ||
+          [hookLauncher, openCodePlugin].includes(rel)) &&
         !prev.state.managed?.[rel]
       )
         writes.push({ p: managedPath(ownerRoot, rel), remove: true });
+    if (project && out.scope === 'project')
+      writes.push(...hookConfigWrites(project, old.nativeHooks ?? [], prev.state.nativeHooks ?? [], assertFile));
     writes.push({ p: lock, data: json({ ...prev.state, previous: null }) });
     for (const l of old.links || [])
       if (l.mode === 'copy' && !(prev.links || []).some((p) => p.p === l.p))
@@ -768,6 +788,10 @@ export async function main(args) {
   if (harnesses.some((h) => !harnessPaths[h])) throw Error('Unknown harness');
   if (out.scope === 'global' && !harnesses.length) throw Error('Global installation requires --harnesses');
   if (old) checkManaged(old, ownerRoot);
+  const nativeHooks = !out['no-hooks'] && (out.hooks || old?.nativeHooks?.length)
+    ? [...new Set(harnesses.length ? harnesses : ['codex'])] : [];
+  const hookWrites = out.scope === 'project'
+    ? hookConfigWrites(project, old?.nativeHooks ?? [], nativeHooks, assertFile) : [];
   const b = bundle(stacks);
   if (out.to && out.to !== b.id) throw Error(`Requested release is unavailable in this package: ${out.to}`);
   if (out.stack && !stacks.includes(normalize(out.stack))) throw Error('Requested stack is not installed');
@@ -782,6 +806,7 @@ export async function main(args) {
     release: b.id,
     stacks,
     harnesses,
+    nativeHooks,
     previous: old?.release || null,
     retains: 'Knowledge, active runs, old releases and user files',
     discovery: 'Entries written; client discovery not verified',
@@ -809,6 +834,7 @@ export async function main(args) {
     old.release === b.id &&
     JSON.stringify(old.stacks) === JSON.stringify(stacks) &&
     JSON.stringify(old.harnesses) === JSON.stringify(harnesses) &&
+    JSON.stringify(old.nativeHooks ?? []) === JSON.stringify(nativeHooks) && !hookWrites.length &&
     (!out['link-mode'] || out['link-mode'] === (old.linkMode || 'symlink'))
   ) {
     verifyRelease(target, old.hashes);
@@ -896,6 +922,17 @@ export async function main(args) {
     for (const [harness, rel] of Object.entries(projectHarnessPaths))
       if (!harnesses.includes(harness) && old?.managed?.[relativePath(ownerRoot, path.join(project, rel))])
         writes.push({ p: path.join(project, rel), remove: true });
+    for (const [relative, data, enabled] of [
+      [hookLauncher, () => fs.readFileSync(new URL('./harness-hook.mjs', import.meta.url)), nativeHooks.length > 0],
+      [openCodePlugin, () => openCodeSource, nativeHooks.includes('opencode')],
+    ]) {
+      const file = path.join(project, relative);
+      if (enabled) {
+        if (exists(file) && !old?.managed?.[relative]) throw Error('Existing hook entry is not managed: ' + file);
+        add(file, data());
+      } else if (old?.managed?.[relative]) writes.push({ p: file, remove: true });
+    }
+    writes.push(...hookWrites);
     const localIgnore = path.join(project, '.polyforge', 'local', '.gitignore');
     if (!exists(localIgnore)) add(localIgnore, '*\n!.gitignore\n');
     else if (
@@ -973,6 +1010,7 @@ export async function main(args) {
     release: b.id,
     stacks,
     harnesses,
+    nativeHooks,
     hashes: b.hashes,
     managed,
     links: links.filter((l) => !l.remove),

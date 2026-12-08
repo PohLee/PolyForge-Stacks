@@ -24,7 +24,7 @@ For example, an owner can generate an Ed25519 key in a private directory with `o
 
 1. Follow [automatic routing](automatic-routing.md) to identify the source, existing work, graph and mode. Stay in an existing Paperclip assignment or matching active run. Resolve project overrides only when they preserve the pinned rules.
 2. Read the selected installed workflow's inputs, stop conditions and required capabilities. Ask for missing information. Never fabricate approvals or evidence.
-3. Start once, then use `next` after each transition. Follow the returned graph version, active nodes, method files and virtual role instructions. Delegate isolated work to generic sub-agents where required. Keep parallel branches separate. Stop when blocked, held, frozen, waiting for a human or missing a capability.
+3. Start once, then use `next` after each transition. Follow the returned graph version, active nodes, method files and virtual role instructions. Read `projectMemory.sources` before dispatching work and pass the applicable sources to the assigned agent within the node's review or isolation rules. Delegate isolated work to generic sub-agents where required. Keep parallel branches separate. Stop when blocked, held, frozen, waiting for a human or missing a capability.
 4. Save evidence under versioned project paths. Verify the prior version and ownership before writing. Preserve unrelated work. Record failures and unresolved checks. A terminal name describes the route taken. Check the actual host before reporting publication, merge or deployment.
 
 ```sh
@@ -43,9 +43,23 @@ For this example, `request.json` contains `{"source_request":{"id":"request-42",
 - For a model seat, the operator inventories available verified executions in `models`. Each row has `agentId`, `vendor`, `model`, `identity` with `family` and `version`, and eligible `seats`. Submit the assigned actor and exact model with isolation evidence. A trusted observer must sign the exact submission with the executionVerified claim after checking the actual execution. Prefer distinct vendors. Only when unavailable may a different verified family or version qualify. Explicit judge exclusions still apply. Pause if independence cannot be established. A host must check actual execution against the inventory.
 - For a decision provide `nodeId`, `actor` (signing key ID), `outcome`, `rationale` and `evidence` (names from the exact rule in `policy.md`). Additional external evidence can be referenced by `supportingEvidence` entries with `ref`. Never substitute a new candidate at a gate. For rework retain earlier history and rerun the invalidated steps. G1 hold ends automatic progression, including reminders and follow-on work.
 - For composition use `child-start --run PARENT --node NODE`, inspect `children` for the child ID, execute it, then use `child-collect` with the same parent arguments. Contracted workflow inputs are wrapped under `workflowInput`. Collection checks the pinned child, successful terminal and projected schema.
-- For optional event integration invoke `hook --run ID` after a lifecycle event. It returns a read-only instruction such as `inspect` or `held` and never dispatches work. No hook, scheduler or background service is installed. The harness must persist timed reminders, recheck deadlines and obtain explicit authority for external operations.
+- For event integration, read `polyforge hook --run ID`. Its read-only result includes the run action and a `routes` array for active nodes. A route can dispatch a task, request independent review, wait for human approval or input, direct a workflow decision, or point to a child run. A held or frozen run offers no routes. Follow `next` before dispatch and keep the workflow's approval checks in place.
 
 After a request-triage disposition, present the CLI's `triageSummary` to the requester. For ready work, include the problem, proposed route, recorded decision reason, next owner, acceptance boundary and evidence reference. Check the active nodes for the current admission step. When G1 records a hold, `triageSummary.deliveryStatus` is `held`. Present the owner as proposed and the work as held. For needs-info, present the blocking questions. For closed work, present the closure reason. An independent harness can also show signed [defect case reports](domain.md#optional-defect-case-reports).
+
+## Project Memory
+
+Put shared Markdown, JSON, or Gherkin `.feature` files directly under `knowledge/intents/` or `knowledge/contracts/`. Existing `knowledge/contract/` files are also read for compatibility; new contracts belong under `knowledge/contracts/`. Use the feature as a subdirectory name for feature-specific documents, for example `knowledge/intents/orders/decisions.md`. A run with `feature: "orders"` includes matching directory names, file stems, and formal contract slugs before shared notes. Runs without a feature receive the shared notes. Keep source decision IDs, revisions, and approval references in the notes.
+
+For an active local run, `next` reads these files from the current checkout and returns `projectMemory` with the feature, source paths, and excerpts. Complete files include a SHA-256 digest. The brief includes up to 12 sources with 4 KiB per source and 16 KiB total. If `incomplete` is true, check the relevant source files before relying on the brief. Use Project Memory as sourced context and verify approvals through the workflow's existing rules.
+
+## Harness lifecycle hooks
+
+Enable project hooks with `polyforge init --scope project --stacks adlc --harnesses codex,claude --hooks` or `polyforge update --scope project --hooks` for an installed project. Codex, Claude Code, Gemini CLI and GitHub Copilot use their native session-start event. OpenCode adds the context in its project plugin before the model request. Complete the client's normal project and hook trust steps where applicable.
+
+The native hook reads the run selected by `POLYFORGE_RUN_ID` or the single active top-level run in the checkout. If several top-level runs are active, select one explicitly before dispatch. Paperclip assignments return guidance to continue in Paperclip before the hook inspects local state. A native event supplies current routing context to the session, with Project Memory for ready authoring tasks. The harness still drives each workflow command and owns timed reminders and external actions.
+
+For `bug-fast-lane@0.1.1`, local `fix-defect` submission checks the prior red-test commit and paths against the current Git checkout. Keep the red-test commit available in the working repository through the fix.
 
 ## Signatures and recovery
 
