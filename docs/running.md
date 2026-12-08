@@ -10,7 +10,7 @@ When `next` reports `harnessAgentRole`, perform the decision as the node's assig
 
 When the response says `awaiting-confirmation`, show the run, revision, outcome and evidence. The user can accept or decline in ordinary chat after seeing the specific proposal and its evidence. Reuse that explicit reply if the same proposal is still pending. If several proposals or revisions could match, clarify which one the user means.
 
-The harness records that choice by executing the matching `terminal.confirm` or `terminal.decline` argument list from `terminal.directory`. These commands work non-interactively. A native prompt hook can record the same choice first, and recording it again is idempotent while the proposal is current. Pass the hook's `--reply-context` when available. After acceptance, retry the original submission. A decline ends that proposal. Changed inputs or checkpoints require a fresh choice.
+The harness records that choice by executing the matching `terminal.confirm` or `terminal.decline` argument list from `terminal.directory`. These commands work non-interactively. A native prompt hook can also record a reply that includes the proposal code. Repeating the same verdict is idempotent while the proposal is current. After acceptance, retry the original submission. A decline ends that proposal. Changed inputs or checkpoints require a fresh choice.
 
 For an older pending personal proposal, the harness uses the updated dispatcher's `confirm <code> --project .` or `decline <code> --project .` from the original project. The pinned runtime consumes the same receipt on retry.
 

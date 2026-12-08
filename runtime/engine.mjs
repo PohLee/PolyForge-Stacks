@@ -139,8 +139,10 @@ function hasExecutionIdentity(payload) {
 function harnessExecution() {
   const codex = process.env.CODEX_THREAD_ID;
   const t3 = process.env.T3CODE_THREAD_ID;
-  if (codex) return hash(`codex:${codex}`);
-  if (t3) return hash(`t3:${t3}`);
+  if (codex || t3) return [
+    ...(codex ? [hash(`codex:${codex}`)] : []),
+    ...(t3 ? [hash(`t3:${t3}`)] : []),
+  ];
 }
 function mutation(opts, action, fn, proposal) {
   guard();
@@ -620,8 +622,8 @@ export function review(opts, proposal) {
       fail('Review requires actor, session, rationale and approve or rework');
     if (payload.actor === pending.actor || payload.session === pending.session || !payload.isolationEvidence)
       fail('Review requires a distinct actor and session and isolation evidence');
-    if (payload.authority?.method === 'harness-agent' && pending.harnessExecution &&
-        pending.harnessExecution === payload.harnessExecution)
+    if (owner?.kind === 'agent' &&
+        payload.harnessExecution?.some(id => [pending.harnessExecution].flat().includes(id)))
       fail('Review requires a different harness execution from the author');
     if (n.review.decisionType) checkSupervisor(c, n, payload, pending.attempt, false, owner);
     checkDomain({ ...c, node: n, action: 'review', payload });

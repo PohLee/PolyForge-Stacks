@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
 
@@ -136,28 +136,6 @@ function context() {
 
 const harness = process.argv[2];
 
-// Consume the previous turn's offers together. Concurrent submissions for the next turn
-// can start a new file as soon as the rename succeeds.
-function takeChatOffers(chat) {
-  if (!chat) return [];
-  const file = path.join(project, '.polyforge/local/confirmations/chats', chat);
-  if (!existsSync(file)) return [];
-  const taken = file + '.' + randomUUID();
-  try {
-    renameSync(file, taken);
-  } catch (error) {
-    if (error.code === 'ENOENT') return [];
-    throw error;
-  }
-  try {
-    const codes = readFileSync(taken, 'utf8').trimEnd().split('\n');
-    if (codes.some((code) => !/^[0-9a-f]{20}$/.test(code))) throw new Error('Invalid pending chat proposal');
-    return [...new Set(codes)];
-  } finally {
-    unlinkSync(taken);
-  }
-}
-
 // This module also runs as a standalone project hook. Keep its dependencies built in.
 export function readPendingConfirmation(project, code) {
   if (!/^[0-9a-f]{20}$/.test(code)) throw new Error('Invalid confirmation code');
@@ -193,14 +171,21 @@ function isPermissionError(error) {
 
 export function readConfirmation(state, digest) {
   const current = readRun(path.join(confirmationReceiptDirectory(state), digest));
+  if (state.confirmationStore !== 'project') return current;
   // An older hook restored by rollback still writes to the home directory.
-  if (current !== null || state.confirmationStore !== 'project') return current;
+  let legacy;
   try {
-    return readRun(path.join(legacyReceiptDirectory(), digest));
+    legacy = readRun(path.join(legacyReceiptDirectory(), digest));
   } catch (error) {
     if (!isPermissionError(error)) throw error;
-    return null;
+    const lock = JSON.parse(readRun(path.join(state.project, '.agents/polyforge/stack.lock.json')));
+    if (lock?.harnessConfirmations && !lock.projectConfirmationReceipts)
+      throw new Error('The active legacy hook uses the home confirmation store. Grant read access or reinstall the current hook.');
+    return current;
   }
+  if (current !== null && legacy !== null && current !== legacy)
+    throw new Error('Conflicting confirmation receipts. Request a fresh proposal before proceeding.');
+  return current ?? legacy;
 }
 
 export function recordConfirmation({ state, digest }, verdict) {
@@ -220,39 +205,20 @@ export function recordConfirmation({ state, digest }, verdict) {
 
 function runHook() {
   const input = JSON.parse(readFileSync(0, 'utf8'));
-  const session = input.session_id ?? input.sessionId;
-  const chat = typeof session === 'string' && session && createHash('sha256').update(harness + ':' + session).digest('hex');
   const event = input?.hook_event_name ?? (harness === 'copilot' && input?.sessionId
     ? (typeof input.prompt === 'string' ? 'UserPromptSubmit' : 'SessionStart') : null);
   if ((['codex', 'claude', 'copilot', 'opencode'].includes(harness) && event === 'UserPromptSubmit') ||
       (harness === 'gemini' && event === 'BeforeAgent')) {
     if (process.env.PAPERCLIP_RUN_ID || process.env.PAPERCLIP_TASK_ID || input.agent_id || input.agentId) return;
-    if (harness === 'codex' && chat) {
-      const sessions = path.join(project, '.polyforge/local/confirmations/sessions');
-      try {
-        mkdirSync(sessions, { recursive: true, mode: 0o700 });
-        writeFileSync(path.join(sessions, chat), '', { mode: 0o600 });
-      } catch (error) {
-        if (!isPermissionError(error)) throw error;
-      }
-    }
-    const offers = takeChatOffers(chat);
-    const text = typeof input.prompt === 'string' ? input.prompt.trim() : '';
-    const coded = /^polyforge (confirm|decline) ([0-9a-f]{20})$/.exec(text);
-    const short = text === '\u786e\u8ba4' ? 'confirm' : text === '\u62d2\u7edd' ? 'decline' : undefined;
-    if (!coded && (!short || !offers.length)) return;
-    if (short && offers.length > 1)
-      throw new Error('Multiple proposals were shown in this chat. Ask which one the user meant and present it again.');
-    const verdict = coded?.[1] ?? short;
-    const pending = readPendingConfirmation(project, coded?.[2] ?? offers[0]);
-    if (pending) recordConfirmation(pending, verdict);
+    const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
+    const coded = /^polyforge (confirm|decline) ([0-9a-f]{20})$/.exec(prompt);
+    if (!coded) return;
+    const pending = readPendingConfirmation(project, coded[2]);
+    if (pending) recordConfirmation(pending, coded[1]);
     return;
   }
   if (event !== 'SessionStart') return;
-  const replyHint = chat && !input.agent_id && !input.agentId && !process.env.PAPERCLIP_RUN_ID && !process.env.PAPERCLIP_TASK_ID
-    ? 'For personal PolyForge review and decide commands in this chat, pass --reply-context ' + chat + ' so the user can answer in chat.'
-    : '';
-  const additionalContext = [replyHint, context()].filter(Boolean).join('\n');
+  const additionalContext = context();
   if (additionalContext) {
     const output = harness === 'copilot' || harness === 'opencode'
       ? { additionalContext }

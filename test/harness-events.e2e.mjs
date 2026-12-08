@@ -149,8 +149,7 @@ test('Codex user messages confirm a keyless triage review and decision', async (
   const f = fixture(t, 'codex', false);
   f.env.CODEX_HOME = path.join(f.project, 'codex-home');
   mkdirSync(f.env.CODEX_HOME);
-  const initial = await codexPrompt(t, f, 'Review the triage proposal.', { persist: true });
-  const [, chat] = /--reply-context ([0-9a-f]{64})/.exec(initial.join('\n'));
+  await codexPrompt(t, f, 'Review the triage proposal.', { persist: true });
   const opts = submitAssessment(f);
   const nodeId = 'assess-request';
   f.write('review.json', { nodeId, session: 'independent-review', isolationEvidence: 'separate review session',
@@ -158,13 +157,13 @@ test('Codex user messages confirm a keyless triage review and decision', async (
   f.write('decision.json', { nodeId: 'triage-disposition', outcome: 'needs-info', rationale: 'Missing reproduction',
     evidence: ['triage_report', 'source_request'] });
   for (const [command, file] of [['review', 'review.json'], ['decide', 'decision.json']]) {
-    const submit = () => JSON.parse(f.polyforge(command, '--run', opts.runId, '--data', file, '--reply-context', chat));
+    const submit = () => JSON.parse(f.polyforge(command, '--run', opts.runId, '--data', file));
     const pending = submit();
     assert.equal(pending.status, 'awaiting-confirmation');
     const code = pending.confirm.split(' ').at(-1);
     const bytes = readFileSync(path.join(f.project, '.polyforge/local/confirmations', code + '.pending'));
     const digest = createHash('sha256').update(bytes).digest('hex');
-    await codexPrompt(t, f, pending.shortReplies.confirm, { persist: true, resume: true });
+    await codexPrompt(t, f, pending.confirm, { persist: true, resume: true });
     assert.equal(readFileSync(path.join(f.project, '.polyforge/local/confirmations/receipts', digest), 'utf8'), 'confirm');
     assert.ok(submit().revision > pending.revision);
   }

@@ -1066,6 +1066,7 @@ export async function main(args) {
     nativeHooks,
     hashes: b.hashes,
     harnessConfirmations: nativeHooks.length > 0,
+    projectConfirmationReceipts: true,
     managed,
     links: links.filter((l) => !l.remove),
     agentsBlockHash: agentBlock ? digest(agentBlock) : null,

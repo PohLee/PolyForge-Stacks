@@ -92,14 +92,18 @@ function fixture() {
 test('personal technical review and decision use the assigned roles and actual executions', (t) => {
   const previous = process.env.POLYFORGE_AUTHORITY;
   const previousThread = process.env.CODEX_THREAD_ID;
+  const previousT3Thread = process.env.T3CODE_THREAD_ID;
   const f = fixture();
   delete process.env.POLYFORGE_AUTHORITY;
   process.env.CODEX_THREAD_ID = 'test-author-thread';
+  process.env.T3CODE_THREAD_ID = 'test-author-t3-thread';
   t.after(() => {
     if (previous === undefined) delete process.env.POLYFORGE_AUTHORITY;
     else process.env.POLYFORGE_AUTHORITY = previous;
     if (previousThread === undefined) delete process.env.CODEX_THREAD_ID;
     else process.env.CODEX_THREAD_ID = previousThread;
+    if (previousT3Thread === undefined) delete process.env.T3CODE_THREAD_ID;
+    else process.env.T3CODE_THREAD_ID = previousT3Thread;
     rmSync(f.dir, { recursive: true, force: true });
   });
   f.graph.nodes[0].review = { decisionType: 'independent-review', supervisorRole: 'principal-engineer', maxSelfReviews: 2 };
@@ -119,6 +123,9 @@ test('personal technical review and decision use the assigned roles and actual e
   assert.throws(() => review(f.opts, { ...proposal, actor: 'author' }), /distinct actor/);
   assert.throws(() => review(f.opts, { ...proposal, session: 'a' }), /distinct actor/);
   assert.throws(() => review(f.opts, proposal), /different harness execution/);
+  delete process.env.CODEX_THREAD_ID;
+  assert.throws(() => review(f.opts, proposal), /different harness execution/);
+  process.env.T3CODE_THREAD_ID = 'test-reviewer-t3-thread';
   process.env.CODEX_THREAD_ID = 'test-reviewer-thread';
   assert.throws(() => review(f.opts, { ...proposal, evidence: [] }), /review-report/);
   review(f.opts, proposal);
