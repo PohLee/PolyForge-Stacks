@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hash = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const freshTemp = (prefix) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -203,7 +203,10 @@ function nativeHookFixture(t, alternateCase = false) {
   cli('init', '--scope', 'project', '--stacks', 'adlc', '--hooks');
   const startRun = (runId) => cli('start', '--stack', 'adlc', '--graph', 'request-triage', '--mode', 'manual',
     '--inputs', inputs, '--run', runId);
-  const hook = (explicit) => invoke([path.join(alias, '.agents/polyforge/harness-hook.mjs'), 'codex'], {
+  const hook = (explicit, preload) => invoke([
+    ...(preload ? ['--import', pathToFileURL(preload).href] : []),
+    path.join(alias, '.agents/polyforge/harness-hook.mjs'), 'codex',
+  ], {
     env: explicit ? { ...env, POLYFORGE_RUN_ID: explicit } : env,
     input: JSON.stringify({ hook_event_name: 'SessionStart' }),
   });
@@ -240,6 +243,44 @@ test('automatic native hook discovery reports damaged checkpoints and still insp
   fs.unlinkSync(path.join(directory, 'other-run.json'));
   assert.match(context(), /Skipped PolyForge runs.*missing-release/);
   assert.doesNotMatch(context(), /Local run /);
+});
+
+test('automatic native hook discovery reports a missing project lock', (t) => {
+  const { project, startRun, hook } = nativeHookFixture(t);
+  startRun('active-run');
+  fs.unlinkSync(path.join(project, '.agents/polyforge/stack.lock.json'));
+  const result = hook();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /PolyForge harness hook:.*stack\.lock\.json/);
+});
+
+test('native hook discovery shares its deadline across candidate inspections', (t) => {
+  const { project, startRun, hook } = nativeHookFixture(t);
+  for (const run of ['first', 'second', 'third']) startRun(run);
+  const preload = path.join(project, 'slow-inspection.mjs');
+  const calls = path.join(project, 'calls.jsonl');
+  fs.writeFileSync(preload, `
+    import childProcess from 'node:child_process';
+    import { appendFileSync } from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    let elapsed = 0;
+    Object.defineProperty(performance, 'now', { value: () => elapsed });
+    childProcess.spawnSync = (_node, args, { timeout }) => {
+      appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ runId: args[3], timeout }) + '\\n');
+      elapsed += timeout;
+      return { status: null, error: Object.assign(new Error('Timed out'), { code: 'ETIMEDOUT' }) };
+    };
+    syncBuiltinESMExports();
+  `);
+  const result = hook(undefined, preload);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse), [
+    { runId: 'first', timeout: 8000 }, { runId: 'second', timeout: 4000 },
+  ]);
+  const { additionalContext } = JSON.parse(result.stdout).hookSpecificOutput;
+  assert.match(additionalContext, /could not be inspected: first, second/);
+  assert.match(additionalContext, /discovery timed out. Select a run explicitly/);
+  assert.doesNotMatch(additionalContext, /Local run /);
 });
 
 test('Windows native hook discovers and inspects a run through alternate project path casing',
