@@ -239,7 +239,7 @@ export {
   validateRequirementsHandoff, validateCompetitiveDiff, validateCompetitiveRoute, validateInvestmentCase,
   validateApprovalManifest, validateContractLock, validateContractIndexEntry, validateCompletionLedger,
   contractTypes, validateContractSlug, deriveContractSlug, contractIdFromDecision, contractFolderName,
-  parseContractFolder, validateContractPath, validateContractText,
+  parseContractFolder, validateContractPath, validateContractText, validateContractDocument,
   validateReviewFindings, validateVerificationManifest, judgeVerificationManifest, validateReturnRequest,
   contractPathFence, checkContractPathFence, adlcProjectConfigSchema, assessDeterministicRisk, metricDefinitions, validateSeatDeclaration,
   resolveSeatOrder, checkSeatConstraints

@@ -1,5 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
+import { isGitObjectId } from '../shared/adlc-creative-team/contracts/git-object-id.mjs';
+
+const isCommit = value => typeof value === 'string' && isGitObjectId(value.toLowerCase());
 
 export function verifyFrozenRedTests(project, red, proof, candidate) {
   if (!red || !proof || red.redCommit !== proof.redCommit || !isDeepStrictEqual(red.testPaths, proof.testPaths))
@@ -7,15 +10,18 @@ export function verifyFrozenRedTests(project, red, proof, candidate) {
   const { redCommit, testPaths } = red;
   const validPath = (file) => typeof file === 'string' &&
     file.split('/').every((part) => part && part !== '..' && part !== '.') && !/[\\:\x00-\x1f]/.test(file);
-  if (!/^[0-9a-f]{40}$/i.test(redCommit) || !Array.isArray(testPaths) || !testPaths.length ||
+  if (!isCommit(redCommit) || !Array.isArray(testPaths) || !testPaths.length ||
       !testPaths.every(validPath))
     throw new Error('Invalid frozen red test paths or commit');
-  if (candidate && !/^[0-9a-f]{40}$/i.test(candidate.headSha ?? ''))
-    throw new Error('Frozen red tests require the exact PR head commit');
-
   const git = (...args) => spawnSync('git', ['--no-replace-objects', '--literal-pathspecs', ...args], {
     cwd: project, encoding: 'utf8', windowsHide: true, timeout: 10000,
   });
+  const format = git('rev-parse', '--show-object-format').stdout?.trim();
+  const length = format === 'sha256' ? 64 : format === 'sha1' ? 40 : 0;
+  if (redCommit.length !== length) throw new Error('Invalid frozen red test paths or commit');
+  if (candidate && (!isCommit(candidate.headSha) || candidate.headSha.length !== length))
+    throw new Error('Frozen red tests require the exact PR head commit');
+
   const tracked = git('ls-tree', '-r', '-z', `${redCommit}^{commit}`, '--', ...testPaths);
   if (tracked.status !== 0) throw new Error('Cannot verify frozen red test files at the recorded commit');
   const regularFiles = new Set();

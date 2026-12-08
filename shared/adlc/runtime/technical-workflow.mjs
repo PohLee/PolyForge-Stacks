@@ -1,11 +1,11 @@
 import { validateContractPins } from '../../adlc-creative-team/contracts/contract-pins.mjs';
+import { isGitObjectId as sha } from '../../adlc-creative-team/contracts/git-object-id.mjs';
 import { retrospectiveSources } from '../target-technical-graphs.mjs';
 import {
   assessDeterministicRisk, judgeVerificationManifest, validateCompletionLedger, validateReturnRequest,
   validateReviewFindings, validateVerificationManifest
 } from '../product-method-contracts.mjs';
 
-const sha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
 const nonempty = value => typeof value === 'string' && Boolean(value.trim());
 const dimensions = ['security', 'performance', 'logic', 'data-migration', 'tests', 'api-maintainability'];
 const blocking = ['interrogate', 'deep-review', 'edge-cases', 'security-review'];

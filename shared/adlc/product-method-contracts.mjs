@@ -308,15 +308,25 @@ export function validateContractPath(path) {
   return path;
 }
 
-export function validateContractText(bytes) {
-  let text;
+function decodeContractText(bytes) {
   try {
     if (bytes === undefined) throw new TypeError('Expected bytes');
-    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch (cause) {
     throw new Error('Invalid UTF-8 contract text', { cause });
   }
+}
+
+export function validateContractText(bytes) {
+  const text = decodeContractText(bytes);
   if (nonLatinLetter.test(text)) throw new Error('Contract text contains a non-Latin letter');
+  return bytes;
+}
+
+export function validateContractDocument(path, bytes) {
+  validateContractPath(path);
+  if (/(^|\/)prd\.md$/i.test(path)) return validateContractText(bytes);
+  decodeContractText(bytes);
   return bytes;
 }
 
