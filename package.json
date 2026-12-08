@@ -19,6 +19,7 @@
   "exports": {
     ".": "./index.mjs",
     "./adlc": "./shared/adlc/index.mjs",
+    "./memory": "./shared/adlc/adapters/memory/index.mjs",
     "./adlc-creative": "./shared/adlc-creative-team/index.mjs"
   },
   "bin": {
@@ -44,6 +45,7 @@
     "shared/adlc/roles",
     "shared/adlc/skills",
     "shared/adlc/runtime",
+    "shared/adlc/adapters",
     "shared/adlc/templates",
     "shared/adlc/policies",
     "shared/adlc-creative-team",

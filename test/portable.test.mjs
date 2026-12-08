@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { lookupCodeMemory } from '@polyforge/stacks/memory';
 import { packs } from '../index.mjs';
 import { hash, mapping, read, validate } from '../scripts/contract.mjs';
 import { render, verify } from '../scripts/portable.mjs';
@@ -9,6 +10,45 @@ import { independentModels, selectReviewTeam } from '../shared/adlc/review-diver
 const { files, lock } = render();
 const approved = JSON.parse(read('shared/definitions.lock.json'));
 const path = 'adlc/workflows/request-triage@0.2.2.md';
+
+test('engineering methods publish the applicable memory adapters on both hosts', () => {
+  const adlc = packs.find(pack => pack.id === 'adlc');
+  for (const id of ['technical-design-review', 'engineering-delivery']) {
+    const method = adlc.skills[id].content;
+    assert.ok(files.get('adlc/skills/' + id + '.md').includes(method));
+    assert.match(method, /codebase-memory-mcp/);
+    assert.match(method, /trace_path/);
+    assert.equal(method.includes('detect_changes'), id === 'engineering-delivery');
+  }
+});
+
+test('optional memory queries use the connected project and fall back for uncovered work', async () => {
+  const calls = [];
+  const response = { content: [{ type: 'text', text: 'caller' }] };
+  const request = { worktree: '/repo', operation: 'callers', symbol: 'module.fn' };
+  const binding = {
+    worktree: '/repo', adapter: 'codebase-memory-mcp', project: 'worktree-index', fresh: true,
+    tools: ['trace_path', 'detect_changes'],
+    async callTool(call) { calls.push(call); return response; },
+  };
+  assert.equal(await lookupCodeMemory(request), null);
+  for (const change of [{ worktree: '/other' }, { fresh: false }, { tools: [] }, { project: '' },
+    { adapter: 'unknown' }]) {
+    assert.equal(await lookupCodeMemory(request, [{ ...binding, ...change }]), null);
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(await lookupCodeMemory(request, [binding]), response);
+  assert.deepEqual(calls[0], { name: 'trace_path', arguments: { project: 'worktree-index',
+    function_name: 'module.fn', direction: 'inbound', depth: 1, include_tests: true, limit: 20,
+    max_output_tokens: 1200 } });
+  const disconnected = { ...binding, async callTool() { throw new Error('disconnected'); } };
+  const failed = { ...binding, async callTool() { return { isError: true }; } };
+  assert.equal(await lookupCodeMemory(request, [disconnected, failed]), null);
+  assert.equal(await lookupCodeMemory({ worktree: '/repo', operation: 'changeImpact' },
+    [failed, binding]), response);
+  assert.equal(calls.at(-1).name, 'detect_changes');
+  assert.equal(calls.at(-1).arguments.project, binding.project);
+});
 
 test('both projections match the reviewed definitions without importing Core', () => {
   assert.deepEqual(packs.map(p => [p.id,p.version]), [['adlc','1.0.0'],['creative-team','1.0.0']]);

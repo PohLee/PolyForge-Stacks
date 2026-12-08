@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import { mapping, read, root } from './contract.mjs';
 
@@ -56,11 +56,12 @@ export function distribution(portable) {
   const digest = (data) => createHash('sha256').update(data).digest('hex');
   const hashes = Object.fromEntries(common.map((path) => [path, digest(bytes(path))]));
   const stacks = {};
-  for (const [packId, { stack }] of Object.entries(mapping)) {
+  for (const [packId, { stack, directory }] of Object.entries(mapping)) {
     const definition = JSON.parse(portable.get(stack + '/definition.json'));
     const files = { ...hashes };
-    if (packId === 'creative-team') {
-      for (const path of tree('shared/adlc-creative-team/adapters')) files[path] = digest(bytes(path));
+    const adapterDir = 'shared/' + directory + '/adapters';
+    if (existsSync(new URL(adapterDir, root))) {
+      for (const path of tree(adapterDir)) files[path] = digest(bytes(path));
     }
     for (const [path, content] of portable)
       if (path.startsWith(stack + '/')) files['dist/portable/' + path] = digest(content);

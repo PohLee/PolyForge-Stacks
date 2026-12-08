@@ -11,6 +11,7 @@ import { designAssuranceGraphs } from './design-assurance-graphs.mjs';
 import { workflowCompositionGraphs } from './workflow-composition-graphs.mjs';
 import { roleCatalog } from './roles/catalog.mjs';
 import { skillCatalog } from './skills/catalog.mjs';
+import { memoryInstructions } from './adapters/memory/index.mjs';
 export { selectReviewTeam } from './review-diversity.mjs';
 export { createAdlcHostApi } from './runtime/host-api.mjs';
 
@@ -52,7 +53,12 @@ if (skillIds.length !== Object.keys(skillCatalog).length || skillIds.some(id => 
 }
 const skills = Object.fromEntries(skillIds.map(id => {
   const source = id === 'temporary-agent-snapshot' ? '../../docs/temporary-agent-snapshot.md' : `skills/${id}.md`;
-  const content = readText(resolve(root, source));
+  const memoryOperations = {
+    'technical-design-review': ['callers'],
+    'engineering-delivery': ['callers', 'changeImpact'],
+  }[id];
+  const content = readText(resolve(root, source)) +
+    (memoryOperations ? '\n' + memoryInstructions(memoryOperations) : '');
   return [id, { id, source, content, digest: digest(content), ...skillCatalog[id] }];
 }));
 
