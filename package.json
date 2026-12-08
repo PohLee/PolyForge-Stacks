@@ -14,7 +14,8 @@
     "test": "node --test test/*.test.mjs shared/adlc-creative-team/tests/*.test.mjs shared/adlc-creative-team/tests/skills/*.test.mjs shared/adlc-creative-team/tests/source/*.test.mjs",
     "snapshot": "node scripts/build.mjs --snapshot",
     "prepack": "node scripts/build.mjs && node scripts/check-language.mjs",
-    "test:archive": "node scripts/test-archive.mjs"
+    "test:archive": "node scripts/test-archive.mjs",
+    "test:harness-events": "node --test test/harness-events.e2e.mjs"
   },
   "exports": {
     ".": "./index.mjs",

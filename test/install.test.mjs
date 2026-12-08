@@ -11,7 +11,8 @@ const hash = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const freshTemp = (prefix) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 function fixture(version = 'one') {
   const dir = freshTemp('polyforge-install-');
-  const launcher = ['bin/polyforge.mjs', 'install/installer.mjs', 'runtime/run-id.mjs'];
+  const launcher = ['bin/polyforge.mjs', 'install/installer.mjs', 'install/hook-registration.mjs', 'install/harness-hook.mjs',
+    'runtime/run-id.mjs', 'runtime/harness-context.mjs'];
   for (const f of launcher) {
     fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
     fs.copyFileSync(path.join(root, f), path.join(dir, f));
@@ -46,6 +47,44 @@ function run(pkg, project, ...args) {
     cwd: project,
   });
 }
+test('the public hook defers to Paperclip before looking for a local installation', (t) => {
+  const project = freshTemp('polyforge-host-hook-');
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const result = spawnSync(process.execPath, [path.join(root, 'bin/polyforge.mjs'), 'hook', '--run', 'assigned'], {
+    cwd: project, encoding: 'utf8', env: { ...process.env, PAPERCLIP_RUN_ID: 'assigned' },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { action: 'host', dispatch: false });
+});
+test('project hooks preserve other client settings and unregister across rollback', (t) => {
+  const pkg = fixture(), project = freshTemp('polyforge-native-hooks-');
+  t.after(() => { fs.rmSync(project, { recursive: true, force: true }); fs.rmSync(pkg, { recursive: true, force: true }); });
+  const file = path.join(project, '.claude/settings.json');
+  const existing = { permissions: { defaultMode: 'plan' }, hooks: {
+    SessionStart: [{ matcher: 'resume', hooks: [{ type: 'command', command: 'other-hook' }] }],
+  } };
+  fs.mkdirSync(path.dirname(file));
+  fs.writeFileSync(file, JSON.stringify(existing));
+  const invoke = (...args) => {
+    const result = run(pkg, project, ...args, '--scope', 'project');
+    assert.equal(result.status, 0, result.stderr);
+  };
+  invoke('init', '--stacks', 'adlc', '--harnesses', 'codex,claude,gemini,copilot,opencode');
+  invoke('update', '--hooks');
+  const settings = JSON.parse(fs.readFileSync(file));
+  assert.deepEqual(settings.permissions, existing.permissions);
+  assert.deepEqual(settings.hooks.SessionStart[0], existing.hooks.SessionStart[0]);
+  assert.equal(settings.hooks.SessionStart.length, 2);
+  assert.ok(fs.existsSync(path.join(project, '.codex/hooks.json')));
+  assert.ok(fs.existsSync(path.join(project, '.gemini/settings.json')));
+  assert.ok(fs.existsSync(path.join(project, '.github/hooks/polyforge.json')));
+  assert.ok(fs.existsSync(path.join(project, '.opencode/plugins/polyforge.js')));
+  invoke('update', '--hooks');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), settings);
+  invoke('update', '--rollback');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), existing);
+  assert.equal(fs.existsSync(path.join(project, '.agents/polyforge/harness-hook.mjs')), false);
+});
 test('project install preserves existing content, checks integrity and routes runtime', () => {
   const pkg = fixture(),
     project = freshTemp('polyforge project ');

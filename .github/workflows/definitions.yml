@@ -19,3 +19,13 @@ jobs:
       - run: npm run test:portable
       - run: npm run test:archive
       - run: node scripts/sync-design-publication.mjs --check
+  native-harness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --global @anthropic-ai/claude-code@2.1.337 @openai/codex@0.174.0
+      - run: npm run build
+      - run: npm run test:harness-events

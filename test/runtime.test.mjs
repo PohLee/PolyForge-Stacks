@@ -1,13 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import {
   decisionSigningMessage,
   attestationSigningMessage,
   start,
+  next,
+  hook,
   status,
   submit,
   review,
@@ -83,10 +86,78 @@ function fixture() {
   const opts = { project, releaseRoot: release, runId: 'run' };
   return { dir, release, project, graph, definition, privateKey, opts };
 }
+
+test('next reads current project memory for the run feature before dispatch', () => {
+  const f = fixture();
+  try {
+    const writeNote = (relative, content) => {
+      const file = path.join(f.project, relative);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, content);
+    };
+    const decision = 'knowledge/intents/orders/decision.md';
+    const contract = 'knowledge/contracts/2026/11/26112607_feat-orders_PRC-687256771405/product/acceptance.feature';
+    writeNote(decision, 'ORD-12 v2');
+    writeNote(contract, 'Feature: Approved checkout behavior');
+    writeNote('knowledge/intents/orders-admin/decision.md', 'Separate orders task');
+    writeNote('knowledge/intents/billing/decision.md', 'Billing baseline');
+    writeNote('knowledge/intents/README.md', 'Shared project guidance');
+    const sibling = path.join(f.dir, 'sibling-project');
+    mkdirSync(sibling);
+    writeFileSync(path.join(sibling, 'other-project.md'), 'Other project baseline');
+    symlinkSync(sibling, path.join(f.project, 'knowledge/intents/orders/linked-project'), 'junction');
+
+    const run = { ...f.opts, stack: 'example', graphId: 'sample', mode: 'manual' };
+    start({ ...run, inputs: { workflowInput: { feature: 'Orders' } } });
+    assert.equal(status(f.opts).projectMemory, undefined);
+    const checkpoint = status(f.opts);
+    const memory = next(f.opts).projectMemory;
+    assert.equal(memory.feature, 'Orders');
+    assert.deepEqual(memory.sources.map((source) => source.path), [decision, contract, 'knowledge/intents/README.md']);
+    assert.deepEqual(memory.sources[0], {
+      path: decision,
+      content: 'ORD-12 v2',
+      digest: `sha256:${createHash('sha256').update('ORD-12 v2').digest('hex')}`,
+      truncated: false,
+    });
+    assert.equal(memory.incomplete, false);
+
+    writeNote(decision, 'ORD-12 v3');
+    const updated = next(f.opts).projectMemory.sources[0];
+    assert.equal(updated.content, 'ORD-12 v3');
+    assert.notEqual(updated.digest, memory.sources[0].digest);
+    assert.deepEqual(status(f.opts), checkpoint);
+
+    const unscoped = { ...run, runId: 'unscoped' };
+    start(unscoped);
+    assert.deepEqual(next(unscoped).projectMemory.sources.map((source) => source.path), ['knowledge/intents/README.md']);
+  } finally {
+    rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test('next marks bounded memory excerpts without giving them a full-file digest', () => {
+  const f = fixture();
+  try {
+    const dir = path.join(f.project, 'knowledge/contract');
+    const character = '\u754c';
+    mkdirSync(dir, { recursive: true });
+    for (let i = 0; i < 5; i++) writeFileSync(path.join(dir, `note-${i}.md`), character.repeat(2000));
+    start({ ...f.opts, stack: 'example', graphId: 'sample', mode: 'manual' });
+    const memory = next(f.opts).projectMemory;
+    assert.equal(memory.incomplete, true);
+    assert.equal(memory.sources.length, 4);
+    assert(memory.sources.every((source) => source.truncated && source.digest === null && source.content === character.repeat(1365)));
+  } finally {
+    rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
 test('durable task, independent review, signed decision, and freeze', async () => {
   const f = fixture();
   try {
     start({ ...f.opts, stack: 'example', graphId: 'sample', mode: 'manual', inputs: {} });
+    assert.deepEqual(hook(f.opts).routes, [{ nodeId: 'work', action: 'dispatch' }]);
     const task = {
       nodeId: 'work',
       actor: 'author',
@@ -94,6 +165,7 @@ test('durable task, independent review, signed decision, and freeze', async () =
       artifacts: { result: { version: 'v1', value: { ok: true } } },
     };
     submit(f.opts, task);
+    assert.deepEqual(hook(f.opts).routes, [{ nodeId: 'work', action: 'review' }]);
     assert.throws(() => submit(f.opts, task), /awaiting review/);
     assert.throws(
       () =>
@@ -115,6 +187,7 @@ test('durable task, independent review, signed decision, and freeze', async () =
       rationale: 'ok',
       isolationEvidence: 'record',
     });
+    assert.deepEqual(hook(f.opts).routes, [{ nodeId: 'gate', action: 'wait-human' }]);
     const data = { nodeId: 'gate', actor: 'owner', outcome: 'accept', rationale: 'ok', evidence: ['result'] };
     assert.throws(() => decide(f.opts, data), /signature/);
     const state = status(f.opts);
@@ -225,7 +298,9 @@ test('child execution pins version, waits, then collects an approved terminal ou
       JSON.stringify(f.definition),
     );
     start({ ...f.opts, stack: 'example', graphId: 'parent', mode: 'manual', inputs: { x: 'v' } });
+    assert.deepEqual(hook(f.opts).routes, [{ nodeId: 'child', action: 'child-start' }]);
     const parent = startChild(f.opts, 'child');
+    assert.deepEqual(hook(f.opts).routes, [{ nodeId: 'child', action: 'inspect-child', childRunId: parent.children.child }]);
     assert.throws(() => collectChild(f.opts, 'child'), /terminal/);
     const child = { ...f.opts, runId: parent.children.child };
     submit(child, {
@@ -317,12 +392,18 @@ test('portable defect evidence is derived from a signed observation of the submi
     ] };
   writeFileSync(path.join(f.release, 'dist', 'portable', 'example', 'definition.json'),
     JSON.stringify({ ...f.definition, id: 'adlc', graphs: [graph] }));
-  const redCommit = 'a'.repeat(40), headSha = 'b'.repeat(40);
+  const git = (...args) => execFileSync('git', args, { cwd: f.project, encoding: 'utf8' }).trim();
+  git('init', '--quiet');
+  git('config', '--local', 'core.autocrlf', 'false');
+  writeFileSync(path.join(f.project, 'export.test.js'), 'throw new Error("red");\n');
+  git('add', '--', 'export.test.js');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Record red test');
+  const redCommit = git('rev-parse', 'HEAD'), headSha = 'b'.repeat(40);
   const checkName = 'defect', testPaths = ['export.test.js'], bddId = 'AC-26';
   const report = { acceptanceId: bddId, caseId: 'export.large', assertion: 'all rows exported', executed: true, checkName };
   const makeTask = (nodeId, kind, value) => ({ nodeId, actor: 'developer', session: nodeId,
     artifacts: { [kind]: { version: 'v1', value } } });
-  for (const scenario of ['regular', 'signed', 'changed-test', 'different-case', 'oversize-id', 'other-role']) {
+  for (const scenario of ['regular', 'signed', 'changed-test', 'edited-checkout', 'different-case', 'oversize-id', 'other-role']) {
     trust.keys.at(-1).roles = scenario === 'other-role' ? ['other'] : ['evidence-attestor'];
     writeFileSync(trustPath, JSON.stringify(trust));
     const opts = { ...f.opts, runId: scenario };
@@ -331,7 +412,18 @@ test('portable defect evidence is derived from a signed observation of the submi
     const paths = scenario === 'changed-test' ? { testPaths: ['other.js'], changedPaths: testPaths }
       : { testPaths, changedPaths: ['export.js'] };
     const ids = scenario === 'oversize-id' ? { bddId: 'a'.repeat(513), defectAcceptanceId: bddId } : { bddId };
-    submit(opts, makeTask('fix-defect', 'defect_fix_proof', { redCommit, ...ids, ...paths }));
+    const fix = makeTask('fix-defect', 'defect_fix_proof', { redCommit, ...ids, ...paths });
+    if (scenario === 'changed-test') {
+      assert.throws(() => submit(opts, fix), /recorded red test/);
+      continue;
+    }
+    if (scenario === 'edited-checkout') {
+      writeFileSync(path.join(f.project, testPaths[0]), 'throw new Error("different red check");\n');
+      assert.throws(() => submit(opts, fix), /frozen red test/);
+      git('restore', '--', testPaths[0]);
+      continue;
+    }
+    submit(opts, fix);
     const data = makeTask('integrate-candidate', 'implementation_pr', { repository: 'team/app', pullNumber: 2, headSha });
     if (scenario !== 'regular') {
       data.attestation = { keyId: 'observer', claims: { defectCaseReports: {
@@ -362,6 +454,16 @@ test('portable defect evidence is derived from a signed observation of the submi
       }
     }
   }
+});
+
+test('frozen runs expose no instructions to the local dispatcher', async (t) => {
+  const f = fixture();
+  t.after(() => rmSync(f.dir, { recursive: true, force: true }));
+  start({ ...f.opts, stack: 'example', graphId: 'sample', mode: 'manual' });
+  await freezeForHandoff({ ...f.opts, transferId: 'transfer' });
+  assert.equal(hook(f.opts).action, 'frozen');
+  assert.deepEqual(hook(f.opts).routes, []);
+  assert.deepEqual(next(f.opts).instructions, []);
 });
 
 test('a Paperclip assignment cannot mutate an existing local run', (t) => {
