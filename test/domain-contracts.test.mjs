@@ -675,6 +675,10 @@ test('contract-receipt implementation validates a supplied triage handoff', () =
   assert.match(startFrom(source, grillRef).errors.join(), /exactly one current triage report/);
   assert.match(startFrom(source, [reportRef, grillRef]).errors.join(), /exactly one current triage report/);
   const assessment = source.nodeStates['assess-request'];
+  const withEnvelopeIdentity = { ...source, nodeStates: { ...source.nodeStates, 'assess-request': {
+    ...assessment, output: { brief: assessment.output.brief },
+  } } };
+  assert.equal(startFrom(withEnvelopeIdentity).ok, true);
   const olderRef = { id: reportRef.id, version: '0' };
   const stale = { ...source, nodeStates: { ...source.nodeStates, 'assess-request': {
     ...assessment, artifacts: [...assessment.artifacts, { ...olderRef, kind: 'triage_report' }],

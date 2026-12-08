@@ -4,7 +4,7 @@
   "runtime": {
     "cli.mjs": "a2e7919ff661301bf2a178b545b8e25e8bae6356ca3ae9c7920283875ebca807",
     "composition.mjs": "9733808856e70b587cecc70738956eae6bf25cc668e765967963dc038a382a2e",
-    "domain.mjs": "105b4f52aa11546446d3cff8fccdacf030865b822cc1f054b97967dfa054e4ad",
+    "domain.mjs": "c9aec1b6d513e75b39c60ac7a892bc260e4da4e1054beeb766bbad3fcd1fd938",
     "engine.mjs": "a2f0a4e69216a59c97a21a1102dcb7ce96752650c325fbbd4c08401ea5ab7218",
     "frozen-red-tests.mjs": "c29df7330e65c6bf25bdbc0bf35117dfe8499c90d976288ce808338b55b2d16c",
     "handoff.mjs": "7e3529763e85b1663ab6321b525b01119e00b28d61a79b31db3083b8ff4d49e6",

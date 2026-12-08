@@ -358,8 +358,12 @@ export function validateDomain({
           sourceIds.add(source.id);
           if (handoff) {
             const assessment = source.nodeStates['assess-request'];
-            if (assessment?.status !== 'completed' || !sameRef(assessment.output, handoff) ||
-                !assessment.artifacts?.some((item) => item?.kind === 'triage_report' && sameRef(item, handoff))) continue;
+            const reports = assessment?.artifacts?.filter((item) => item?.kind === 'triage_report');
+            const output = assessment?.output;
+            const outputId = output?.id ?? output?.artifactId;
+            if (assessment?.status !== 'completed' || reports?.length !== 1 || !sameRef(reports[0], handoff) ||
+                (outputId !== undefined && outputId !== handoff.artifactId) ||
+                (output?.version !== undefined && output.version !== handoff.version)) continue;
             matchingReports += 1;
           }
           snapshot.runs[source.id] = source;
