@@ -5,14 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hash = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const freshTemp = (prefix) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 function fixture(version = 'one') {
   const dir = freshTemp('polyforge-install-');
   const launcher = ['bin/polyforge.mjs', 'install/installer.mjs', 'install/hook-registration.mjs', 'install/harness-hook.mjs',
-    'runtime/run-id.mjs', 'runtime/harness-context.mjs'];
+    'runtime/run-id.mjs', 'runtime/harness-context.mjs', 'runtime/project-path.mjs'];
   for (const f of launcher) {
     fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
     fs.copyFileSync(path.join(root, f), path.join(dir, f));
@@ -137,6 +137,175 @@ test('update and rollback keep prior immutable releases', () => {
   assert.equal(r.status, 0, r.stderr);
   assert.equal(JSON.parse(fs.readFileSync(lockPath)).release, before.release);
 });
+
+for (const scenario of ['recorded block', 'legacy instruction', 'legacy line endings']) {
+  test(`rollback restores the prior AGENTS block with ${scenario}`, (t) => {
+    const first = fixture('one'), second = fixture('two'), project = freshTemp('polyforge-agents-rollback-');
+    t.after(() => [first, second, project].forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })));
+    const agents = path.join(project, 'AGENTS.md');
+    const lockPath = path.join(project, '.agents/polyforge/stack.lock.json');
+    const readLock = () => JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+    const writeLock = (lock) => fs.writeFileSync(lockPath, JSON.stringify(lock));
+    const invoke = (pkg, ...args) => {
+      const result = run(pkg, project, ...args, '--scope', 'project');
+      assert.equal(result.status, 0, result.stderr);
+    };
+    fs.writeFileSync(agents, '# Team notes\r\n');
+    invoke(first, 'init', '--stacks', 'adlc');
+    const activeText = fs.readFileSync(agents, 'utf8');
+    const markers = /<!-- polyforge:start -->[\s\S]*?<!-- polyforge:end -->/;
+    const priorBlock = scenario === 'legacy line endings' ? activeText.match(markers)[0].replaceAll('\r\n', '\n')
+      : ['<!-- polyforge:start -->',
+      'For PolyForge workflows read `.agents/polyforge/index.md` and the `polyforge` skill. Paperclip assignments execute only their assigned node; do not start a duplicate workflow.',
+      '<!-- polyforge:end -->'].join('\r\n');
+    const before = activeText.replace(markers, priorBlock);
+    fs.writeFileSync(agents, before);
+    const prior = readLock();
+    writeLock({ ...prior, agentsBlockHash: hash(priorBlock) });
+    invoke(second, 'update');
+    const after = readLock();
+    assert.equal(after.previous.agentsBlock, priorBlock);
+    if (scenario !== 'recorded block') {
+      delete after.previous.agentsBlock;
+      writeLock(after);
+    }
+    const suffix = '\r\n## Added after update\r\n';
+    const updated = fs.readFileSync(agents, 'utf8') + suffix;
+    fs.writeFileSync(agents, updated);
+    invoke(second, 'update', '--rollback', '--dry-run');
+    assert.equal(fs.readFileSync(agents, 'utf8'), updated);
+    invoke(second, 'update', '--rollback');
+    assert.equal(fs.readFileSync(agents, 'utf8'), before + suffix);
+    assert.equal(readLock().release, prior.release);
+    invoke(second, 'doctor');
+    invoke(second, 'update');
+    assert.equal(fs.readFileSync(agents, 'utf8'), updated);
+  });
+}
+
+function nativeHookFixture(t, alternateCase = false) {
+  const project = freshTemp('PolyForge-HookCase-');
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const alias = alternateCase ? path.join(path.dirname(project), path.basename(project).toLowerCase()) : project;
+  const env = { ...process.env, POLYFORGE_AUTHORITY: path.join(project, 'authority.json') };
+  for (const key of ['POLYFORGE_RUN_ID', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_TASK_ID']) delete env[key];
+  fs.writeFileSync(env.POLYFORGE_AUTHORITY, JSON.stringify({
+    project: alias, starter: { id: 'owner', roles: ['human-owner'], modes: ['manual'] }, keys: [],
+  }));
+  const inputs = path.join(project, 'input.json');
+  fs.writeFileSync(inputs, JSON.stringify({ source_request: { id: 'fixture', version: '1' } }));
+  const invoke = (args, extra = {}) => spawnSync(process.execPath, args, { cwd: alias, encoding: 'utf8', env, ...extra });
+  const decode = (result) => {
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const cli = (...args) => decode(invoke([path.join(root, 'bin/polyforge.mjs'), ...args, '--project', alias]));
+  cli('init', '--scope', 'project', '--stacks', 'adlc', '--hooks');
+  const startRun = (runId) => cli('start', '--stack', 'adlc', '--graph', 'request-triage', '--mode', 'manual',
+    '--inputs', inputs, '--run', runId);
+  const hook = (explicit, preload) => invoke([
+    ...(preload ? ['--import', pathToFileURL(preload).href] : []),
+    path.join(alias, '.agents/polyforge/harness-hook.mjs'), 'codex',
+  ], {
+    env: explicit ? { ...env, POLYFORGE_RUN_ID: explicit } : env,
+    input: JSON.stringify({ hook_event_name: 'SessionStart' }),
+  });
+  const context = (explicit) => decode(hook(explicit)).hookSpecificOutput.additionalContext;
+  return { project, alias, cli, startRun, hook, context };
+}
+
+test('automatic native hook discovery reports damaged checkpoints and still inspects valid runs', (t) => {
+  const { project, startRun, hook, context } = nativeHookFixture(t);
+  startRun('valid-run');
+  const directory = path.join(project, '.polyforge/local/runs');
+  fs.writeFileSync(path.join(directory, 'broken.json'), '{');
+  fs.writeFileSync(path.join(directory, 'empty.json'), 'null');
+  const valid = JSON.parse(fs.readFileSync(path.join(directory, 'valid-run.json'), 'utf8'));
+  fs.writeFileSync(path.join(directory, 'wrong-checksum.json'), JSON.stringify({ ...valid, runId: 'wrong-checksum' }));
+  const { checksum, ...saved } = valid;
+  const unavailable = { ...saved, runId: 'missing-release', releaseId: 'f'.repeat(64) };
+  fs.writeFileSync(path.join(directory, 'missing-release.json'), JSON.stringify({
+    ...unavailable, checksum: hash(JSON.stringify(unavailable)),
+  }));
+  const discovered = context();
+  assert.match(discovered, /Skipped PolyForge runs that could not be inspected: broken, empty, missing-release, wrong-checksum/);
+  assert.match(discovered, /Local run valid-run\./);
+  assert.deepEqual(JSON.parse(discovered.split('\n').at(-1)).routes, [{ nodeId: 'assess-request', action: 'dispatch' }]);
+  assert.doesNotMatch(context('valid-run'), /Skipped PolyForge runs/);
+  assert.equal(hook('broken').status, 1);
+  const missingRelease = hook('missing-release');
+  assert.equal(missingRelease.status, 1);
+  assert.match(missingRelease.stderr, /Pinned release unavailable/);
+
+  startRun('other-run');
+  assert.match(context(), /Multiple local PolyForge runs are active/);
+  fs.unlinkSync(path.join(directory, 'valid-run.json'));
+  fs.unlinkSync(path.join(directory, 'other-run.json'));
+  assert.match(context(), /Skipped PolyForge runs.*missing-release/);
+  assert.doesNotMatch(context(), /Local run /);
+});
+
+test('automatic native hook discovery reports a missing project lock', (t) => {
+  const { project, startRun, hook } = nativeHookFixture(t);
+  startRun('active-run');
+  fs.unlinkSync(path.join(project, '.agents/polyforge/stack.lock.json'));
+  const result = hook();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /PolyForge harness hook:.*stack\.lock\.json/);
+});
+
+test('native hook discovery shares its deadline across candidate inspections', (t) => {
+  const { project, startRun, hook } = nativeHookFixture(t);
+  for (const run of ['first', 'second', 'third']) startRun(run);
+  const preload = path.join(project, 'slow-inspection.mjs');
+  const calls = path.join(project, 'calls.jsonl');
+  fs.writeFileSync(preload, `
+    import childProcess from 'node:child_process';
+    import { appendFileSync } from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    let elapsed = 0;
+    Object.defineProperty(performance, 'now', { value: () => elapsed });
+    childProcess.spawnSync = (_node, args, { timeout }) => {
+      appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ runId: args[3], timeout }) + '\\n');
+      elapsed += timeout;
+      return { status: null, error: Object.assign(new Error('Timed out'), { code: 'ETIMEDOUT' }) };
+    };
+    syncBuiltinESMExports();
+  `);
+  const assertTimeout = () => {
+    fs.writeFileSync(calls, '');
+    const result = hook(undefined, preload);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse), [
+      { runId: 'first', timeout: 8000 }, { runId: 'second', timeout: 4000 },
+    ]);
+    const { additionalContext } = JSON.parse(result.stdout).hookSpecificOutput;
+    assert.match(additionalContext, /could not be inspected: first, second/);
+    assert.match(additionalContext, /discovery timed out. Select a run explicitly/);
+    assert.doesNotMatch(additionalContext, /Local run /);
+  };
+  assertTimeout();
+  fs.unlinkSync(path.join(project, '.polyforge/local/runs/third.json'));
+  assertTimeout();
+});
+
+test('Windows native hook discovers and inspects a run through alternate project path casing',
+  { skip: process.platform !== 'win32' }, (t) => {
+    const { project, alias, cli, startRun, context } = nativeHookFixture(t, true);
+    assert.notEqual(alias, project);
+    const runId = 'windows-hook';
+    assert.equal(startRun(runId).project, project);
+    assert.match(context(), /Local run windows-hook\./);
+    assert.match(context(runId), /Local run windows-hook\./);
+
+    const checkpoint = path.join(project, '.polyforge/local/runs', runId + '.json');
+    const { checksum, ...saved } = JSON.parse(fs.readFileSync(checkpoint, 'utf8'));
+    saved.project = alias;
+    fs.writeFileSync(checkpoint, JSON.stringify({ ...saved, checksum: hash(JSON.stringify(saved)) }));
+    assert.match(context(), /Local run windows-hook\./);
+    assert.equal(cli('status', '--run', runId).project, alias);
+  });
+
 test('foreign project skill blocks installation and bad package hashes fail', () => {
   const pkg = fixture(),
     project = freshTemp('polyforge-conflict-');

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { validateDomain } from '../runtime/domain.mjs';
 const check = ({
   graph = 'request-triage',
@@ -17,6 +18,17 @@ const check = ({
     payload,
   });
 const art = (value) => ({ value, version: '1' });
+
+test('bug triage routes only from the completed triage report', () => {
+  const state = { completed: { 'triage-bug': { attempt: 1 } }, artifacts: {
+    bug_triage: { ...art({ outcome: 'needs-info' }), nodeId: 'triage-bug', attempt: 1 },
+  } };
+  const args = { graph: 'bug-fast-lane', node: 'bug-triage-route', state };
+  assert.equal(check({ ...args, payload: { outcome: 'needs-info' } }).ok, true);
+  assert.match(check({ ...args, payload: { outcome: 'ready-for-agent' } }).errors.join(), /completed bug triage/);
+  assert.match(check({ ...args, state: { ...state, completed: {} },
+    payload: { outcome: 'needs-info' } }).errors.join(), /completed bug triage/);
+});
 test('technical and Creative gates honor the current assessment', () => {
   const spike = {
     graph: 'implementation', node: 'spike-route', state: { artifacts: { spike_plan: art({ required: true }) } },
@@ -52,6 +64,66 @@ test('technical and Creative gates honor the current assessment', () => {
   assert.match(check(accepted).errors.join(), /exact change context/);
   artifacts.minor_ui_evaluation.value = { ...evaluation, disposition: 'revision' };
   assert.match(check(accepted).errors.join(), /complete independent evaluation/);
+});
+
+function creativeDecisionFixture(graphId, nodeId) {
+  const definition = JSON.parse(readFileSync(new URL('../dist/portable/adlc-creative/definition.json', import.meta.url)));
+  const graph = definition.graphs.find((item) => item.id === graphId);
+  const state = { inputs: {}, completed: {}, artifacts: {}, artifactHistory: [], decisions: [] };
+  const save = (producer, name, value) => {
+    const record = { version: value.version, value, nodeId: producer, attempt: 1 };
+    state.artifacts[name] = record;
+    state.artifactHistory.push({ name, ...record });
+    state.completed[producer] = { attempt: 1 };
+  };
+  const invoke = (action, id, payload) => validateDomain({ definition, graph, state, action,
+    node: graph.nodes.find((item) => item.id === id), payload });
+  return { state, save, invoke, decide: (payload) => invoke('decide', nodeId, payload) };
+}
+
+test('portable product direction requires complete independent reviews of both wireframes', () => {
+  const { save, decide } = creativeDecisionFixture('product-design-discovery', 'promote-directions');
+  const a = { id: 'direction-a', version: '1' }, b = { id: 'direction-b', version: '1' };
+  save('wireframe-a', 'wireframe_a', a);
+  save('wireframe-b', 'wireframe_b', b);
+  const reviewed = { id: 'review', version: '1', directionRefs: [a, b], disposition: 'complete' };
+  save('design-norms-review', 'direction_norms_review', { ...reviewed, id: 'norms' });
+  save('requirement-fit-review', 'direction_fit_review', { ...reviewed, id: 'requirements' });
+  const record = (changes = {}) => save('blind-direction-evaluation', 'blind_direction_evaluation', {
+    ...reviewed, id: 'blind', ...changes,
+  });
+  record({ disposition: 'incomplete' });
+  assert.match(decide({ outcome: 'both' }).errors.join(), /three complete independent reviews/);
+  record({ directionRefs: [a, { ...b, version: 'old' }] });
+  assert.match(decide({ outcome: 'both' }).errors.join(), /both exact current wireframe references/);
+  record();
+  assert.deepEqual(decide({ outcome: 'both' }).errors, []);
+});
+
+test('portable prototype selection binds resolved evidence and the published finalist to the decision', () => {
+  const { state, save, decide, invoke } = creativeDecisionFixture('ui-prototype-experiment', 'select-final-ui');
+  const a = { id: 'finalist-a', version: '1' }, b = { id: 'finalist-b', version: '2' };
+  const candidateSetRef = { id: 'candidate-set', version: '1' };
+  state.inputs.uiCandidateSetRef = candidateSetRef;
+  save('pin-ui-shortlist', 'pinned_ui_finalists', { id: 'finalists', version: '1', candidateRefs: [a, b] });
+  state.completed['prototype-route'] = { outcome: 'prototype' };
+  const comparisonRef = { id: 'comparison', version: '1' };
+  const compare = (findings) => save('compare-prototypes', 'ui_prototype_comparison', { ...comparisonRef, findings });
+  const selection = { outcome: 'selected', supportingEvidence: { selected_candidate_version: { ref: a } } };
+  compare([{ status: 'open' }]);
+  assert.match(decide(selection).errors.join(), /prototype comparison with unresolved findings/);
+  compare([{ status: 'resolved' }]);
+  assert.match(decide({ outcome: 'selected' }).errors.join(), /bind one current pinned finalist/);
+  assert.deepEqual(decide(selection).errors, []);
+  const decision = { ...selection, id: 'choice', revision: 7, nodeId: 'select-final-ui', authorityVerified: true };
+  state.decisions.push(decision);
+  state.completed[decision.nodeId] = { outcome: decision.outcome };
+  const published = { id: 'selection', version: '1', selectedCandidateRef: a,
+    candidateSetRef, selectionEvidenceRef: comparisonRef, decisionRef: { id: decision.id, version: '7' } };
+  const publish = (candidate) => invoke('submit', 'freeze-ui-selection', { artifacts: { ui_design_selection: art(candidate) } });
+  assert.match(publish({ ...published, selectedCandidateRef: b }).errors.join(), /differs from the signed selection/);
+  assert.match(publish({ ...published, decisionRef: { ...published.decisionRef, version: '5' } }).errors.join(), /exact accepted decision record/);
+  assert.deepEqual(publish(published).errors, []);
 });
 
 test('current verification rejects compatibility proof for a superseded plan at the same head', () => {
@@ -570,6 +642,88 @@ test('implementation start accepts an exact publication pin only with signed loc
     false,
   );
 });
+
+test('contract-receipt implementation validates a supplied triage handoff', () => {
+  const definition = JSON.parse(readFileSync(new URL('../dist/portable/adlc/definition.json', import.meta.url)));
+  const graph = definition.graphs.find((item) => item.id === 'implementation' && item.version === '0.1.11');
+  const project = '/fixture-project';
+  const pins = [{ contractId: 'p', section: 'product', commit: 'a'.repeat(40) },
+    { contractId: 'p', section: 'technical', commit: 'b'.repeat(40) }];
+  const reportRef = { id: 'triage-report', version: '1' };
+  const input = { projectId: 'product', contract_pins: pins, contract_merge_receipt: {
+    contractId: 'p', section: 'technical', mergeCommitSha: pins[1].commit, supersedes: null,
+  } };
+  const publication = { currentContracts: true, publicationVerified: true };
+  const payload = { attestationVerified: true, attestorRoles: ['evidence-attestor'], verifiedClaims: publication };
+  const args = { definition, graph, node: null, action: 'start', state: { project, inputs: input }, payload };
+  assert.equal(validateDomain(args).ok, true);
+  const startFrom = (source, handoff = reportRef) => validateDomain({ ...args,
+    state: { project, inputs: { ...input, triage_handoff: handoff } }, payload: source
+      ? { ...payload, verifiedClaims: { ...publication, crossRunVerified: true, sourceRuns: [source] } } : payload,
+  });
+  assert.match(startFrom().errors.join(), /signed local source-run attestation/);
+  const grillRef = { id: 'grill-record', version: '1' };
+  const source = { id: 'triage-run', project, packId: 'adlc', status: 'completed', input: { projectId: 'product' },
+    graph: { id: 'request-triage', version: '0.2.2' }, nodeStates: {
+      'assess-request': { status: 'completed', artifacts: [
+        { ...reportRef, kind: 'triage_report' }, { ...grillRef, kind: 'grill_record' },
+      ], output: { ...reportRef, brief: { nextGraph: 'implementation' } } },
+      'triage-disposition': { outcome: 'ready' }, 'triage-ready': { status: 'completed' }, g1: { outcome: 'accept' },
+    },
+  };
+  assert.equal(startFrom(source).ok, true);
+  assert.match(startFrom(source, grillRef).errors.join(), /exactly one current triage report/);
+  assert.match(startFrom(source, [reportRef, grillRef]).errors.join(), /exactly one current triage report/);
+  const assessment = source.nodeStates['assess-request'];
+  const withEnvelopeIdentity = { ...source, nodeStates: { ...source.nodeStates, 'assess-request': {
+    ...assessment, output: { brief: assessment.output.brief },
+  } } };
+  assert.equal(startFrom(withEnvelopeIdentity).ok, true);
+  const olderRef = { id: reportRef.id, version: '0' };
+  const stale = { ...source, nodeStates: { ...source.nodeStates, 'assess-request': {
+    ...assessment, artifacts: [...assessment.artifacts, { ...olderRef, kind: 'triage_report' }],
+  } } };
+  assert.match(startFrom(stale, olderRef).errors.join(), /exactly one current triage report/);
+  assert.match(startFrom({ ...source, nodeStates: { ...source.nodeStates, g1: { outcome: 'hold' } } }).errors.join(),
+    /Triage handoff needs a ready report/);
+});
+
+for (const version of ['0.1.10', '0.1.11']) {
+  test(`portable verification ${version} binds G5 to completed independent security evidence`, () => {
+    const headSha = 'a'.repeat(40);
+    const pins = [{ contractId: 'p', section: 'product', commit: 'b'.repeat(40) }];
+    const record = (nodeId, value) => ({ ...art(value), nodeId, attempt: 1 });
+    const review = { status: 'completed', findings: [],
+      dimensions: ['security', 'performance', 'logic', 'data-migration', 'tests', 'api-maintainability'] };
+    const assessment = { conclusion: 'Reviewed', evidenceRefs: ['review-log'] };
+    const aggregate = { id: 'combined', version: '1', headSha,
+      reviews: Object.fromEntries(['interrogate', 'deep-review', 'edge-cases', 'security-review', 'council']
+        .map((kind) => [kind, review])), assessments: { standards: assessment, spec: assessment } };
+    const state = { inputs: { pr_head: { headSha }, contract_pins: pins }, completed: {
+      'security-review': { attempt: 1 }, 'review-head': { attempt: 1 },
+    }, artifacts: {
+      head_security_review: record('security-review', { id: 'security', version: '1', headSha, review }),
+      pr_reviews: record('review-head', aggregate),
+      modernize_report: record('modernize', { id: 'plan', version: '1', headSha, riskProbe: { applicable: false } }),
+      verification_manifest: record('verify-head', { checkoutSha: headSha, expectedScenarios: ['S1'], dimensions: [],
+        results: [{ scenarioId: 'S1', result: 'pass', dimensions: {}, evidenceRefs: ['receipt'] }] }),
+    } };
+    const args = { graph: { id: 'verification', version }, state };
+    const submit = () => validateDomain({ ...args, action: 'submit', node: { id: 'review-head' },
+      payload: { artifacts: { pr_reviews: art(aggregate) } } });
+    const decide = () => validateDomain({ ...args, action: 'decide', node: { id: 'g5' }, payload: {
+      outcome: 'accept', kind: 'human', attestationVerified: true, attestorRoles: ['evidence-attestor'], verifiedClaims: {
+        currentContracts: true, reviewIndependence: true, currentPull: true, headSha,
+        pullSnapshot: { headSha, upToDate: true, checksPassed: true, currentPins: pins, prPins: pins },
+      },
+    } });
+    assert.deepEqual(submit().errors, []);
+    assert.deepEqual(decide().errors, []);
+    state.artifacts.head_security_review.value.review = { status: 'not-run', findings: [] };
+    assert.match(submit().errors.join(), /preserve the independent security review/);
+    assert.match(decide().errors.join(), /preserve the independent security review/);
+  });
+}
 
 test('G3 design publication binds exact approved decision, audit, manifest and pins', async () => {
   const { createHash } = await import('node:crypto');

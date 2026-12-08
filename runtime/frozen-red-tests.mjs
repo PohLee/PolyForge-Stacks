@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
 
-export function verifyFrozenRedTests(project, red, proof) {
+export function verifyFrozenRedTests(project, red, proof, candidate) {
   if (!red || !proof || red.redCommit !== proof.redCommit || !isDeepStrictEqual(red.testPaths, proof.testPaths))
     throw new Error('Fix must preserve the recorded red test commit and paths');
   const { redCommit, testPaths } = red;
@@ -10,15 +10,25 @@ export function verifyFrozenRedTests(project, red, proof) {
   if (!/^[0-9a-f]{40}$/i.test(redCommit) || !Array.isArray(testPaths) || !testPaths.length ||
       !testPaths.every(validPath))
     throw new Error('Invalid frozen red test paths or commit');
+  if (candidate && !/^[0-9a-f]{40}$/i.test(candidate.headSha ?? ''))
+    throw new Error('Frozen red tests require the exact PR head commit');
 
-  const git = (...args) => spawnSync('git', ['--literal-pathspecs', ...args], {
+  const git = (...args) => spawnSync('git', ['--no-replace-objects', '--literal-pathspecs', ...args], {
     cwd: project, encoding: 'utf8', windowsHide: true, timeout: 10000,
   });
-  const tracked = git('ls-tree', '-r', '--name-only', '-z', `${redCommit}^{commit}`, '--', ...testPaths);
-  const trackedPaths = new Set(tracked.stdout?.split('\0'));
-  if (tracked.status !== 0 || testPaths.some((file) => !trackedPaths.has(file)))
-    throw new Error('Cannot verify frozen red test files at the recorded commit');
-  const diff = git('diff', '--quiet', '--no-ext-diff', '--no-textconv', redCommit, '--', ...testPaths);
-  if (diff.status === 1) throw new Error('The checkout changed a frozen red test file');
-  if (diff.status !== 0) throw new Error('Cannot verify frozen red test files in the checkout');
+  const tracked = git('ls-tree', '-r', '-z', `${redCommit}^{commit}`, '--', ...testPaths);
+  if (tracked.status !== 0) throw new Error('Cannot verify frozen red test files at the recorded commit');
+  const regularFiles = new Set();
+  for (const entry of tracked.stdout.split('\0')) {
+    const separator = entry.indexOf('\t');
+    if (/^100(?:644|755) blob /.test(entry.slice(0, separator))) regularFiles.add(entry.slice(separator + 1));
+  }
+  if (testPaths.some((file) => !regularFiles.has(file)))
+    throw new Error('Frozen red test paths must be tracked regular files at the recorded commit');
+  const revisions = [`${redCommit}^{commit}`];
+  if (candidate) revisions.push(`${candidate.headSha}^{commit}`);
+  const diff = git('diff', '--quiet', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', ...revisions, '--', ...testPaths);
+  const subject = candidate ? 'PR head' : 'checkout';
+  if (diff.status === 1) throw new Error(`The ${subject} changed a frozen red test file`);
+  if (diff.status !== 0) throw new Error(`Cannot verify frozen red test files at the ${subject}`);
 }

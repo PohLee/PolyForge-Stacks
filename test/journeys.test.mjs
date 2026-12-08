@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import * as engine from '../runtime/engine.mjs';
 import { exportTransfer, inspectTransfer } from '../runtime/handoff.mjs';
 import { selfReviewRounds, supervisorEvidence } from './review-evidence-fixture.mjs';
+import { createSelection } from '../shared/adlc-creative-team/adapters/concept-gallery/index.mjs';
 const art = (value) => ({ version: '1', value });
 function setup(t) {
   const project = realpathSync.native(mkdtempSync(join(tmpdir(), 'pf-real-')));
@@ -188,6 +189,48 @@ test('real Creative intake ends without design work', (t) => {
     'no-design-work',
   );
 });
+
+for (const disposition of ['incomplete', 'complete']) {
+  test(`portable web design enforces ${disposition} fidelity evidence`, (t) => {
+    const { opts, submit, decide } = setup(t);
+    const conceptRef = { id: 'concept', version: '1' };
+    const conceptSet = { id: 'set', version: '1', candidates: [{ ...conceptRef, image: { digest: 'a'.repeat(64) } }] };
+    const conceptSelection = createSelection({ set: conceptSet, candidateId: conceptRef.id, selectedBy: 'owner' });
+    engine.start({ ...opts, stack: 'adlc-creative', graphId: 'concept-to-web-design', mode: 'manual', inputs: {
+      concept_set: conceptSet, concept_selection: conceptSelection, creative_brief: { objective: 'Explain plans' },
+    } });
+    const pageMapRef = { id: 'page-map', version: '1' };
+    const desktopRef = { id: 'desktop', version: '1' };
+    const mobileRef = { id: 'mobile', version: '1' };
+    const reviewRef = { id: 'fidelity', version: '1' };
+    submit('interpret-selection', { direction_contract: art({ id: 'direction', version: '1', conceptRef, invariants: ['Plan layout'] }) });
+    submit('map-page', { page_section_map: art({ ...pageMapRef, conceptRef, pages: ['Plans'] }) });
+    const design = { conceptRef, pageRef: pageMapRef, sections: ['Pricing'], source: 'design/plans' };
+    submit('desktop-design', { desktop_web_design: art({ ...desktopRef, ...design }) });
+    submit('mobile-design', { mobile_web_design: art({ ...mobileRef, ...design }) });
+    const report = { ...reviewRef, conceptRef, pageMapRef, desktopRef, mobileRef, disposition, findings: [],
+      reviewerExecutionId: 'work-fidelity-review', subjectAuthorExecutionIds: ['work-desktop-design', 'work-mobile-design'] };
+    const submitReview = (candidate) => submit('fidelity-review', { web_design_review: art(candidate) },
+      { isolationEvidence: 'Separate reviewer session' });
+    assert.throws(() => submitReview({ ...report, desktopRef: { id: 'previous-desktop', version: '1' } }), /exact desktopRef version/);
+    submitReview(report);
+    const [{ rules }] = engine.next(opts).instructions;
+    const evidence = rules.flatMap((rule) => rule.requiredEvidence);
+    const supportingEvidence = Object.fromEntries(evidence.map((kind) => [kind, { ref: 'review-log' }]));
+    const gate = (outcome) => decide('web-design-disposition', outcome, evidence, supportingEvidence);
+    if (disposition === 'incomplete') {
+      assert.throws(() => gate('ready'), /matching review disposition evidence/);
+      assert.equal(gate('incomplete').ends[0].output, 'verification_incomplete');
+      return;
+    }
+    assert.deepEqual(gate('ready').active, ['publish-web-package']);
+    const webPackage = { id: 'package', version: '1', conceptRef, pageMapRef, desktopRef, mobileRef, reviewRef };
+    const publish = (candidate) => submit('publish-web-package', { web_design_package: art(candidate) });
+    assert.throws(() => publish({ ...webPackage, mobileRef: { ...mobileRef, version: 'old' } }), /exact mobileRef artifact/);
+    assert.equal(publish(webPackage).ends[0].output, 'web_design_package_ready');
+  });
+}
+
 test('legacy verification reaches acceptance with three independently approved reports', (t) => {
   const { opts, submit, review, decide } = setup(t);
   const candidateRefs = [{ artifactId: 'candidate', version: '1' }];

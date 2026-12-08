@@ -21,6 +21,7 @@ import { triageSummary, defectCaseReview } from '../shared/adlc/review-summaries
 import { isRunId } from './run-id.mjs';
 import { readProjectMemory } from './project-memory.mjs';
 import { hasPaperclipAssignment } from './harness-context.mjs';
+import { projectPath, sameProjectPath } from './project-path.mjs';
 import { verifyFrozenRedTests } from './frozen-red-tests.mjs';
 import { projectContractRun, validateDomain } from './domain.mjs';
 import { targetEntryVersion } from '../shared/adlc/product-method-contracts.mjs';
@@ -31,7 +32,7 @@ const hash = (data) => createHash('sha256').update(data).digest('hex');
 const fail = (message) => {
   throw new Error(message);
 };
-const root = (project) => path.resolve(project || process.cwd());
+const root = (project) => projectPath(project || process.cwd());
 const runs = (project) => path.join(root(project), '.polyforge', 'local', 'runs');
 const location = (project, runId) => {
   if (!isRunId(runId)) fail('Invalid run ID');
@@ -95,7 +96,7 @@ function checkpointState(project, runId) {
   const { checksum, ...body } = state;
   if (checksum !== hash(JSON.stringify(body)))
     fail('Checkpoint checksum mismatch. Restore a verified backup.');
-  if (state.schemaVersion !== 1 || state.runId !== runId || state.project !== p)
+  if (state.schemaVersion !== 1 || state.runId !== runId || !sameProjectPath(p, state.project))
     fail('Invalid checkpoint or project binding');
   return state;
 }
@@ -333,9 +334,12 @@ export function portableReviewSummary(state) {
       return { triageSummary: summary };
     }
   }
-  if (state.graphId === 'bug-fast-lane' && state.artifacts.implementation_pr) {
-    const review = state.assignments?.['integrate-candidate']?.defectCaseReview;
-    if (review) return { defectCaseReview: review };
+  if (state.graphId === 'bug-fast-lane') {
+    const pr = state.artifacts.implementation_pr;
+    const assignment = state.assignments?.['integrate-candidate'];
+    if (pr?.nodeId === 'integrate-candidate' && assignment?.defectCaseReview &&
+        (assignment.attempt ?? state.attempts?.['integrate-candidate']) === pr.attempt)
+      return { defectCaseReview: assignment.defectCaseReview };
   }
   return {};
 }
@@ -382,7 +386,7 @@ function nextRoute(state, node) {
   if (node.type === 'workflow') return { nodeId, action: 'child-start' };
   if (node.type === 'decision') {
     if (!node.rules.length) return { nodeId, action: 'wait-rule' };
-    const human = node.rules.some((rule) => rule.requiresHuman ||
+    const human = state.escalated?.[nodeId] === true || node.rules.some((rule) => rule.requiresHuman ||
       (rule.allowedKinds && !rule.allowedKinds.includes('agent')));
     return { nodeId, action: human ? 'wait-human' : 'decide' };
   }
@@ -403,6 +407,18 @@ export function hook(opts) {
   const routes = action === 'inspect' ? s.instructions.map((node) => nextRoute(s, node)) : [];
   return { action, dispatch: false, runId: s.runId, revision: s.revision, active: s.active, ends: s.ends, routes };
 }
+
+const nextTaskAttempt = (state, nodeId) => (state.attempts[nodeId] ?? 0) + 1;
+
+function retainLegacySubmissionAttestation(state, nodeId) {
+  const assignment = state.assignments?.[nodeId];
+  const attempt = assignment?.attempt ?? state.attempts[nodeId];
+  if (!assignment?.attestation || !attempt ||
+      state.submissionAttestations?.some((record) => record.nodeId === nodeId && record.attempt === attempt)) return;
+  // Older checkpoints saved the attestation but did not retain its signing bytes.
+  (state.submissionAttestations ??= []).push({ nodeId, attempt, attestation: assignment.attestation });
+}
+
 export function submit(opts, payload) {
   return mutation(opts, 'submit', (c) => {
     const n = current(c, payload.nodeId, 'task');
@@ -418,15 +434,23 @@ export function submit(opts, payload) {
       const a = payload.artifacts[key];
       if (!a || !a.version || a.value === undefined) fail(`Missing versioned artifact: ${key}`);
     }
-    if (c.state.packId === 'adlc' && c.graph.id === 'bug-fast-lane' && c.graph.version === '0.1.1' &&
-        n.id === 'fix-defect') {
+    const defectLane = c.state.packId === 'adlc' && c.graph.id === 'bug-fast-lane' && c.graph.version === '0.1.1';
+    if (defectLane && (n.id === 'fix-defect' || n.id === 'integrate-candidate')) {
       const red = c.state.artifacts.red_test_commit;
       if (red?.nodeId !== 'defect-red-check' || !c.state.completed['defect-red-check']) fail('Missing recorded red test');
-      verifyFrozenRedTests(c.state.project, red.value, payload.artifacts.defect_fix_proof?.value);
+      if (n.id === 'fix-defect') {
+        verifyFrozenRedTests(c.state.project, red.value, payload.artifacts.defect_fix_proof?.value);
+      } else {
+        const proof = c.state.artifacts.defect_fix_proof;
+        if (proof?.nodeId !== 'fix-defect' || !c.state.completed['fix-defect']) fail('Missing recorded defect fix proof');
+        verifyFrozenRedTests(c.state.project, red.value, proof.value,
+          { headSha: payload.artifacts.implementation_pr?.value?.headSha });
+      }
     }
+    const verified = verifiedAttestation(c.state, n, payload);
+    const observer = verified?.key;
     if (c.graph.hostAdmission?.reviewedNodeId === n.id) {
-      const key = verifiedAttestation(opts, payload);
-      if (!key?.roles.includes('evidence-attestor')) fail('Attested committed diff and checks required');
+      if (!observer?.roles.includes('evidence-attestor')) fail('Attested committed diff and checks required');
       const result = evaluateSubmission(
         c.state,
         Object.entries(payload.artifacts).map(([kind, a]) => ({ ...a, kind })),
@@ -435,7 +459,6 @@ export function submit(opts, payload) {
       if (result.outcome !== 'eligible') fail(result.reason);
       c.state.submissionInspection = { result, attestation: payload.attestation };
     }
-    const observer = verifiedAttestation(opts, payload);
     if (payload.attestation && !observer) fail('Invalid submission attestation');
     if (
       n.seat &&
@@ -463,22 +486,23 @@ export function submit(opts, payload) {
     if ((n.independentOf?.length || n.freshContextRequired || n.isolation) && !payload.isolationEvidence)
       fail('Record isolation evidence for this assignment');
     const seat = n.seat ? checkSeat(c, n, payload, trust(c.state.project)) : undefined;
+    const attempt = nextTaskAttempt(c.state, n.id);
+    retainLegacySubmissionAttestation(c.state, n.id);
     (c.state.assignments ??= {})[n.id] = {
+      attempt,
       actor: payload.actor,
       session: payload.session,
       isolationEvidence: payload.isolationEvidence,
       attestation: payload.attestation,
       seat,
     };
-    if (c.state.packId === 'adlc' && c.graph.id === 'bug-fast-lane' && c.graph.version === '0.1.1' &&
-        n.id === 'integrate-candidate' && observer?.roles.includes('evidence-attestor') &&
+    if (defectLane && n.id === 'integrate-candidate' && observer?.roles.includes('evidence-attestor') &&
         Object.hasOwn(payload.attestation.claims, 'defectCaseReports')) {
       c.state.assignments[n.id].defectCaseReview = defectCaseReview({
         pr: payload.artifacts.implementation_pr?.value, red: c.state.artifacts.red_test_commit?.value,
         proof: c.state.artifacts.defect_fix_proof?.value,
       }, payload.attestation.claims.defectCaseReports, 'local-attestor');
     }
-    const attempt = (c.state.attempts[n.id] || 0) + 1;
     c.state.attempts[n.id] = attempt;
     for (const [name, a] of Object.entries(payload.artifacts)) {
       if (
@@ -506,6 +530,9 @@ export function submit(opts, payload) {
       validateSelfReviews(payload.selfReviews, candidateRefs, n.review.maxSelfReviews ?? 5);
       (c.state.selfReviews ??= []).push({ nodeId: n.id, attempt, rounds: payload.selfReviews });
     }
+    if (verified) (c.state.submissionAttestations ??= []).push({
+      nodeId: n.id, attempt, attestation: payload.attestation, signedMessage: verified.signedMessage,
+    });
     event(c.state, 'submit', { nodeId: n.id, actor: payload.actor, session: payload.session, attempt });
     if (n.review)
       c.state.pendingReview = {
@@ -555,6 +582,7 @@ export function review(opts, payload) {
     else {
       if ((c.state.attempts[n.id] || 0) >= (n.review.maxSelfReviews || 0))
         fail('Review rework limit reached');
+      retainLegacySubmissionAttestation(c.state, n.id);
       for (const [key, a] of Object.entries(c.state.artifacts))
         if (a.nodeId === n.id) delete c.state.artifacts[key];
     }
@@ -662,6 +690,10 @@ export function decisionSigningMessage(opts, payload) {
 export function attestationSigningMessage(opts, payload) {
   const { state, graph } = readCheckpoint(opts);
   const node = current({ state, graph }, payload.nodeId);
+  return attestationBytes(state, node, payload);
+}
+
+function attestationBytes(state, node, payload) {
   const artifacts = Object.fromEntries(
     Object.entries(state.artifacts)
       .sort(([a], [b]) => a.localeCompare(b))
@@ -677,7 +709,7 @@ export function attestationSigningMessage(opts, payload) {
     graphId: state.graphId,
     graphVersion: state.graphVersion,
     nodeId: node.id,
-    attempt: state.attempts[node.id] || 1,
+    attempt: node.type === 'task' ? nextTaskAttempt(state, node.id) : state.attempts[node.id] || 1,
     revision: state.revision,
     outcome: payload.outcome,
     actor: payload.actor,
@@ -692,25 +724,26 @@ export function attestationSigningMessage(opts, payload) {
     claims: payload.attestation?.claims,
   });
 }
-function verifiedAttestation(opts, payload) {
+function verifiedAttestation(state, node, payload) {
   const a = payload.attestation;
   if (!a?.keyId || !a.signature || !a.claims || typeof a.claims !== 'object') return null;
   let config;
   try {
-    config = trust(opts.project);
+    config = trust(state.project);
   } catch {
     return null;
   }
   const key = config.keys?.find((k) => k.id === a.keyId && k.kind === 'attestor' && Array.isArray(k.roles));
   if (!key) return null;
   try {
+    const signedMessage = attestationBytes(state, node, payload);
     return verify(
       null,
-      Buffer.from(attestationSigningMessage(opts, payload)),
+      Buffer.from(signedMessage),
       key.publicKey,
       Buffer.from(a.signature, 'base64'),
     )
-      ? key
+      ? { key, signedMessage }
       : null;
   } catch {
     return null;
@@ -918,7 +951,7 @@ export function decide(opts, payload) {
     )
       fail('Signing key is not authorized by the decision rule');
     const verified = true;
-    const attestor = verifiedAttestation(opts, payload);
+    const attestor = verifiedAttestation(c.state, n, payload)?.key;
     if (payload.attestation && !attestor) fail('Invalid decision attestation');
     const checked = {
       ...payload,
@@ -944,6 +977,7 @@ export function decide(opts, payload) {
       c.state.active = c.state.active.filter((x) => !affected.has(x));
       c.state.active.push(n.reworkTarget);
       for (const id of affected) {
+        retainLegacySubmissionAttestation(c.state, id);
         delete c.state.completed[id];
         for (const field of ['assignments', 'children', 'escalated'])
           if (c.state[field]) delete c.state[field][id];

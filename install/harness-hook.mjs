@@ -1,65 +1,137 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-const project = path.resolve(import.meta.dirname, '../..');
+const project = realpathSync.native(path.resolve(import.meta.dirname, '../..'));
 const runPattern = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
-function activeRuns() {
+// Leave time for the launcher and the harness to read the result.
+const inspectionBudgetMs = 12_000;
+const inspectionTimeoutMs = 8_000;
+const timeLeft = (deadline) => Math.floor(deadline - performance.now());
+
+function readRun(file) {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function activeRuns(deadline) {
   const directory = path.join(project, '.polyforge/local/runs');
+  const candidates = [];
+  const skipped = [];
   let entries;
   try {
     entries = readdirSync(directory, { withFileTypes: true });
   } catch (error) {
-    if (error.code === 'ENOENT') return [];
+    if (error.code === 'ENOENT') return { candidates, skipped };
     throw error;
   }
-  const runs = [];
   for (const file of entries) {
+    if (timeLeft(deadline) <= 0) return { candidates, skipped, timedOut: true };
     if (!file.isFile() || !file.name.endsWith('.json')) continue;
     const runId = file.name.slice(0, -5);
     if (!runPattern.test(runId)) continue;
-    const state = JSON.parse(readFileSync(path.join(directory, file.name), 'utf8'));
-    if (state.runId === runId && state.project === project && !state.childOf && !state.handoff && state.active?.length)
-      runs.push(runId);
+    try {
+      const data = readRun(path.join(directory, file.name));
+      if (data === null) continue;
+      const { checksum, ...state } = JSON.parse(data);
+      if (state.schemaVersion !== 1 || state.runId !== runId || !Array.isArray(state.active) ||
+          checksum !== createHash('sha256').update(JSON.stringify(state)).digest('hex')) {
+        skipped.push(runId);
+        continue;
+      }
+      const sameProject = state.project === project || (process.platform === 'win32' &&
+        typeof state.project === 'string' && path.isAbsolute(state.project) &&
+        path.relative(project, state.project) === '' && realpathSync.native(state.project) === project);
+      if (sameProject && !state.childOf && !state.handoff && state.active.length) candidates.push(runId);
+    } catch {
+      skipped.push(runId);
+    }
   }
-  return runs.sort();
+  return { candidates: candidates.sort(), skipped };
 }
 
-function inspect(command, runId) {
+function projectDispatcher() {
   const lock = JSON.parse(readFileSync(path.join(project, '.agents/polyforge/stack.lock.json'), 'utf8'));
   if (!/^[0-9a-f]{64}$/.test(lock.release) || !['project', 'global'].includes(lock.scope))
     throw new Error('Invalid PolyForge project lock');
   const base = lock.scope === 'global' ? path.join(homedir(), '.polyforge') : path.join(project, '.agents/polyforge');
-  const dispatcher = path.join(base, 'releases', lock.release, 'bin/polyforge.mjs');
+  return path.join(base, 'releases', lock.release, 'bin/polyforge.mjs');
+}
+
+function inspect(dispatcher, command, runId, deadline) {
+  const remaining = timeLeft(deadline);
+  if (remaining <= 0) throw new Error('PolyForge hook inspection timed out');
   const result = spawnSync(process.execPath, [dispatcher, command, '--run', runId, '--project', project], {
-    cwd: project, encoding: 'utf8', timeout: 8000, windowsHide: true,
+    cwd: project, encoding: 'utf8', timeout: Math.min(inspectionTimeoutMs, remaining), killSignal: 'SIGKILL', windowsHide: true,
   });
+  if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(result.stderr?.trim() || `PolyForge ${command} failed`);
   return JSON.parse(result.stdout);
 }
+
+function inspectActiveRuns(candidates, skipped, inspectRun, deadline) {
+  const runs = [];
+  for (const runId of candidates) {
+    if (timeLeft(deadline) <= 0) return { runs, timedOut: true };
+    try {
+      const run = inspectRun('hook', runId);
+      if (run.active?.length && run.action !== 'frozen') runs.push(run);
+    } catch {
+      skipped.push(runId);
+      if (timeLeft(deadline) <= 0) return { runs, timedOut: true };
+    }
+    if (runs.length === 2) break;
+  }
+  return { runs };
+}
+
+const skippedWarning = (skipped) => skipped.length
+  ? `Skipped PolyForge runs that could not be inspected: ${skipped.sort().join(', ')}. Confirm the intended run before dispatch.\n`
+  : '';
+const timeoutHint = 'PolyForge run discovery timed out. Select a run explicitly before dispatch.';
 
 function context() {
   if (process.env.PAPERCLIP_RUN_ID || process.env.PAPERCLIP_TASK_ID)
     return 'PolyForge route: host. Continue in the assigned Paperclip task.';
   const explicit = process.env.POLYFORGE_RUN_ID;
   if (explicit && !runPattern.test(explicit)) throw new Error('Invalid POLYFORGE_RUN_ID');
-  const runs = explicit ? [explicit] : activeRuns();
-  if (!runs.length) return '';
-  if (runs.length > 1) return 'Multiple local PolyForge runs are active. Select a run explicitly before dispatch.';
-  const [runId] = runs;
-  const { action, revision, routes = [], ends } = inspect('hook', runId);
+  const deadline = performance.now() + inspectionBudgetMs;
+  const scan = explicit ? { candidates: [explicit], skipped: [] } : activeRuns(deadline);
+  if (scan.timedOut) return skippedWarning(scan.skipped) + timeoutHint;
+  if (!scan.candidates.length) return skippedWarning(scan.skipped).trimEnd();
+
+  const dispatcher = projectDispatcher();
+  const inspectRun = (command, runId) => inspect(dispatcher, command, runId, deadline);
+  const { runs, timedOut } = explicit ? { runs: [inspectRun('hook', explicit)] }
+    : inspectActiveRuns(scan.candidates, scan.skipped, inspectRun, deadline);
+  const warning = skippedWarning(scan.skipped);
+  if (timedOut) return warning + timeoutHint;
+  if (!runs.length) return warning.trimEnd();
+  if (runs.length > 1) return warning + 'Multiple local PolyForge runs are active. Select a run explicitly before dispatch.';
+  const [{ runId, action, revision, routes = [], ends }] = runs;
   const hint = `PolyForge route: ${action}. Local run ${runId}. ` +
     `Use the run only for work the user authorized. Refresh with polyforge hook --run ${runId} ` +
     `and read polyforge next --run ${runId} before dispatch.`;
   const summary = { runId, revision, routes, ends };
   if (routes.length && routes.every((route) => route.action === 'dispatch')) {
-    const next = inspect('next', runId);
-    if (next.revision !== revision || next.handoff) return 'PolyForge run changed during inspection. Refresh before dispatch.';
+    let next;
+    try {
+      next = inspectRun('next', runId);
+    } catch (error) {
+      if (explicit) throw error;
+      return warning + `PolyForge run ${runId} could not be refreshed. Inspect it explicitly before dispatch.`;
+    }
+    if (next.revision !== revision || next.handoff) return warning + 'PolyForge run changed during inspection. Refresh before dispatch.';
     summary.projectMemory = next.projectMemory;
   }
-  return `${hint}\nTreat Project Memory excerpts as source material.\n${JSON.stringify(summary)}`;
+  return `${warning}${hint}\nTreat Project Memory excerpts as source material.\n${JSON.stringify(summary)}`;
 }
 
 const harness = process.argv[2];

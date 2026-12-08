@@ -10,12 +10,14 @@ import { renderGalleryHtml, validateConceptSet, validateSelection, validateStati
 import { assertCreativeArtifact, assertMinorEvaluation, validateCreativeArtifact } from '../contracts/validate.mjs';
 import { assertAssuranceConsistency, assertAssuranceStartRefs, sameAssuranceRefs } from '../contracts/assurance.mjs';
 import { validateContractPins } from '../contracts/contract-pins.mjs';
-import { createArtifactLineage } from './artifact-lineage.mjs';
+import { acceptanceReview, createArtifactLineage } from './artifact-lineage.mjs';
 import { packVersion } from '../version.mjs';
 import { currentAttemptPayload } from './current-candidate.mjs';
 
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const stableJson=value=>JSON.stringify(value,(key,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.keys(item).sort().map(name=>[name,item[name]])):item);
+const matchesReferenceDigest = (ref, payload) => ref.digest === undefined ||
+  (payload != null && ref.digest === digest(stableJson(payload)));
 const refId=ref=>ref?.id??ref?.artifactId;
 const isRef=value=>value&&typeof value==='object'&&refId(value)&&value.version;
 const sameRef=(left,right)=>isRef(left)&&isRef(right)&&refId(left)===refId(right)&&left.version===right.version;
@@ -174,10 +176,50 @@ const opaquePinKeys = {
   'g3-visual-contract': ['productContractRef', 'interactionRef', 'designBaselineRef'],
 };
 function isOpaquePin(run, ref, key, pathName) {
-  if (!isRef(ref) || ref.kind || ref.digest) return false;
+  if (!isRef(ref) || ref.kind || ref.digest !== undefined) return false;
   if (key === 'briefRef' && sameRef(ref, run.input.creative_brief)) return true;
   if (run.graph.id === 'product-design-discovery') return key === 'requirementsRef' && pathName === 'input.requirementsRef';
   return Boolean(opaquePinKeys[run.graph.id]?.includes(key));
+}
+
+function* artifactReferences(run, value, key, pathName) {
+  if (Array.isArray(value)) {
+    for (const [index, item] of value.entries()) yield* artifactReferences(run, item, key, `${pathName}[${index}]`);
+    return;
+  }
+  if (!value || typeof value !== 'object') return;
+  if (run.graph.id === 'ui-prototype-experiment') {
+    // The immutable upstream set owns its internal lineage. G12 pins its decision separately.
+    if (pathName === 'input.ui_candidate_set') return;
+    if (['candidateRef', 'candidateRefs', 'selectedCandidateRef'].includes(key) &&
+        run.input.ui_candidate_set?.candidateRefs?.some(ref => sameRef(ref, value) &&
+          ref.digest === value.digest && ref.kind === value.kind)) return;
+    if (['candidateSetRef', 'uiCandidateSetRef'].includes(key) && !value.kind) {
+      value = { ...value, kind: 'ui_candidate_set' };
+    }
+  }
+  // Minor changes pin these identities at admission. Lineage checks the task's copy against those inputs.
+  if (run.graph.id === 'minor-ui-change' && !value.kind && value.digest === undefined && (
+    (pathName.endsWith('ui_change_context.briefRef') && sameRef(value, run.input.creative_brief)) ||
+    (['designBaselineRef', 'requirementsRef'].includes(key) &&
+      (pathName === 'input.' + key || pathName.endsWith('ui_change_context.' + key)) && sameRef(value, run.input[key]))
+  )) return;
+  if (isOpaquePin(run, value, key, pathName)) return;
+  if (/Refs?$/.test(key) && isRef(value)) {
+    yield { ref: value, path: pathName };
+    return;
+  }
+  for (const [childKey, child] of Object.entries(value)) {
+    yield* artifactReferences(run, child, childKey, pathName ? `${pathName}.${childKey}` : childKey);
+  }
+}
+
+function outputReferenceFields(payload, publication) {
+  if (!publication) return payload;
+  // Resolve the publication's approval reference against the decision ledger.
+  const fields = { ...payload };
+  delete fields[publication.field ?? 'decisionRef'];
+  return fields;
 }
 
 // Upstream references that must resolve to the current revision of the named kind.
@@ -328,6 +370,7 @@ export function createCreativeHostApi({engine,artifactRootForRun,hasImageProvide
       if(local.item.kind!==kind) throw new Error(`Reference ${refId(ref)} is ${local.item.kind}, expected ${kind}`);
       const current=candidatePayload(run,{id:refId(ref),version:ref.version,kind});
       if(!current) throw new Error(`Reference ${refId(ref)}@${ref.version} is not the current ${kind}`);
+      if(!matchesReferenceDigest(ref,current)) throw new Error(`Reference ${refId(ref)}@${ref.version} digest does not match the current ${kind}`);
       return current;
     }
     return (await externalRecord(ref,kind,{run,input:run.input,...context})).payload;
@@ -465,46 +508,10 @@ export function createCreativeHostApi({engine,artifactRootForRun,hasImageProvide
       assertMinorEvaluation(evaluation);
       createArtifactLineage(run).submission('independent-evaluation',{minor_ui_evaluation:evaluation});
     }
-    if(nodeId==='promote-directions'&&['a','b','both'].includes(outcome)) {
-      const directions={a:latestPayload(run,'wireframe-a','wireframe_a'),b:latestPayload(run,'wireframe-b','wireframe_b')};
-      const reviewKinds={
-        'design-norms-review':'direction_norms_review',
-        'requirement-fit-review':'direction_fit_review',
-        'blind-direction-evaluation':'blind_direction_evaluation'
-      };
-      const reviews=Object.entries(reviewKinds).map(([id,kind])=>latestPayload(run,id,kind));
-      if(!directions.a||!directions.b||reviews.some(item=>!item||item.disposition!=='complete')) throw new Error('Product direction promotion requires both current wireframes and all three complete independent reviews');
-      for(const review of reviews) if(review.directionRefs?.length!==2||!review.directionRefs.every(ref=>[directions.a,directions.b].some(direction=>sameRef(ref,direction)))||!directions.a||!directions.b||!review.directionRefs.some(ref=>sameRef(ref,directions.a))||!review.directionRefs.some(ref=>sameRef(ref,directions.b))) throw new Error('Product direction review must retain both exact current wireframe references');
-    }
-    if(nodeId==='candidate-disposition'&&outcome==='ready') {
-      const shortlist=latestPayload(run,'shortlist-ui-candidates','ui_candidate_shortlist');
-      if(!shortlist||!shortlist.candidateRefs?.length||shortlist.candidateRefs.length>2) throw new Error('UI candidate acceptance requires a non-empty shortlist of at most two candidates');
-      createArtifactLineage(run).submission('shortlist-ui-candidates',{ui_candidate_shortlist:shortlist});
-    }
-    if(nodeId==='select-final-ui'&&outcome==='selected') {
-      selectedFinalist(run, artifacts);
-      const route=run.nodeStates['prototype-route']?.outcome;
-      const evidence=route==='direct'?latestPayload(run,'record-no-prototype','ui_no_prototype_record'):route==='prototype'?latestPayload(run,'compare-prototypes','ui_prototype_comparison'):null;
-      if(!evidence) throw new Error('Final UI selection requires the route-specific direct rationale or completed prototype comparison');
-      if(route==='prototype'&&evidence.findings?.some(item=>!['resolved','accepted-exception'].includes(item.status))) throw new Error('Final UI selection cannot rely on a prototype comparison with unresolved findings');
-    }
-    if(nodeId==='prototype-route'&&outcome==='prototype') {
-      const finalists=latestPayload(run,'pin-ui-shortlist','pinned_ui_finalists');
-      if(!finalists||finalists.candidateRefs?.length!==2||refId(finalists.candidateRefs[0])===refId(finalists.candidateRefs[1])&&finalists.candidateRefs[0]?.version===finalists.candidateRefs[1]?.version) throw new Error('Prototype route requires exactly two distinct pinned finalists');
-    }
-    const gates={
-      'accept-brand-foundation':{ready:['brand_foundation_review','review-brand-foundation','accepted']},
-      'brand-disposition':{ready:['brand_review','brand-review','accepted']},
-      'web-design-disposition':{ready:['web_design_review','fidelity-review','complete']},
-      'saas-disposition':{ready:['saas_design_review','saas-independent-review','complete']},
-      'system-disposition':{accepted:['design_system_review','impact-review','accepted']},
-      'assurance-disposition':{verified:['design_review','disposition','verified']},
-      'campaign-disposition':{ready:['campaign_review','campaign-review','accepted']},
-    };
-    const gate=gates[nodeId]?.[outcome];
-    if(gate) {
-      const report=latestPayload(run,gate[1],gate[0]);
-      if(!report||report.disposition!==gate[2]) throw new Error(`${nodeId} ${outcome} requires matching review disposition evidence`);
+    if(nodeId==='select-final-ui'&&outcome==='selected') selectedFinalist(run, artifacts);
+    const accepted = acceptanceReview(nodeId, outcome, (producer, kind) => latestPayload(run, producer, kind));
+    if(accepted) {
+      const { report, kind } = accepted;
       if(nodeId==='assurance-disposition'&&outcome==='verified') {
         const subject=latestPayload(run,'pin-review-subject','review_subject');
         const visual=latestPayload(run,'visual-review','visual_review_findings');
@@ -512,9 +519,7 @@ export function createCreativeHostApi({engine,artifactRootForRun,hasImageProvide
         assertAssuranceConsistency({subject, visual, behavior, report, outcome, startRefs:run.input.reviewSubjectRefs, reviewerId:run.nodeStates.disposition?.attempts?.at(-1)?.actor?.executionId, sourceReviewerIds:assuranceSourceReviewers(run)});
         await verifyAssuranceCoverageRefs(run,[visual,behavior,report]);
       }
-      if(report.findings?.some(f=>!['resolved','accepted-exception'].includes(f.status))) throw new Error(`${nodeId} cannot accept unresolved findings`);
-      if(report.unverified===true) throw new Error(`${nodeId} cannot accept unverified evidence`);
-      if(['web_design_review','saas_design_review','design_review'].includes(gate[0])) {
+      if(['web_design_review','saas_design_review','design_review'].includes(kind)) {
         const priorAuthors=report.subjectAuthorExecutionIds??[];
         if(!priorAuthors.length) throw new Error('Review report must identify trusted candidate author executions');
         if(priorAuthors.includes(report.reviewerExecutionId)) throw new Error('Review execution must differ from all candidate author executions');
@@ -543,7 +548,7 @@ export function createCreativeHostApi({engine,artifactRootForRun,hasImageProvide
     for (const record of records) for (const check of record?.coverage ?? []) for (const ref of check.evidenceRefs ?? []) {
       const local=exactRecord(run,ref);
       if (local) {
-        if (local.item.kind!==ref.kind || !local.payload || (ref.digest && ref.digest!==digest(Buffer.from(stableJson(local.payload))))) throw new Error('Coverage evidence reference does not match the current local artifact');
+        if (local.item.kind!==ref.kind || !local.payload || !matchesReferenceDigest(ref,local.payload)) throw new Error('Coverage evidence reference does not match the current local artifact');
       } else await externalRecord(ref,ref.kind,{run,input:run.input,actor});
     }
   }
@@ -580,6 +585,14 @@ export function createCreativeHostApi({engine,artifactRootForRun,hasImageProvide
         const publication = publicationGate(run, artifact.kind);
         if (publication) {
           checkPublicationDecision(run, artifact.kind, payload, await engine.listDecisions({ runId: run.id }), publication);
+        }
+        const lineage = createArtifactLineage(run);
+        for (const { ref } of artifactReferences(run, outputReferenceFields(payload, publication), artifact.kind, artifact.kind)) {
+          if (ref.digest === undefined) continue;
+          const local = lineage.exactRecord(ref);
+          if (local && !matchesReferenceDigest(ref, local.payload)) {
+            throw new Error(`Reference ${refId(ref)}@${ref.version} digest does not match the local ${local.item.kind}`);
+          }
         }
   }
 
@@ -801,28 +814,11 @@ export function createCreativeHostApi({engine,artifactRootForRun,hasImageProvide
     }
     const lineage=createArtifactLineage(run),activeStatuses=new Set(['completed','awaiting_self_review','awaiting_supervisor_review']);
     const currentRefs=new Map();
-    const collectRefs=(value,key='',pathName='')=>{
-      if(Array.isArray(value)) { value.forEach((item,index)=>collectRefs(item,key,`${pathName}[${index}]`)); return; }
-      if(!value||typeof value!=='object') return;
-      if (run.graph.id === 'ui-prototype-experiment') {
-        // The immutable upstream set owns its internal lineage. G12 pins its own decision separately.
-        if (pathName === 'input.ui_candidate_set') return;
-        if (['candidateRef', 'candidateRefs', 'selectedCandidateRef'].includes(key) &&
-            run.input.ui_candidate_set?.candidateRefs?.some(ref => sameRef(ref, value) &&
-              ref.digest === value.digest && ref.kind === value.kind)) return;
+    const collectRefs = (value, key, pathName) => {
+      for (const entry of artifactReferences(run, value, key, pathName)) {
+        const { ref } = entry;
+        currentRefs.set(JSON.stringify([ref.kind, refId(ref), ref.version, ref.digest === undefined, ref.digest]), entry);
       }
-      // Minor changes pin these identities at admission. Lineage checks the task's copy against those inputs.
-      if (run.graph.id === 'minor-ui-change' && !value.kind && !value.digest && (
-        (pathName.endsWith('ui_change_context.briefRef') && sameRef(value,run.input.creative_brief)) ||
-        (['designBaselineRef','requirementsRef'].includes(key) &&
-          (pathName === 'input.'+key || pathName.endsWith('ui_change_context.'+key)) && sameRef(value,run.input[key]))
-      )) return;
-      if (run.graph.id === 'ui-prototype-experiment' && ['candidateSetRef','uiCandidateSetRef'].includes(key) && !value.kind) {
-        value = { ...value, kind: 'ui_candidate_set' };
-      }
-      if (isOpaquePin(run, value, key, pathName)) return;
-      if(/Refs?$/.test(key)&&isRef(value)) { currentRefs.set(`${value.kind??''}:${refId(value)}@${value.version}:${value.digest??''}`,{ref:value,path:pathName}); return; }
-      for(const [childKey,child] of Object.entries(value)) collectRefs(child,childKey,pathName?`${pathName}.${childKey}`:childKey);
     };
     collectRefs(run.input,'input','input');
     try { await validateStartInput(run); }
@@ -874,10 +870,7 @@ export function createCreativeHostApi({engine,artifactRootForRun,hasImageProvide
             try { checkDesignPublication(run, payload, decisions); }
             catch (error) { addIssue('design-publication-invalid', `nodeStates.${node.id}.output.${kind}`, error.message, 'Restore the publication bound to the current approval.'); }
           }
-          // A publication's decision reference is resolved above against the decision ledger.
-          const refFields = publication ? { ...payload } : payload;
-          if (publication) delete refFields[publication.field ?? 'decisionRef'];
-          collectRefs(refFields,kind,`nodeStates.${node.id}.output.${kind}`);
+          collectRefs(outputReferenceFields(payload, publication), kind, `nodeStates.${node.id}.output.${kind}`);
         }
         try { lineage.submission(node.id,Object.fromEntries((node.produces??[]).filter(kind=>payloads[kind]).map(kind=>[kind,payloads[kind]]))); }
         catch(error) { addIssue('artifact-lineage-invalid',`nodeStates.${node.id}.output`,String(error.message??error),'Rerun the producer with references to the exact current upstream artifacts.'); }
@@ -959,10 +952,7 @@ export function createCreativeHostApi({engine,artifactRootForRun,hasImageProvide
       const local=exactRecord(run,ref);
       if(local) {
         if(ref.kind&&ref.kind!==local.item.kind) addIssue('local-reference-kind-mismatch',refPath,'Reference kind differs from the exact local artifact record.','Update the reference kind to match the producing artifact.');
-        if(ref.digest) {
-          const observed=local.payload&&digest(Buffer.from(stableJson(local.payload)));
-          if(!observed||ref.digest!==observed) addIssue('local-reference-digest-mismatch',refPath,'Reference digest does not match the canonical exact local artifact payload.','Update the reference to the current artifact digest or rerun its producer.');
-        }
+        if(!matchesReferenceDigest(ref,local.payload)) addIssue('local-reference-digest-mismatch',refPath,'Reference digest does not match the canonical exact local artifact payload.','Update the reference to the current artifact digest or rerun its producer.');
         continue;
       }
       if(!ref.kind) { addIssue('external-reference-kind-missing',refPath,'External artifact reference has no trusted artifact kind.','Pin an exact external artifact kind, id, version, and digest.'); continue; }

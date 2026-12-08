@@ -9,6 +9,7 @@ import {
   validateProductSpecBasis,
 } from '../shared/adlc/product-review.mjs';
 import {
+  artifactRefs,
   validateRunContracts,
   validateOutputContract,
   validateDecisionContract,
@@ -26,9 +27,10 @@ import {
   mergeEvidenceComplete,
   assertCurrentPull,
 } from '../shared/adlc/runtime/technical-workflow.mjs';
+import { checkVerificationEvidence, independentReview } from '../shared/adlc/runtime/verification-evidence.mjs';
 import { assertAssuranceConsistency, assertAssuranceStartRefs } from '../shared/adlc-creative-team/contracts/assurance.mjs';
 import { assertMinorEvaluation, validateCreativeArtifact } from '../shared/adlc-creative-team/contracts/validate.mjs';
-import { assertMinorEvaluationSubject } from '../shared/adlc-creative-team/runtime/artifact-lineage.mjs';
+import { acceptanceReview, assertMinorEvaluationSubject, createArtifactLineage, equalArtifactRefs } from '../shared/adlc-creative-team/runtime/artifact-lineage.mjs';
 import { checkAdmissionRoute, validateAdmissionPlan } from '../shared/adlc/admission.mjs';
 import {
   validateRequestBrief,
@@ -44,6 +46,7 @@ import {
   judgeVerificationManifest,
 } from '../shared/adlc/product-method-contracts.mjs';
 import { validateContractPins } from '../shared/adlc-creative-team/contracts/contract-pins.mjs';
+import { sameProjectPath } from './project-path.mjs';
 
 const productValidators = {
   product_spec_basis: validateProductSpecBasis,
@@ -178,7 +181,7 @@ const isCreative = (definition, graph) =>
     definition?.pack?.id ?? definition?.id ?? definition?.stack,
   ) || ['g3-visual-contract', 'pre-g2-interaction', 'creative-intake'].includes(graph?.id);
 
-export function projectContractRun(graph, state) {
+export function projectContractRun(graph, state, { creative = false } = {}) {
   const history = new Map();
   for (const record of state.artifactHistory ?? []) {
     if (!history.has(record.nodeId)) history.set(record.nodeId, []);
@@ -204,7 +207,10 @@ export function projectContractRun(graph, state) {
         id: record.ref?.id ?? record.ref?.artifactId ?? record.value?.id,
         version: record.version,
       });
-      if (record.name === kind) attempt.output = record.value;
+      if (creative) {
+        attempt.output ??= { creativeArtifacts: {} };
+        attempt.output.creativeArtifacts[record.name] = record.value;
+      } else if (record.name === kind) attempt.output = record.value;
     }
     for (const review of state.reviews ?? []) {
       if (review.nodeId === n.id && attempts.has(review.attempt)) {
@@ -216,12 +222,62 @@ export function projectContractRun(graph, state) {
     nodeStates[n.id] = {
       status: state.completed?.[n.id] ? 'completed' : 'pending',
       outcome: state.completed?.[n.id]?.outcome,
-      output: entries.find(([name]) => name === kind)?.[1].value,
+      output: creative && entries.length
+        ? { creativeArtifacts: Object.fromEntries(entries.map(([name, record]) => [name, record.value])) }
+        : entries.find(([name]) => name === kind)?.[1].value,
       artifacts,
       attempts: [...attempts.values()],
     };
   }
   return { id: state.runId, packId: state.packId, graph, input: state.inputs ?? {}, nodeStates };
+}
+
+function checkCreativeAcceptance(contractRun, state, nodeId, outcome, selectedCandidate) {
+  const accepted = acceptanceReview(nodeId, outcome, (producer, kind) => completedArtifact(state, producer, kind));
+  if (['web_design_review', 'saas_design_review'].includes(accepted?.kind)) {
+    const { report, reviewNode, kind } = accepted;
+    const producers = contractRun.graph.nodes.find((node) => node.id === reviewNode)?.independentOf ?? [];
+    const sessions = producers.map((id) => state.completed?.[id] && state.assignments?.[id]?.session);
+    const authors = new Set(sessions);
+    const reviewer = state.artifacts[kind].session;
+    requireThat(present(reviewer) && report.reviewerExecutionId === reviewer &&
+      sessions.length > 0 && sessions.every(present) && !authors.has(reviewer) &&
+      Array.isArray(report.subjectAuthorExecutionIds) && report.subjectAuthorExecutionIds.length === authors.size &&
+      new Set(report.subjectAuthorExecutionIds).size === authors.size &&
+      report.subjectAuthorExecutionIds.every((id) => authors.has(id)),
+    'Review must bind the recorded independent reviewer and candidate author executions');
+  }
+  createArtifactLineage(contractRun).decision(nodeId, outcome);
+  if (nodeId === 'select-final-ui' && outcome === 'selected') {
+    const finalists = completedArtifact(state, 'pin-ui-shortlist', 'pinned_ui_finalists');
+    requireThat(finalists?.candidateRefs.some((ref) => equalArtifactRefs([ref], [selectedCandidate])),
+      'Final UI selection must bind one current pinned finalist in selected_candidate_version');
+  }
+}
+
+function checkCreativePublication(contractRun, state, nodeId, artifacts) {
+  if (nodeId === 'publish-web-package') {
+    requireThat(state.completed?.['web-design-disposition']?.outcome === 'ready',
+      'Web package requires the recorded ready disposition');
+    checkCreativeAcceptance(contractRun, state, 'web-design-disposition', 'ready');
+  }
+  if (nodeId === 'freeze-product-direction' || nodeId === 'freeze-ui-selection') {
+    const selection = nodeId === 'freeze-ui-selection';
+    const gate = selection ? 'select-final-ui' : 'promote-directions';
+    const kind = selection ? 'ui_design_selection' : 'product_design_direction';
+    const artifact = artifacts[kind];
+    const decision = state.decisions?.findLast((record) => record.nodeId === gate);
+    const outcomes = selection ? ['selected'] : ['a', 'b', 'both'];
+    requireThat(decision?.authorityVerified && outcomes.includes(decision.outcome) &&
+      state.completed?.[gate]?.outcome === decision.outcome &&
+      sameRef(artifact?.decisionRef, { id: decision.id, version: String(decision.revision) }),
+    `${kind} must reference the exact accepted decision record`);
+    const selected = decision.supportingEvidence?.selected_candidate_version?.ref;
+    checkCreativeAcceptance(contractRun, state, gate, decision.outcome, selected);
+    if (selection)
+      requireThat(equalArtifactRefs([artifact.selectedCandidateRef], [selected]),
+        'Published UI finalist differs from the signed selection');
+  }
 }
 
 /** Validate local facts only. Authentication and external observations belong to a trusted host. */
@@ -237,7 +293,10 @@ export function validateDomain({
       errors.push(error.message);
     }
   };
-  const contractRun = projectContractRun(graph, state);
+  const creative = isCreative(definition, graph);
+  const contractRun = projectContractRun(graph, state, { creative });
+  const hasIndependentReview = independentReview(contractRun);
+  const readCompleted = (_run, nodeId, kind) => completedArtifact(state, nodeId, kind);
   const snapshot = { runs: Object.assign(Object.create(null), { [contractRun.id]: contractRun }), decisions: [] };
   for (const source of approvalSources) {
     snapshot.runs[source.run.id] = source.run;
@@ -258,10 +317,17 @@ export function validateDomain({
   }
   if (action === 'start' && graph.id === 'design-assurance')
     run(() => assertAssuranceStartRefs(state.inputs?.reviewSubjectRefs));
-  if (action === 'start' && graph.inputContracts?.length)
+  const inputContracts = graph.inputContracts ?? [];
+  const businessInput = graph.evidenceInputSource === 'workflowInput' ? state.inputs?.workflowInput : state.inputs;
+  const hasTriageHandoff = businessInput?.triage_handoff !== undefined;
+  if (action === 'start' && (inputContracts.length || hasTriageHandoff))
     run(() => {
-      const input = state.inputs ?? {};
-      if (input.previous_triage || input.triage_handoff) {
+      const input = businessInput ?? {};
+      const handoffRefs = hasTriageHandoff ? artifactRefs(input.triage_handoff) : [];
+      requireThat(!hasTriageHandoff || handoffRefs.length === 1,
+        'Triage handoff must reference exactly one current triage report');
+      const [handoff] = handoffRefs;
+      if (input.previous_triage || handoff) {
         requireThat(
           attested(payload, 'crossRunVerified'),
           'Cross-run evidence requires a signed local source-run attestation',
@@ -271,10 +337,12 @@ export function validateDomain({
           Array.isArray(sources) && sources.length > 0,
           'Cross-run attestation requires exact source run snapshots',
         );
+        const sourceIds = new Set(Object.keys(snapshot.runs));
+        let matchingReports = 0;
         for (const source of sources) {
           requireThat(
             present(source?.id) &&
-              source.project === state.project &&
+              sameProjectPath(state.project, source.project) &&
               source.graph?.id === 'request-triage' &&
               source.graph?.version === '0.2.2' &&
               source.packId === 'adlc' &&
@@ -283,13 +351,29 @@ export function validateDomain({
               source.input,
             'Cross-run source must be a completed, project-matched, exact-version triage run',
           );
-          if (input.projectId !== undefined)
-            requireThat(source.input.projectId === input.projectId, 'Cross-run project ID mismatch');
-          requireThat(!snapshot.runs[source.id], 'Duplicate source run ID');
+          const projectId = state.inputs?.projectId ?? input.projectId;
+          if (projectId !== undefined)
+            requireThat(source.input.projectId === projectId, 'Cross-run project ID mismatch');
+          requireThat(!sourceIds.has(source.id), 'Duplicate source run ID');
+          sourceIds.add(source.id);
+          if (handoff) {
+            const assessment = source.nodeStates['assess-request'];
+            const reports = assessment?.artifacts?.filter((item) => item?.kind === 'triage_report');
+            const output = assessment?.output;
+            const outputId = output?.id ?? output?.artifactId;
+            if (assessment?.status !== 'completed' || reports?.length !== 1 || !sameRef(reports[0], handoff) ||
+                (outputId !== undefined && outputId !== handoff.artifactId) ||
+                (output?.version !== undefined && output.version !== handoff.version)) continue;
+            matchingReports += 1;
+          }
           snapshot.runs[source.id] = source;
         }
+        requireThat(!handoff || matchingReports === 1,
+          'Triage handoff must reference exactly one current triage report from the signed source runs');
       }
-      validateRunContracts(snapshot, graph, input);
+      const contracts = hasTriageHandoff && !inputContracts.includes('triage-handoff-optional')
+        ? [...inputContracts, 'triage-handoff-optional'] : inputContracts;
+      validateRunContracts(snapshot, { ...graph, inputContracts: contracts }, state.inputs ?? {});
     });
   if (action === 'submit' && node?.outputContract)
     run(() => {
@@ -322,12 +406,17 @@ export function validateDomain({
     for (const [kind, record] of entries) {
       if (productValidators[kind]) run(() => productValidators[kind](record.value));
     }
-    if (isCreative(definition, graph)) {
+    if (creative) {
       for (const [kind, record] of entries)
         run(() => {
           const result = validateCreativeArtifact(kind, record.value);
           if (!result.valid) throw new Error(`${kind}: ${result.errors.join('; ')}`);
         });
+      run(() => {
+        const artifacts = Object.fromEntries(entries.map(([kind, record]) => [kind, record.value]));
+        checkCreativePublication(contractRun, state, node.id, artifacts);
+        createArtifactLineage(contractRun).submission(node.id, artifacts);
+      });
     } else {
       for (const [kind, record] of entries)
         if (technicalValidators[kind]) run(() => technicalValidators[kind](record.value));
@@ -340,12 +429,12 @@ export function validateDomain({
           value(state, payload, 'verification_manifest'), state.artifacts?.modernize_report?.value,
         ));
     }
-    if (graph.id === 'minor-ui-change' && node.id === 'independent-evaluation')
-      run(() => assertMinorEvaluationSubject(
-        value(state, payload, 'minor_ui_evaluation'),
-        completedArtifact(state, 'make-minor-change', 'minor_ui_candidate'),
-        completedArtifact(state, 'pin-current-design', 'ui_change_context'),
-      ));
+    if (hasIndependentReview) {
+      for (const kind of ['head_security_review', 'pr_reviews']) {
+        if (Object.hasOwn(payload.artifacts ?? {}, kind))
+          run(() => checkVerificationEvidence(contractRun, kind, payload.artifacts[kind].value, readCompleted));
+      }
+    }
     if (node.id === 'publish-baseline' && graph.id === 'requirements-baseline')
       run(() => {
         const r = value(state, payload, 'contract_publication_request');
@@ -551,6 +640,9 @@ export function validateDomain({
       const report = current('disposition', 'design_review');
       assertAssuranceConsistency({ subject: subject?.value, visual: visual?.value, behavior: behavior?.value, report: report?.value, outcome: payload.outcome, startRefs: state.inputs?.reviewSubjectRefs, reviewerId: report?.session, sourceReviewerIds: { visual: visual?.session, behavior: behavior?.session } });
     });
+  if (action === 'decide' && creative)
+    run(() => checkCreativeAcceptance(contractRun, state, node.id, payload.outcome,
+      payload.supportingEvidence?.selected_candidate_version?.ref));
   if (action === 'decide')
     run(() => {
       requireThat(!Object.hasOwn(payload, 'artifacts'), 'Decision evidence must come from the checkpoint');
@@ -560,6 +652,9 @@ export function validateDomain({
       if (graph.id === 'implementation' && node.id === 'spike-result')
         requireThat(outcome === state.artifacts?.spike_conclusion?.value?.outcome,
           'Decision route must match validated technical evidence');
+      if (graph.id === 'bug-fast-lane' && node.id === 'bug-triage-route')
+        requireThat(outcome === completedArtifact(state, 'triage-bug', 'bug_triage')?.outcome,
+          'Decision route must match the completed bug triage');
       if (graph.id === 'minor-ui-change' && node.id === 'minor-disposition' && outcome === 'accepted') {
         const evaluation = completedArtifact(state, 'independent-evaluation', 'minor_ui_evaluation');
         assertMinorEvaluation(evaluation);
@@ -727,7 +822,9 @@ export function validateDomain({
               'Verification must match the approved scope',
             );
           if (node.id === 'g5') {
-            const reviews = value(state, payload, 'pr_reviews');
+            const reviews = hasIndependentReview
+              ? completedArtifact(state, 'review-head', 'pr_reviews') : value(state, payload, 'pr_reviews');
+            if (hasIndependentReview) checkVerificationEvidence(contractRun, 'pr_reviews', reviews, readCompleted);
             if (payload.kind === 'agent') {
               const claims = payload.verifiedClaims;
               const risk = value(state, payload, 'merge_context')?.risk;
