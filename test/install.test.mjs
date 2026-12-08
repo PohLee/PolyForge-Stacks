@@ -207,14 +207,16 @@ test('a project-scoped run honors a decline written by a legacy hook after rollb
   assert.equal(invoke(pending.terminal.decline.slice(1)).status, 0);
   assert.match(invoke(pending.terminal.confirm.slice(1)).stderr, /different verdict/);
   const receiptProbe = `
-    const [source, project, code] = process.argv.slice(1);
-    const { readPendingConfirmation, recordConfirmation } = await import(source);
-    recordConfirmation(readPendingConfirmation(project, code), 'confirm');
+    const [source, project, code, operation] = process.argv.slice(1);
+    const { readPendingConfirmation, readConfirmation, recordConfirmation } = await import(source);
+    const pending = readPendingConfirmation(project, code);
+    if (operation === 'recover') readConfirmation(pending.state, pending.digest, { recorded: true });
+    else recordConfirmation(pending, 'confirm');
   `;
-  const relayWithProjectPermissions = request => invoke(['--permission', '--allow-fs-read=' + pending.terminal.directory,
+  const relayWithProjectPermissions = (request, operation = 'confirm') => invoke(['--permission', '--allow-fs-read=' + pending.terminal.directory,
     '--allow-fs-read=' + root, '--allow-fs-write=' + pending.terminal.directory, '--input-type=module', '--eval',
     receiptProbe, new URL('../install/harness-hook.mjs', import.meta.url).href, pending.terminal.directory,
-    request.confirm.split(' ').at(-1)]);
+    request.confirm.split(' ').at(-1), operation]);
   assert.match(relayWithProjectPermissions(pending).stderr, /active legacy hook uses the home confirmation store/);
   assert.equal(fs.existsSync(projectReceipt), false);
   fs.mkdirSync(path.dirname(projectReceipt), { recursive: true });
@@ -222,8 +224,11 @@ test('a project-scoped run honors a decline written by a legacy hook after rollb
   assert.throws(decide, /Conflicting confirmation receipts/);
 
   cli('update', '--scope', 'project');
-  assert.match(relayWithProjectPermissions(pending).stderr, /pending proposal may have a legacy receipt/);
+  assert.match(relayWithProjectPermissions(pending).stderr, /proposal may have a legacy receipt/);
   assert.throws(decide, /Conflicting confirmation receipts/);
+  fs.unlinkSync(projectReceipt);
+  assert.match(relayWithProjectPermissions(pending, 'recover').stderr, /grant read access to the home confirmation store/i);
+  assert.throws(decide, /declined/);
 
   write('decision.json', { ...proposal, rationale: 'Updated after reviewing new evidence' });
   const fresh = decide();

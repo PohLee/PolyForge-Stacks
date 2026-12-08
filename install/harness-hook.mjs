@@ -182,8 +182,8 @@ export function readConfirmation(state, digest, { recorded = false } = {}) {
     if (lock?.harnessConfirmations && !lock.projectConfirmationReceipts)
       throw new Error('The active legacy hook uses the home confirmation store. Grant read access to check this proposal.');
     const code = digest.slice(0, 20);
-    if (!recorded && lock?.legacyConfirmationCodes?.includes(code))
-      throw new Error('This pending proposal may have a legacy receipt. Grant read access to the home confirmation store.');
+    if ((!recorded || current === null) && lock?.legacyConfirmationCodes?.includes(code))
+      throw new Error('This proposal may have a legacy receipt. Grant read access to the home confirmation store.');
     return current;
   }
   if (current !== null && legacy !== null && current !== legacy)
