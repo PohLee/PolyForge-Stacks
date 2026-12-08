@@ -86,20 +86,46 @@ Two composable stacks ship **45 workflows (70 versioned graphs)**, **76 domain m
 - **Node.js 24.11 or newer** (zero external runtime dependencies).
 - Git (required for project-scoped initialization and handoff verification).
 
-### Install from a Checkout
+### Install from GitHub
 
-From your target Git repository, run the installer in the Stacks checkout. It builds the portable release and initializes the current project with both stacks. On Windows, run the shell command in Git Bash.
+Run either block from the root of the Git repository you want to initialize. Both download the current `main` source archive from GitHub, build the portable release, and install `adlc` and `adlc-creative` into that project.
 
-```sh
-sh /path/to/PolyForge-Stacks/install.sh
+**macOS, Linux, or Git Bash with curl**
+
+```bash
+(
+  set -e
+  temp_dir=$(mktemp -d)
+  trap 'rm -rf -- "$temp_dir"' EXIT
+  curl --fail --silent --show-error --location \
+    https://github.com/PohLee/PolyForge-Stacks/archive/refs/heads/main.tar.gz \
+    --output "$temp_dir/stacks.tar.gz"
+  tar -xzf "$temp_dir/stacks.tar.gz" -C "$temp_dir"
+  sh "$temp_dir/PolyForge-Stacks-main/install.sh"
+)
 ```
 
-To select a target and customize the install, pass the options for `polyforge init`:
+**Windows PowerShell**
 
-```sh
-sh /path/to/PolyForge-Stacks/install.sh \
-  --scope project --stacks adlc --harnesses claude --project /path/to/your-project
+```powershell
+$tempDir = Join-Path ([IO.Path]::GetTempPath()) ('polyforge-stacks-' + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $tempDir -ErrorAction Stop | Out-Null
+try {
+    $archive = Join-Path $tempDir 'stacks.zip'
+    Invoke-WebRequest -UseBasicParsing -ErrorAction Stop -OutFile $archive `
+        -Uri 'https://github.com/PohLee/PolyForge-Stacks/archive/refs/heads/main.zip'
+    Expand-Archive -LiteralPath $archive -DestinationPath $tempDir -ErrorAction Stop
+    $sourceDir = Join-Path $tempDir 'PolyForge-Stacks-main'
+    npm.cmd --prefix $sourceDir run build
+    if ($LASTEXITCODE -ne 0) { throw 'PolyForge build failed.' }
+    node (Join-Path $sourceDir 'bin/polyforge.mjs') init --scope project --stacks 'adlc,adlc-creative'
+    if ($LASTEXITCODE -ne 0) { throw 'PolyForge installation failed.' }
+} finally {
+    Remove-Item -LiteralPath $tempDir -Recurse -Force
+}
 ```
+
+To customize the shell install, pass `polyforge init` options after `install.sh`. For example, use `--scope project --stacks adlc --harnesses claude` to install only ADLC and add the Claude entry. In PowerShell, edit the options on the `node` command. Use `--project` with a target directory to install into a different Git repository.
 
 ### Build and Install an npm Archive
 
