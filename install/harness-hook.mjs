@@ -85,6 +85,7 @@ function inspectActiveRuns(candidates, skipped, inspectRun, deadline) {
       if (run.active?.length && run.action !== 'frozen') runs.push(run);
     } catch {
       skipped.push(runId);
+      if (timeLeft(deadline) <= 0) return { runs, timedOut: true };
     }
     if (runs.length === 2) break;
   }

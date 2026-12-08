@@ -272,15 +272,21 @@ test('native hook discovery shares its deadline across candidate inspections', (
     };
     syncBuiltinESMExports();
   `);
-  const result = hook(undefined, preload);
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse), [
-    { runId: 'first', timeout: 8000 }, { runId: 'second', timeout: 4000 },
-  ]);
-  const { additionalContext } = JSON.parse(result.stdout).hookSpecificOutput;
-  assert.match(additionalContext, /could not be inspected: first, second/);
-  assert.match(additionalContext, /discovery timed out. Select a run explicitly/);
-  assert.doesNotMatch(additionalContext, /Local run /);
+  const assertTimeout = () => {
+    fs.writeFileSync(calls, '');
+    const result = hook(undefined, preload);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse), [
+      { runId: 'first', timeout: 8000 }, { runId: 'second', timeout: 4000 },
+    ]);
+    const { additionalContext } = JSON.parse(result.stdout).hookSpecificOutput;
+    assert.match(additionalContext, /could not be inspected: first, second/);
+    assert.match(additionalContext, /discovery timed out. Select a run explicitly/);
+    assert.doesNotMatch(additionalContext, /Local run /);
+  };
+  assertTimeout();
+  fs.unlinkSync(path.join(project, '.polyforge/local/runs/third.json'));
+  assertTimeout();
 });
 
 test('Windows native hook discovers and inspects a run through alternate project path casing',
