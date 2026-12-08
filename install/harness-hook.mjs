@@ -32,12 +32,14 @@ function activeRuns() {
       const sameProject = state.project === project || (process.platform === 'win32' &&
         typeof state.project === 'string' && path.isAbsolute(state.project) &&
         path.relative(project, state.project) === '' && realpathSync.native(state.project) === project);
-      if (sameProject && !state.childOf && !state.handoff && state.active.length) runs.push(runId);
+      if (!sameProject || state.childOf || state.handoff || !state.active.length) continue;
+      const run = inspect('hook', runId);
+      if (run.active?.length && run.action !== 'frozen') runs.push(run);
     } catch (error) {
       if (error.code !== 'ENOENT') skipped.push(runId);
     }
   }
-  return { runs: runs.sort(), skipped: skipped.sort() };
+  return { runs, skipped: skipped.sort() };
 }
 
 function inspect(command, runId) {
@@ -58,19 +60,24 @@ function context() {
     return 'PolyForge route: host. Continue in the assigned Paperclip task.';
   const explicit = process.env.POLYFORGE_RUN_ID;
   if (explicit && !runPattern.test(explicit)) throw new Error('Invalid POLYFORGE_RUN_ID');
-  const { runs, skipped } = explicit ? { runs: [explicit], skipped: [] } : activeRuns();
-  const warning = skipped.length ? `Skipped unreadable or invalid PolyForge checkpoints: ${skipped.join(', ')}. ` +
+  const { runs, skipped } = explicit ? { runs: [inspect('hook', explicit)], skipped: [] } : activeRuns();
+  const warning = skipped.length ? `Skipped PolyForge runs that could not be inspected: ${skipped.join(', ')}. ` +
     'Confirm the intended run before dispatch.\n' : '';
   if (!runs.length) return warning.trimEnd();
   if (runs.length > 1) return warning + 'Multiple local PolyForge runs are active. Select a run explicitly before dispatch.';
-  const [runId] = runs;
-  const { action, revision, routes = [], ends } = inspect('hook', runId);
+  const [{ runId, action, revision, routes = [], ends }] = runs;
   const hint = `PolyForge route: ${action}. Local run ${runId}. ` +
     `Use the run only for work the user authorized. Refresh with polyforge hook --run ${runId} ` +
     `and read polyforge next --run ${runId} before dispatch.`;
   const summary = { runId, revision, routes, ends };
   if (routes.length && routes.every((route) => route.action === 'dispatch')) {
-    const next = inspect('next', runId);
+    let next;
+    try {
+      next = inspect('next', runId);
+    } catch (error) {
+      if (explicit) throw error;
+      return warning + `PolyForge run ${runId} could not be refreshed. Inspect it explicitly before dispatch.`;
+    }
     if (next.revision !== revision || next.handoff) return warning + 'PolyForge run changed during inspection. Refresh before dispatch.';
     summary.projectMemory = next.projectMemory;
   }

@@ -408,6 +408,8 @@ export function hook(opts) {
   return { action, dispatch: false, runId: s.runId, revision: s.revision, active: s.active, ends: s.ends, routes };
 }
 
+const nextTaskAttempt = (state, nodeId) => (state.attempts[nodeId] ?? 0) + 1;
+
 function retainLegacySubmissionAttestation(state, nodeId) {
   const assignment = state.assignments?.[nodeId];
   const attempt = assignment?.attempt ?? state.attempts[nodeId];
@@ -484,7 +486,7 @@ export function submit(opts, payload) {
     if ((n.independentOf?.length || n.freshContextRequired || n.isolation) && !payload.isolationEvidence)
       fail('Record isolation evidence for this assignment');
     const seat = n.seat ? checkSeat(c, n, payload, trust(c.state.project)) : undefined;
-    const attempt = (c.state.attempts[n.id] || 0) + 1;
+    const attempt = nextTaskAttempt(c.state, n.id);
     retainLegacySubmissionAttestation(c.state, n.id);
     (c.state.assignments ??= {})[n.id] = {
       attempt,
@@ -707,7 +709,7 @@ function attestationBytes(state, node, payload) {
     graphId: state.graphId,
     graphVersion: state.graphVersion,
     nodeId: node.id,
-    attempt: state.attempts[node.id] || 1,
+    attempt: node.type === 'task' ? nextTaskAttempt(state, node.id) : state.attempts[node.id] || 1,
     revision: state.revision,
     outcome: payload.outcome,
     actor: payload.actor,

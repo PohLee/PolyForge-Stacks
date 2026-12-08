@@ -404,8 +404,8 @@ test('hook waits for a human after a signed escalation in an agent-enabled mode'
   assert.equal(decide(f.opts, signed('owner', 'accept', f.privateKey)).ends[0].output, 'accepted');
 });
 
-for (const legacy of [false, true]) {
-  test(`gate rework retains ${legacy ? 'legacy' : 'verifiable'} submission attestations`, (t) => {
+for (const rework of ['gate', 'legacy gate', 'supervisor']) {
+  test(`${rework} rework retains submission attestations on their producing attempt`, (t) => {
     const f = fixture();
     t.after(() => rmSync(f.dir, { recursive: true, force: true }));
     const { privateKey, publicKey } = generateKeyPairSync('ed25519');
@@ -417,7 +417,7 @@ for (const legacy of [false, true]) {
     Object.assign(f.graph.nodes[1], { outcomes: ['accept', 'rework'], reworkTarget: 'work', maxReworks: 1 });
     writeFileSync(path.join(f.release, 'dist', 'portable', 'example', 'definition.json'), JSON.stringify(f.definition));
     start({ ...f.opts, stack: 'example', graphId: 'sample', mode: 'manual' });
-    const work = (attempt) => {
+    const work = (attempt, outcome = 'approve') => {
       const data = { nodeId: 'work', actor: 'author', session: 'author-session',
         artifacts: { result: { version: String(attempt), value: { version: String(attempt), note: 'Reviewed content' } } },
         attestation: { keyId: 'observer', claims: { observed: attempt } },
@@ -426,22 +426,24 @@ for (const legacy of [false, true]) {
       data.attestation.signature = sign(null, Buffer.from(signedMessage), privateKey).toString('base64');
       submit(f.opts, data);
       review(f.opts, { nodeId: 'work', actor: 'reviewer', session: 'review-session',
-        outcome: 'approve', rationale: 'Reviewed version', isolationEvidence: 'separate session' });
+        outcome, rationale: 'Reviewed version', isolationEvidence: 'separate session' });
       return { nodeId: 'work', attempt, attestation: data.attestation, signedMessage };
     };
-    const first = work(1);
+    const first = work(1, rework === 'supervisor' ? 'rework' : 'approve');
     assert.deepEqual(status(f.opts).submissionAttestations, [first]);
-    if (legacy) {
+    if (rework === 'legacy gate') {
       const file = path.join(f.project, '.polyforge/local/runs', f.opts.runId + '.json');
       const { checksum, submissionAttestations, ...saved } = JSON.parse(readFileSync(file, 'utf8'));
       delete saved.assignments.work.attempt;
       writeFileSync(file, JSON.stringify({ ...saved, checksum: createHash('sha256').update(JSON.stringify(saved)).digest('hex') }));
       delete first.signedMessage;
     }
-    const data = { nodeId: 'gate', actor: 'owner', outcome: 'rework', rationale: 'Revise the result', evidence: ['result'] };
-    decide(f.opts, { ...data, authority: { keyId: 'owner',
-      signature: sign(null, Buffer.from(decisionSigningMessage(f.opts, data)), f.privateKey).toString('base64') } });
-    assert.equal(status(f.opts).assignments.work, undefined);
+    if (rework !== 'supervisor') {
+      const data = { nodeId: 'gate', actor: 'owner', outcome: 'rework', rationale: 'Revise the result', evidence: ['result'] };
+      decide(f.opts, { ...data, authority: { keyId: 'owner',
+        signature: sign(null, Buffer.from(decisionSigningMessage(f.opts, data)), f.privateKey).toString('base64') } });
+      assert.equal(status(f.opts).assignments.work, undefined);
+    }
     assert.deepEqual(status(f.opts).submissionAttestations, [first]);
     recover(f.opts);
     const second = work(2);
@@ -449,7 +451,9 @@ for (const legacy of [false, true]) {
     assert.deepEqual(retained, [first, second]);
     for (const record of retained.filter((entry) => entry.signedMessage)) {
       assert.ok(verify(null, Buffer.from(record.signedMessage), publicKey, Buffer.from(record.attestation.signature, 'base64')));
-      assert.equal(JSON.parse(record.signedMessage).submission.result.version, String(record.attempt));
+      const message = JSON.parse(record.signedMessage);
+      assert.equal(message.attempt, record.attempt);
+      assert.equal(message.submission.result.version, String(record.attempt));
     }
   });
 }

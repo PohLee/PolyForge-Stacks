@@ -219,18 +219,26 @@ test('automatic native hook discovery reports damaged checkpoints and still insp
   fs.writeFileSync(path.join(directory, 'empty.json'), 'null');
   const valid = JSON.parse(fs.readFileSync(path.join(directory, 'valid-run.json'), 'utf8'));
   fs.writeFileSync(path.join(directory, 'wrong-checksum.json'), JSON.stringify({ ...valid, runId: 'wrong-checksum' }));
+  const { checksum, ...saved } = valid;
+  const unavailable = { ...saved, runId: 'missing-release', releaseId: 'f'.repeat(64) };
+  fs.writeFileSync(path.join(directory, 'missing-release.json'), JSON.stringify({
+    ...unavailable, checksum: hash(JSON.stringify(unavailable)),
+  }));
   const discovered = context();
-  assert.match(discovered, /Skipped unreadable or invalid PolyForge checkpoints: broken, empty, wrong-checksum/);
+  assert.match(discovered, /Skipped PolyForge runs that could not be inspected: broken, empty, missing-release, wrong-checksum/);
   assert.match(discovered, /Local run valid-run\./);
   assert.deepEqual(JSON.parse(discovered.split('\n').at(-1)).routes, [{ nodeId: 'assess-request', action: 'dispatch' }]);
-  assert.doesNotMatch(context('valid-run'), /Skipped unreadable/);
+  assert.doesNotMatch(context('valid-run'), /Skipped PolyForge runs/);
   assert.equal(hook('broken').status, 1);
+  const missingRelease = hook('missing-release');
+  assert.equal(missingRelease.status, 1);
+  assert.match(missingRelease.stderr, /Pinned release unavailable/);
 
   startRun('other-run');
   assert.match(context(), /Multiple local PolyForge runs are active/);
   fs.unlinkSync(path.join(directory, 'valid-run.json'));
   fs.unlinkSync(path.join(directory, 'other-run.json'));
-  assert.match(context(), /Skipped unreadable or invalid PolyForge checkpoints/);
+  assert.match(context(), /Skipped PolyForge runs.*missing-release/);
   assert.doesNotMatch(context(), /Local run /);
 });
 

@@ -5,7 +5,7 @@
     "cli.mjs": "a2e7919ff661301bf2a178b545b8e25e8bae6356ca3ae9c7920283875ebca807",
     "composition.mjs": "9733808856e70b587cecc70738956eae6bf25cc668e765967963dc038a382a2e",
     "domain.mjs": "c9aec1b6d513e75b39c60ac7a892bc260e4da4e1054beeb766bbad3fcd1fd938",
-    "engine.mjs": "40367422fc122013d78c45571cf90f93636b03625665cb9598cfac350833a2e1",
+    "engine.mjs": "3f8c5d7fbbd5f08b4ee1d932cf75292a36100fc9d89e24704b1dd8f6796a4ebf",
     "frozen-red-tests.mjs": "c29df7330e65c6bf25bdbc0bf35117dfe8499c90d976288ce808338b55b2d16c",
     "handoff.mjs": "7e3529763e85b1663ab6321b525b01119e00b28d61a79b31db3083b8ff4d49e6",
     "harness-context.mjs": "37686785bde4be7a4ba08cbfc33709454d9edd9fdf8e63f796ad1df592b399e4",
