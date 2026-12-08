@@ -167,9 +167,12 @@ test('next reads current project memory for the run feature before dispatch', ()
     const decision = 'knowledge/intents/orders/decision.md';
     const contract = 'knowledge/contracts/2026/11/26112607_feat-orders_PRC-687256771405/product/acceptance.feature';
     const legacyContract = 'knowledge/contract/2026/11/26112607_feat-orders_PRC-687256771405/product/acceptance.feature';
+    const oldFolder = 'knowledge/contracts/2026/11/261126_orders_13/orders-service/spec.md';
     writeNote(decision, 'ORD-12 v2');
     writeNote(contract, 'Feature: Approved checkout behavior');
     writeNote(legacyContract, 'Feature: Existing checkout behavior');
+    writeNote(oldFolder, 'Existing orders specification');
+    writeNote('knowledge/contracts/2026/11/261126_orders_admin_14/epic.md', 'Separate orders admin contract');
     writeNote('knowledge/contract/2026/11/26112607_feat-billing_PRC-687256771405/product/acceptance.feature', 'Feature: Billing');
     writeNote('knowledge/intents/orders-admin/decision.md', 'Separate orders task');
     writeNote('knowledge/intents/billing/decision.md', 'Billing baseline');
@@ -185,7 +188,7 @@ test('next reads current project memory for the run feature before dispatch', ()
     const checkpoint = status(f.opts);
     const memory = next(f.opts).projectMemory;
     assert.equal(memory.feature, 'Orders');
-    assert.deepEqual(memory.sources.map((source) => source.path), [decision, legacyContract, contract, 'knowledge/intents/README.md']);
+    assert.deepEqual(memory.sources.map((source) => source.path), [decision, legacyContract, oldFolder, contract, 'knowledge/intents/README.md']);
     assert.deepEqual(memory.sources[0], {
       path: decision,
       content: 'ORD-12 v2',
@@ -533,7 +536,7 @@ for (const rework of ['gate', 'legacy gate', 'supervisor']) {
   });
 }
 
-test('portable defect evidence is derived from a signed observation of the submitted PR', t => {
+for (const objectFormat of ['sha1', 'sha256']) test(`portable defect evidence binds the submitted PR in ${objectFormat} Git`, t => {
   const f = fixture();
   t.after(() => rmSync(f.dir, { recursive: true, force: true }));
   const trustPath = process.env.POLYFORGE_AUTHORITY;
@@ -556,7 +559,7 @@ test('portable defect evidence is derived from a signed observation of the submi
   writeFileSync(path.join(f.release, 'dist', 'portable', 'example', 'definition.json'),
     JSON.stringify({ ...f.definition, id: 'adlc', graphs: [graph] }));
   const git = (...args) => execFileSync('git', args, { cwd: f.project, encoding: 'utf8' }).trim();
-  git('init', '--quiet');
+  git('init', '--quiet', `--object-format=${objectFormat}`);
   git('config', '--local', 'core.autocrlf', 'false');
   writeFileSync(path.join(f.project, 'export.test.js'), 'throw new Error("red");\n');
   git('add', '--', 'export.test.js');
@@ -600,7 +603,9 @@ test('portable defect evidence is derived from a signed observation of the submi
     const data = makeTask('integrate-candidate', 'implementation_pr', { repository: 'team/app', pullNumber: 2, headSha });
     if (scenario === 'regular') {
       for (const [candidate, expected] of [[changedTestHead, /PR head changed a frozen red test/],
-        ['b'.repeat(40), /Cannot verify frozen red test files at the PR head/]]) {
+        ['b'.repeat(headSha.length), /Cannot verify frozen red test files at the PR head/],
+        [headSha.slice(0, -1), /exact PR head commit/],
+        ...(objectFormat === 'sha256' ? [[headSha.slice(0, 40), /exact PR head commit/]] : [])]) {
         const submitted = makeTask(data.nodeId, 'implementation_pr', { ...data.artifacts.implementation_pr.value, headSha: candidate });
         assert.throws(() => submit(opts, submitted), expected);
         assert.equal(status(opts).artifacts.implementation_pr, undefined);

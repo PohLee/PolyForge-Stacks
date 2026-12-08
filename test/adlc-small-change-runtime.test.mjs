@@ -79,6 +79,20 @@ test('small-change submission accepts a modified or added file at an admitted pa
   assert.equal(result.scopeEvidenceRef, 'scope://1');
 });
 
+test('small-change admission and submission accept full SHA-256 commits', async () => {
+  const baseSha = 'a'.repeat(64);
+  const headSha = 'b'.repeat(64);
+  const proposal = request({ baseSha });
+  const admission = await assessSmallChangeAdmission(proposal, observedCheckout({ head: baseSha }));
+  assert.equal(admission.outcome, 'eligible');
+  const inspect = observedDiff({ base: baseSha, head: headSha,
+    scope: { outcome: 'within-scope', headSha, evidenceRef: 'scope://1' },
+    check: { id: 'unit', headSha, result: 'pass', evidenceRef: 'check://1' } });
+  const result = await inspectSmallChangeSubmission({ ...proposal, admission }, artifacts(headSha, headSha), inspect);
+  assert.equal(result.outcome, 'eligible');
+  assert.equal(result.headSha, headSha);
+});
+
 test('small-change submission falls back for out-of-scope or unverified candidates', async () => {
   const cases = [
     [artifacts('v1'), observedDiff()],

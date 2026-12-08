@@ -30,7 +30,13 @@ export function readProjectMemory(project, featureInput) {
     try {
       return parseContractFolder(parts.slice(0, 3).join('/')).slug === scope;
     } catch {
-      return false;
+      const [year, month, folder] = parts;
+      const legacy = /^(\d{2})(\d{2})(\d{2})_(.+)_\d+$/.exec(folder);
+      if (!legacy || !/^\d{4}$/.test(year) || year.slice(2) !== legacy[1] || month !== legacy[2]) return false;
+      const date = `${year}-${month}-${legacy[3]}`;
+      const timestamp = Date.parse(date);
+      return Number.isFinite(timestamp) && new Date(timestamp).toISOString().startsWith(date + 'T') &&
+        words(legacy[4]) === scope;
     }
   }
 

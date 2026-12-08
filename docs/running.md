@@ -2,6 +2,18 @@
 
 Start in the project root. Read `.agents/polyforge/index.md` and the selected stack guide. Use the **dispatcher** in the locked release, `node <release>/bin/polyforge.mjs`. The examples call this command `polyforge`. It verifies installed files and locates older runs after an update. When the project is not a Git repository, pass `--project .` to every workflow command. Never substitute a different release for a missing pin.
 
+## Import an initial contract baseline
+
+Commit the project owner's reviewed `initial-baseline.json`, the contract index, each contract lock, its files, and the review sources. The manifest records `kind: "initial-project-baseline"`, `id`, `revisionId`, and a `review` describing the owner's authorization. Its `contracts` list contains active index entries. Its `files` and `sources` lists contain repository-relative `path` and `sha256` pairs. The `files` list can also cover shared contract guidance. Record the manifest ID, revision, and digest in each lock's `approvalManifest`, with `supersedes: null`. Compute all digests over the Git blob bytes in the reviewed commit.
+
+```sh
+polyforge import-baseline --commit FULL_COMMIT
+polyforge import-baseline --commit FULL_COMMIT --contract PRC-687256771405 > workflow-input.json
+polyforge start --stack adlc --graph technical-design --version 0.1.7 --mode manual --inputs workflow-input.json
+```
+
+The command verifies the entire baseline before returning product pins. With `--contract`, the output contains the selected product pin, the feature slug, and a versioned requirement identified by the contract ID and commit. Use `--root` if the contract root differs from `knowledge/contracts`. The output is tied to the supplied historical commit. Initial pins are local technical-design inputs. Formal publication and implementation still require the applicable host receipts and signed evidence.
+
 ## Personal harness confirmation
 
 For a single-user manual run, leave `POLYFORGE_AUTHORITY` unset. The local operator has the `human-owner` role. Every governed submission includes the rationale and evidence. For a human decision, omit `actor` and `authority`. Keep the independent review session where required.
@@ -64,7 +76,7 @@ After a request-triage disposition, present the CLI's `triageSummary` to the req
 
 ## Project Memory
 
-Put shared Markdown, JSON, or Gherkin `.feature` files directly under `knowledge/intents/` or `knowledge/contracts/`. Existing `knowledge/contract/` files are also read for compatibility; new contracts belong under `knowledge/contracts/`. Use the feature as a subdirectory name for feature-specific documents, for example `knowledge/intents/orders/decisions.md`. A run with `feature: "orders"` includes matching directory names, file stems, and formal contract slugs before shared notes. Runs without a feature receive the shared notes. Keep source decision IDs, revisions, and approval references in the notes.
+Put shared Markdown, JSON, or Gherkin `.feature` files directly under `knowledge/intents/` or `knowledge/contracts/`. Existing `knowledge/contract/` files are also read for compatibility. New contracts belong under `knowledge/contracts/`. Use the feature as a subdirectory name for feature-specific documents, for example `knowledge/intents/orders/decisions.md`. A run with `feature: "orders"` includes matching directory names, file stems, formal contract slugs, and the feature in legacy directories such as `2026/12/261208_orders_13` before shared notes. Runs without a feature receive the shared notes. Keep source decision IDs, revisions, and approval references in the notes.
 
 For an active local run, `next` reads these files from the current checkout and returns `projectMemory` with the feature, source paths, and excerpts. Complete files include a SHA-256 digest. The brief includes up to 12 sources with 4 KiB per source and 16 KiB total. If `incomplete` is true, check the relevant source files before relying on the brief. Use Project Memory as sourced context and verify approvals through the workflow's existing rules.
 

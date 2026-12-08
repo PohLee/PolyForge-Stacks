@@ -46,6 +46,7 @@ import {
   judgeVerificationManifest,
 } from '../shared/adlc/product-method-contracts.mjs';
 import { validateContractPins } from '../shared/adlc-creative-team/contracts/contract-pins.mjs';
+import { isGitObjectId } from '../shared/adlc-creative-team/contracts/git-object-id.mjs';
 import { sameProjectPath } from './project-path.mjs';
 
 const productValidators = {
@@ -124,7 +125,6 @@ function approvedSubject(state, gate, outcome, name) {
   );
   return { decision, subject };
 }
-const sha40 = (x) => typeof x === 'string' && /^[a-f0-9]{40}$/.test(x);
 function validMergeRequest(r) {
   requireThat(
     present(r?.runId) &&
@@ -132,7 +132,7 @@ function validMergeRequest(r) {
       /^[^/\s]+\/[^/\s]+$/.test(r.repository ?? '') &&
       Number.isSafeInteger(r.pullNumber) &&
       r.pullNumber > 0 &&
-      sha40(r.headSha) &&
+      isGitObjectId(r.headSha) &&
       present(r.manifest?.id) &&
       present(r.manifest?.revisionId) &&
       ['low', 'medium', 'high'].includes(r.riskLevel) &&
@@ -536,7 +536,7 @@ export function validateDomain({
             receipt.decisionId === r.decisionId &&
             receipt.manifestId === r.manifest.id &&
             receipt.revisionId === r.manifest.revisionId &&
-            sha40(receipt.mergeCommitSha),
+            isGitObjectId(receipt.mergeCommitSha),
           'Delivery observation must bind an exact merge receipt',
         );
         requireThat(

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
 import { sign } from 'node:crypto';
+import { importInitialContractBaseline } from './initial-contract-baseline.mjs';
 import {
   start,
   hook,
@@ -19,6 +20,7 @@ import {
 } from './engine.mjs';
 
 const usage = `PolyForge portable runtime
+  import-baseline --commit COMMIT [--contract ID] [--root PATH] [--project DIR]
   start --stack ID --graph ID --mode manual|assisted|autonomous --inputs FILE [--version VERSION] [--project DIR] [--run ID]
   next|status|hook|recover --run ID [--project DIR]
   child-start|child-collect --run ID --node ID [--project DIR]
@@ -44,7 +46,11 @@ try {
   }
   const common = { project: opts.project, runId: opts.run };
   let result;
-  if (command === 'start') {
+  if (command === 'import-baseline') {
+    if (Object.keys(opts).some(option => !['commit', 'contract', 'root', 'project'].includes(option)))
+      throw new Error('import-baseline accepts --commit, --contract, --root and --project');
+    result = importInitialContractBaseline({ project: opts.project, commit: opts.commit, root: opts.root, contractId: opts.contract });
+  } else if (command === 'start') {
     if (!opts.stack || !opts.graph || !opts.mode || !opts.inputs)
       throw new Error('start requires --stack, --graph, --mode and --inputs');
     result = start({
