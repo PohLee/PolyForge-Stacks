@@ -86,17 +86,32 @@ Two composable stacks ship **45 workflows (70 versioned graphs)**, **76 domain m
 - **Node.js 24.11 or newer** (zero external runtime dependencies).
 - Git (required for project-scoped initialization and handoff verification).
 
-### 1. Build and Pack from Checkout
-This repository is currently private in npm configuration pending distribution review, so install from a locally built archive or checkout:
+### Install from a Checkout
+
+From your target Git repository, run the installer in the Stacks checkout. It builds the portable release and initializes the current project with both stacks. On Windows, run the shell command in Git Bash.
 
 ```sh
-npm run build
+sh /path/to/PolyForge-Stacks/install.sh
+```
+
+To select a target and customize the install, pass the options for `polyforge init`:
+
+```sh
+sh /path/to/PolyForge-Stacks/install.sh \
+  --scope project --stacks adlc --harnesses claude --project /path/to/your-project
+```
+
+### Build and Install an npm Archive
+
+To distribute a self-contained archive, run this from the Stacks checkout. The `prepack` hook builds and checks the release.
+
+```sh
 npm pack
 ```
 
 This produces `polyforge-stacks-1.0.0.tgz` in the repository root.
 
-### 2. Initialize a Project (Recommended)
+#### Initialize a Project
 Run against your target Git repository (replace placeholder paths with absolute paths):
 
 ```sh
@@ -122,7 +137,7 @@ npx --package=/path/to/polyforge-stacks-1.0.0.tgz polyforge init \
 > - `knowledge/` directories (including `knowledge/contract` and `knowledge/contracts`) without overwriting existing content
 > - `.polyforge/local/.gitignore` so local run state stays private and out of Git
 
-### 3. Global Installation & Project Binding (Optional)
+#### Global Installation & Project Binding
 Install once under `~/.polyforge/` and link selected harness entries globally:
 
 ```sh
@@ -142,6 +157,8 @@ node ~/.polyforge/releases/<release-id>/bin/polyforge.mjs init \
 ```
 
 > On Windows environments without symlink privileges, pass `--link-mode copy` on global `init` to install hash-verified managed copies instead of symlinks, or use `--scope project`.
+
+See the [npm release steps](docs/install.md#publish-a-registry-release) for registry distribution.
 
 ### Supported Harnesses
 

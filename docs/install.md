@@ -28,3 +28,14 @@ The installer checks package file hashes and stores a content-derived release ID
 If a transaction is interrupted, `doctor` reports the journal. Verify no installer is still running, remove the stale `.polyforge/install.lock` directory in the affected scope, and run `recover --scope project` or `recover --scope global`. Recovery restores journaled files and links. Releases already copied remain available. If Windows cannot create a symlink, the installer reports the error and restores the previous entries; project installation is an alternative. Use `--link-mode copy` on global init to explicitly install managed thin copies instead of symlinks. The installer checks their hashes and refuses to overwrite edits. Changing an existing installation between copy and symlink modes in place is not supported. Automatic stale-lock detection is not implemented.
 
 In a project, invoke the installed CLI from its release directory or use the current npm package to dispatch `start`, `next`, `submit`, `review`, `decide`, `status`, and `handoff` to the locked release. Workflow support and limitations are documented in the portable stack content and runtime documentation. Existing Paperclip assignments remain authoritative in their host; a local file or role name does not confer approval or prove an external action.
+
+## Publish a Registry Release
+
+From the Stacks checkout, run `npm run build`, `npm run test:archive`, and `npm pack --dry-run`. Review the file list and the distribution licenses and notices. Once distribution review is complete, remove `"private": true` from `package.json` in the release checkout. Log in with an npm account authorized to publish under `@polyforge` and run `npm publish --access public`. See [npm's scoped publishing guide](https://docs.npmjs.com/creating-and-publishing-scoped-public-packages/).
+
+After publication, run this from a target Git repository to initialize both stacks. Pin the version to select the same release on each machine.
+
+```sh
+npm exec --yes --package=@polyforge/stacks@1.0.0 -- polyforge init \
+  --scope project --stacks adlc,adlc-creative
+```
