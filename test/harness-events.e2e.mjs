@@ -3,13 +3,14 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { selfReviewRounds } from './review-evidence-fixture.mjs';
+import { selfReviewRounds, supervisorEvidence } from './review-evidence-fixture.mjs';
 
-function fixture(t, harness) {
+function fixture(t, harness, signed = true) {
   const project = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'polyforge native hook ')));
   t.after(() => rmSync(project, { recursive: true, force: true }));
   const config = path.join(project, 'claude-home');
@@ -23,6 +24,7 @@ function fixture(t, harness) {
   for (const key of ['CLAUDECODE', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'OPENAI_BASE_URL', 'POLYFORGE_RUN_ID',
     'PAPERCLIP_RUN_ID', 'PAPERCLIP_TASK_ID']) delete env[key];
 
+  if (!signed) delete env.POLYFORGE_AUTHORITY;
   const invoke = (bin, args, environment = env) => {
     const processResult = spawnSync(bin, args, { cwd: project, env: environment,
       encoding: 'utf8', input: '', timeout: 25000, windowsHide: true });
@@ -36,7 +38,7 @@ function fixture(t, harness) {
 
   invoke('git', ['init', '--quiet']);
   polyforge('init', '--scope', 'project', '--stacks', 'adlc', '--harnesses', harness, '--hooks');
-  write('authority.json', { project, starter: { id: 'owner', roles: ['human-owner'], modes: ['manual'] }, keys: [] });
+  if (signed) write('authority.json', { project, starter: { id: 'owner', roles: ['human-owner'], modes: ['manual'] }, keys: [] });
   const request = { id: 'hook-request', version: '1' };
   write('inputs.json', { source_request: request });
   const memory = 'Release notes are verified against the approved rollout plan.';
@@ -44,6 +46,28 @@ function fixture(t, harness) {
   polyforge('start', '--stack', 'adlc', '--graph', 'request-triage', '--mode', 'manual',
     '--inputs', 'inputs.json', '--run', 'native-hook');
   return { project, env, invoke, polyforge, write, request, memory };
+}
+
+function submitAssessment({ project, request, write, polyforge }) {
+  const { release } = JSON.parse(readFileSync(path.join(project, '.agents/polyforge/stack.lock.json')));
+  const opts = { project, runId: 'native-hook', releaseRoot: path.join(project, '.agents/polyforge/releases', release) };
+  const art = (value) => ({ version: '1', value });
+  const lookup = { result: 'none', sourceRef: 'search' };
+  const artifacts = {
+    triage_report: art({ id: 'report', version: '1', requestRefs: [request], category: 'bug', surface: 'issue',
+      disposition: 'needs-info', reason: 'Reproduction is missing', questions: ['Which screen?'],
+      duplicateCheck: lookup, priorDecisionCheck: lookup, claimCheck: { result: 'confirmed', sourceRef: 'request' } }),
+    request_brief: art({ id: 'brief', version: '1', sourceRef: request.id, literalAsk: 'Fix export',
+      underlyingProblem: 'Export fails', affectedUser: 'reader', desiredOutcome: 'Read exported rows',
+      acceptanceBoundary: 'Export completes', owner: 'owner', mustHaves: [], hardConstraints: [],
+      exclusions: [], unknowns: [], problemStatus: 'confirmed' }),
+    grill_record: art({ itemId: request.id, itemVersion: request.version, sentAt: '2026-01-01', asOf: '2026-01-02',
+      humanQuestions: [], factualAnswers: [], status: 'answered' }),
+  };
+  write('submit.json', { nodeId: 'assess-request', actor: 'author', session: 'author-session', artifacts,
+    selfReviews: selfReviewRounds(opts, 'assess-request', artifacts) });
+  polyforge('submit', '--run', 'native-hook', '--data', 'submit.json');
+  return opts;
 }
 
 test('Claude Code SessionStart receives the installed PolyForge route and project context', (t) => {
@@ -69,32 +93,14 @@ test('Claude Code SessionStart receives the installed PolyForge route and projec
   assert.equal(dispatch.projectMemory.sources[0].content, memory);
   assert.equal(polyforge('status', '--run', 'native-hook'), before);
 
-  const { release } = JSON.parse(readFileSync(path.join(project, '.agents/polyforge/stack.lock.json')));
-  const opts = { project, runId: 'native-hook', releaseRoot: path.join(project, '.agents/polyforge/releases', release) };
-  const art = (value) => ({ version: '1', value });
-  const lookup = { result: 'none', sourceRef: 'search' };
-  const artifacts = {
-    triage_report: art({ id: 'report', version: '1', requestRefs: [request], category: 'bug', surface: 'issue',
-      disposition: 'needs-info', reason: 'Reproduction is missing', questions: ['Which screen?'],
-      duplicateCheck: lookup, priorDecisionCheck: lookup, claimCheck: { result: 'confirmed', sourceRef: 'request' } }),
-    request_brief: art({ id: 'brief', version: '1', sourceRef: request.id, literalAsk: 'Fix export',
-      underlyingProblem: 'Export fails', affectedUser: 'reader', desiredOutcome: 'Read exported rows',
-      acceptanceBoundary: 'Export completes', owner: 'owner', mustHaves: [], hardConstraints: [],
-      exclusions: [], unknowns: [], problemStatus: 'confirmed' }),
-    grill_record: art({ itemId: request.id, itemVersion: request.version, sentAt: '2026-01-01', asOf: '2026-01-02',
-      humanQuestions: [], factualAnswers: [], status: 'answered' }),
-  };
-  write('submit.json', { nodeId: 'assess-request', actor: 'author', session: 'author-session', artifacts,
-    selfReviews: selfReviewRounds(opts, 'assess-request', artifacts) });
-  polyforge('submit', '--run', 'native-hook', '--data', 'submit.json');
+  submitAssessment({ project, request, write, polyforge });
   const review = summary(session('review'));
   assert.deepEqual(review.routes, [{ nodeId: 'assess-request', action: 'review' }]);
   assert.equal(review.projectMemory, undefined);
   assert.match(session('host', { ...env, PAPERCLIP_RUN_ID: 'assigned' }), /PolyForge route: host\./);
 });
 
-test('Codex SessionStart includes the installed hook context in the model request', async (t) => {
-  const { project, env, memory } = fixture(t, 'codex');
+async function codexPrompt(t, { project, env }, prompt) {
   const requests = [];
   const server = createServer(async (request, response) => {
     const body = Buffer.concat(await Array.fromAsync(request)).toString('utf8');
@@ -116,7 +122,7 @@ test('Codex SessionStart includes the installed hook context in the model reques
     '-c', 'model_providers.polyforge_fixture.wire_api="responses"',
     '-c', 'model_providers.polyforge_fixture.request_max_retries=0',
     '-c', 'model_providers.polyforge_fixture.stream_max_retries=0',
-    '-m', 'gpt-5', 'Inspect the current workflow.'];
+    '-m', 'gpt-5', prompt];
   const child = spawn(env.POLYFORGE_CODEX_BIN || 'codex', args, {
     cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   });
@@ -126,9 +132,40 @@ test('Codex SessionStart includes the installed hook context in the model reques
     const [chunks, [exitCode]] = await Promise.all([Array.fromAsync(child.stdout), once(child, 'close')]);
     assert.equal(exitCode, 1);
     assert.match(Buffer.concat(chunks).toString('utf8'), /Offline hook fixture complete/);
-    assert(requests.some((body) => body.includes(memory) && body.includes('PolyForge route: inspect') &&
-      body.includes('native-hook') && body.includes('assess-request') && body.includes('dispatch')));
+    return requests;
   } finally {
     clearTimeout(timeout);
   }
+}
+
+test('Codex SessionStart includes the installed hook context in the model request', async (t) => {
+  const f = fixture(t, 'codex');
+  const requests = await codexPrompt(t, f, 'Inspect the current workflow.');
+  assert(requests.some((body) => body.includes(f.memory) && body.includes('PolyForge route: inspect') &&
+    body.includes('native-hook') && body.includes('assess-request') && body.includes('dispatch')));
+});
+
+test('Codex user messages confirm a keyless triage review and decision', async (t) => {
+  const f = fixture(t, 'codex', false);
+  const opts = submitAssessment(f);
+  const nodeId = 'assess-request';
+  f.write('review.json', { nodeId, session: 'independent-review', isolationEvidence: 'separate review session',
+    outcome: 'approve', rationale: 'Checked the report against the request', evidence: supervisorEvidence(opts, nodeId) });
+  f.write('decision.json', { nodeId: 'triage-disposition', outcome: 'needs-info', rationale: 'Missing reproduction',
+    evidence: ['triage_report', 'source_request'] });
+  for (const [command, file] of [['review', 'review.json'], ['decide', 'decision.json']]) {
+    const submit = () => JSON.parse(f.polyforge(command, '--run', opts.runId, '--data', file));
+    const pending = submit();
+    assert.equal(pending.status, 'awaiting-confirmation');
+    const code = pending.confirm.split(' ').at(-1);
+    const bytes = readFileSync(path.join(f.project, '.polyforge/local/confirmations', code + '.pending'));
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    t.after(() => rmSync(path.join(userInfo().homedir, '.polyforge/confirmations', digest), { force: true }));
+    await codexPrompt(t, f, pending.confirm);
+    assert.ok(submit().revision > pending.revision);
+  }
+  const recovered = JSON.parse(f.polyforge('recover', '--run', opts.runId));
+  assert.equal(recovered.ends[0].output, 'request_needs_info');
+  assert.equal(recovered.reviews[0].authority.method, 'harness');
+  assert.equal(recovered.decisions[0].authority.method, 'harness');
 });

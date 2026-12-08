@@ -222,8 +222,15 @@ Use `--scope global` for global installations. See the [installation guide](docs
 
 ## Usage
 
-### 1. Configure Local Operator Authority
-Local workflows verify human approvals, supervisor reviews, and external-fact attestations against an operator-controlled trust file outside the repository.
+### 1. Confirm local work in your harness
+
+For personal use, start a manual workflow with `POLYFORGE_AUTHORITY` unset. A fresh project install enables hooks for the selected harness (Codex by default). When a review or decision is ready, the harness shows the outcome, evidence and exact confirmation reply. Send that reply in chat to approve. You can also decline. Each reply applies to that proposal and checkpoint.
+
+For an existing project, update from this release with `polyforge update --scope project --hooks`, reload the harness and trust its project hooks. Start a new run to use chat confirmation. See [local approvals](docs/running.md#personal-harness-confirmation).
+
+#### Optional signed operator setup
+
+Use an operator-controlled trust file for signed runs, additional roles, verified model seats or independently attested external facts.
 
 Generate Ed25519 keys in a private directory outside the checkout:
 
@@ -253,7 +260,7 @@ Keep private keys away from agents. Inspect checkpoints, inputs, and evidence be
 
 ### 2. Run Workflows from Your Coding Harness
 
-After project installation, the project instruction routes software delivery tasks through the PolyForge skill when the harness loads and follows `AGENTS.md`. You can also invoke `$polyforge` (Codex) or `/polyforge` (supported command-oriented harnesses), for example `plan a password reset feature`, `implement PRD 42`, `orchestrate the remaining PRD`, or `fix GitHub issue 123`. The agent checks existing work, chooses an installed workflow and starts it when its inputs and authority are available. See [automatic routing](docs/automatic-routing.md) for routing and blockers. The local default is `manual`; to change it, create `.agents/polyforge/routing.json` with `{"defaultMode":"assisted"}` or `{"defaultMode":"autonomous"}` and grant that mode in the local authority file. An explicit user-selected mode takes precedence. This is agent-driven and depends on harness instruction discovery; native lifecycle hooks can be enabled explicitly with `--hooks`.
+After project installation, the project instruction routes software delivery tasks through the PolyForge skill when the harness loads and follows `AGENTS.md`. You can also invoke `$polyforge` (Codex) or `/polyforge` (supported command-oriented harnesses), for example `plan a password reset feature`, `implement PRD 42`, `orchestrate the remaining PRD`, or `fix GitHub issue 123`. The agent checks existing work, chooses an installed workflow and starts it when its inputs and authority are available. See [automatic routing](docs/automatic-routing.md) for routing and blockers. The local default is `manual`; to change it, create `.agents/polyforge/routing.json` with `{"defaultMode":"assisted"}` or `{"defaultMode":"autonomous"}` and grant that mode in the local authority file. An explicit user-selected mode takes precedence. This is agent-driven and depends on harness instruction discovery; use `--hooks` to enable native hooks on an existing project.
 1. Open the initialized repository in your harness and invoke `/polyforge` (Claude Code, OpenCode, Gemini CLI) or `$polyforge` (Codex).
 2. Read `.agents/polyforge/index.md` and the selected stack guide (`dist/portable/<stack>/README.md` inside the pinned release).
 3. Assign a generic agent or sub-agent to each authorized step using the virtual role instruction and method files returned by the dispatcher.
@@ -281,9 +288,9 @@ flowchart TD
     START["polyforge start (Pinned Release + Inputs)"] --> NEXT["polyforge next (Active Node, Role and Method)"]
     NEXT --> WORK["Generic Agent / Sub-Agent (Virtual Role + Self-Review)"]
     WORK --> SUBMIT["polyforge submit (Versioned Artifacts + Evidence)"]
-    SUBMIT --> REVIEW["polyforge review (Independent Supervisor + Ed25519)"]
+    SUBMIT --> REVIEW["polyforge review (Independent Supervisor)"]
     REVIEW -->|"rework"| NEXT
-    REVIEW -->|"approve"| DECIDE["polyforge decide (Signed Gate Decision + Attestation)"]
+    REVIEW -->|"approve"| DECIDE["polyforge decide (Authorized Gate Decision)"]
     DECIDE -->|"more nodes / child-start"| NEXT
     DECIDE -->|"terminal"| DONE["Validated Contracted Output"]
 ```
@@ -300,10 +307,10 @@ polyforge next --run example
 # 3. Submit task outputs (artifacts, isolation evidence, self-reviews)
 polyforge submit --run example --data assessment.json
 
-# 4. Submit a signed independent supervisor review (approve | rework)
+# 4. Submit an independent supervisor review (approve | rework)
 polyforge review --run example --data reviewed.json
 
-# 5. Submit a signed gate decision
+# 5. Submit a gate decision
 polyforge decide --run example --data decision.json
 
 # 6. Inspect current run status
@@ -319,7 +326,7 @@ polyforge status --run example
 | `sign-decision` | Sign a gate decision or supervisor review payload with an operator key |
 | `child-start` / `child-collect` | Launch and collect pinned child workflows for composed graphs |
 | `hook --run <id>` | Return a read-only lifecycle instruction (`inspect`, `held`, etc.) without dispatching work |
-| `recover --run <id>` | Re-verify recorded supervisor signatures, role authority, and pinned definitions after an interruption |
+| `recover --run <id>` | Re-verify recorded approvals, role authority, and pinned definitions after an interruption |
 
 See [execution and operator setup](docs/running.md), [portable domain checks](docs/domain.md), and executable payload fixtures in [test/journeys.test.mjs](test/journeys.test.mjs).
 

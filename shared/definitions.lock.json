@@ -2,12 +2,13 @@
   "format": 2,
   "workflowContracts": "f3b9f6ff428408d99df0ff75716d37cd42acfbd08d395cae8f26cb512929f3ce",
   "runtime": {
-    "cli.mjs": "a2e7919ff661301bf2a178b545b8e25e8bae6356ca3ae9c7920283875ebca807",
+    "cli.mjs": "dfd513480a4fb5c6093bf8dfc00dac43e5e21c2f37f023e9c544cab1e5f38301",
     "composition.mjs": "9733808856e70b587cecc70738956eae6bf25cc668e765967963dc038a382a2e",
     "domain.mjs": "c9aec1b6d513e75b39c60ac7a892bc260e4da4e1054beeb766bbad3fcd1fd938",
-    "engine.mjs": "3f8c5d7fbbd5f08b4ee1d932cf75292a36100fc9d89e24704b1dd8f6796a4ebf",
+    "engine.mjs": "4ef68ece9946108fb86d5a9be2c751a5af80c38cfbb61fd2f49b144ab66a9d8d",
     "frozen-red-tests.mjs": "c29df7330e65c6bf25bdbc0bf35117dfe8499c90d976288ce808338b55b2d16c",
     "handoff.mjs": "7e3529763e85b1663ab6321b525b01119e00b28d61a79b31db3083b8ff4d49e6",
+    "harness-confirmation.mjs": "e64544267975566c6025d876207b9a3ceba9e8a7b50258020a1bb89271d17aa3",
     "harness-context.mjs": "37686785bde4be7a4ba08cbfc33709454d9edd9fdf8e63f796ad1df592b399e4",
     "project-memory.mjs": "dd75fd0bb428b2d8a81d02974d29e822bb017952f5299bd91605b034f8a51f05",
     "project-path.mjs": "a8789938299b161001bf697a1f67ab61abcc73d524fe737ab0580d941334472b",
@@ -304,7 +305,7 @@
         "templates/contracts/2026/11/26112607_feat-orders_PRC-687256771405/technical/README.md": "c470845971775a3a603e2100593d8c8cda56b8b0ac2b25a9a47906fc7f19c2bc",
         "templates/contracts/CODEOWNERS.example": "7f4adb67a0785e2fb2bfa3d3188203270fb7ea1e8847ed7976931df7d861a211",
         "templates/contracts/INDEX.json": "c5095ab0f12be1f30a9570d1fda84950b5430dc00f6d081cb6320cf10ef4e5bb",
-        "README.md": "ca4bd710a0916b50aef638e45efdfb817dcd8600c6c22cf5e69a6a783ad83405"
+        "README.md": "38062f67fc319fbb4345ea8f72b6a91eb6bc415840f77b7795dff79bb64eba1a"
       }
     },
     "adlc-creative": {
@@ -604,7 +605,7 @@
         "policies/runtime-capabilities.md": "1551dbe0cc66caa9c7f29cb7d9b85e5fc120b5ab175ffcc95da4a8b29735bad6",
         "policy.md": "8665d38316df6a2729aad484600afab75b692778842ee3a09921d841fe35b045",
         "templates/interview/questionnaire.json": "2498e6e92d8223bf6869f86e33e8d86b0e093e63154e8b0c853d0a7e5fe52ac1",
-        "README.md": "9a9cf969f3eea8e308e2ef12046f4382c3400648f5a6b78a69846bbad7170760"
+        "README.md": "8b568f38a26f91454be6f876b12deef81d825de4bad6cf92474ba27169e27454"
       }
     }
   }

@@ -9,6 +9,85 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hash = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const freshTemp = (prefix) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+test('a personal manual decision advances only after a matching harness reply', (t) => {
+  const project = freshTemp('polyforge-personal-');
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const env = { ...process.env };
+  for (const key of ['POLYFORGE_AUTHORITY', 'POLYFORGE_RUN_ID', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_TASK_ID']) delete env[key];
+  const invoke = (args, extra) => spawnSync(process.execPath, args, { cwd: project, encoding: 'utf8', env, ...extra });
+  const cli = (...args) => {
+    const result = invoke([path.join(root, 'bin/polyforge.mjs'), ...args, '--project', project]);
+    if (result.status !== 0) throw Error(result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const write = (name, value) => fs.writeFileSync(path.join(project, name), JSON.stringify(value));
+  const installed = cli('init', '--scope', 'project', '--stacks', 'adlc-creative');
+  assert.deepEqual(installed.nativeHooks, ['codex']);
+  const hook = JSON.parse(fs.readFileSync(path.join(project, '.codex/hooks.json'))).hooks.UserPromptSubmit;
+  assert.match(hook[0].hooks[0].command, /harness-hook/);
+  write('inputs.json', { scope: 'none', surfaceMode: 'none', explorationMode: 'none' });
+  const run = ['--run', 'personal'];
+  const started = cli('start', ...run, '--stack', 'adlc-creative', '--graph', 'creative-intake',
+    '--mode', 'manual', '--inputs', 'inputs.json');
+  assert.deepEqual(started.startedBy, { id: 'local-owner', roles: ['human-owner'] });
+  for (const [nodeId, kind, value] of [
+    ['read-context', 'context_inventory', { summary: 'No surface change', sources: ['brief'] }],
+    ['clarify-brief', 'clarification_record', { questions: ['Design needed?'], knownAnswers: ['No'] }],
+    ['synthesize-brief', 'creative_brief', { objective: 'No visual changes', audience: 'maintainers' }],
+  ]) {
+    write('task.json', { nodeId, actor: 'worker', session: nodeId, artifacts: { [kind]: { version: '1', value } } });
+    cli('submit', ...run, '--data', 'task.json');
+  }
+  const proposal = { nodeId: 'route-work', outcome: 'no-design-work', rationale: 'No design requested',
+    evidence: ['creative_brief', 'scope', 'surfaceMode', 'explorationMode'] };
+  write('decision.json', proposal);
+  const decide = () => cli('decide', ...run, '--data', 'decision.json');
+  const pending = decide();
+  assert.equal(pending.status, 'awaiting-confirmation');
+  assert.equal(pending.proposal.subjects.creative_brief.version, '1');
+  const reply = (prompt, fields = {}, environment = env) => {
+    const result = invoke([path.join(project, '.agents/polyforge/harness-hook.mjs'), 'codex'], {
+      input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt, ...fields }), env: environment,
+    });
+    return result;
+  };
+  const trackReceipt = (request) => {
+    const code = request.confirm.split(' ').at(-1);
+    const bytes = fs.readFileSync(path.join(project, '.polyforge/local/confirmations', code + '.pending'));
+    const file = path.join(os.userInfo().homedir, '.polyforge/confirmations', hash(bytes));
+    t.after(() => fs.rmSync(file, { force: true }));
+    return file;
+  };
+  trackReceipt(pending);
+  assert.equal(reply('yes').status, 0);
+  assert.equal(reply(pending.confirm, { agent_id: 'child' }).status, 0);
+  assert.equal(reply(pending.confirm, {}, { ...env, PAPERCLIP_RUN_ID: 'host' }).status, 0);
+  assert.deepEqual(decide(), pending);
+  assert.equal(cli('status', ...run).revision, pending.revision);
+  cli('recover', ...run);
+  assert.match(reply(pending.confirm).stderr, /stale/);
+  const updated = decide();
+  trackReceipt(updated);
+  assert.notEqual(updated.confirm, pending.confirm);
+  assert.equal(reply(updated.decline).status, 0);
+  assert.throws(decide, /declined/);
+  write('decision.json', { ...proposal, rationale: 'Owner checked the revised brief' });
+  const final = decide();
+  const receipt = trackReceipt(final);
+  assert.notEqual(final.confirm, updated.confirm);
+  assert.equal(reply(final.confirm).status, 0);
+  write('decision.json', { ...proposal, rationale: 'Different rationale' });
+  assert.equal(decide().status, 'awaiting-confirmation');
+  write('decision.json', { ...proposal, rationale: 'Owner checked the revised brief' });
+  const completed = decide();
+  assert.equal(completed.ends[0].nodeId, 'no-design-work');
+  assert.equal(completed.decisions[0].authority.method, 'harness');
+  assert.equal(completed.decisions[0].subjectsSigned, false);
+  cli('recover', ...run);
+  fs.unlinkSync(receipt);
+  assert.throws(() => cli('recover', ...run), /no longer verifies/);
+});
+
 function fixture(version = 'one') {
   const dir = freshTemp('polyforge-install-');
   const launcher = ['bin/polyforge.mjs', 'install/installer.mjs', 'install/hook-registration.mjs', 'install/harness-hook.mjs',
@@ -69,7 +148,7 @@ test('project hooks preserve other client settings and unregister across rollbac
     const result = run(pkg, project, ...args, '--scope', 'project');
     assert.equal(result.status, 0, result.stderr);
   };
-  invoke('init', '--stacks', 'adlc', '--harnesses', 'codex,claude,gemini,copilot,opencode');
+  invoke('init', '--stacks', 'adlc', '--harnesses', 'codex,claude,gemini,copilot,opencode', '--no-hooks');
   invoke('update', '--hooks');
   const settings = JSON.parse(fs.readFileSync(file));
   assert.deepEqual(settings.permissions, existing.permissions);

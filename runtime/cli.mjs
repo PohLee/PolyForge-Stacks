@@ -26,7 +26,8 @@ const usage = `PolyForge portable runtime
   sign-start --stack ID --mode MODE --run ID --graph ID --version VERSION --inputs FILE --data FILE --key FILE --key-id ID
   submit|review|decide --run ID --data FILE [--project DIR]
 
-Inputs and data are JSON files. For decision signing, see docs/running.md.`;
+Inputs and data are JSON files. Personal manual reviews and decisions return a chat confirmation request.
+See docs/running.md for harness replies and signed operator setup.`;
 try {
   const [command, ...args] = process.argv.slice(2);
   if (!command || command === 'help' || command === '--help') {

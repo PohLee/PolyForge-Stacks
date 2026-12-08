@@ -21,7 +21,19 @@ const command = (harness) => `node -e "${bootstrap}" ${harness}`;
 export const openCodeSource = `import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
-export const PolyForge = async ({ worktree, directory }) => ({
+export const PolyForge = async ({ worktree, directory, client }) => ({
+  'chat.message': async ({ sessionID }, { message, parts }) => {
+    if (message.role !== 'user' || parts.length !== 1) return;
+    const [part] = parts;
+    if (part.type !== 'text' || part.synthetic || part.ignored || !/^polyforge (confirm|decline) [0-9a-f]{20}$/.test(part.text.trim())) return;
+    const { data: session } = await client.session.get({ path: { id: sessionID } });
+    if (session?.id !== sessionID || session.parentID) return;
+    const root = worktree || directory;
+    const result = spawnSync('node', [join(root, '${hookLauncher}'), 'opencode'], {
+      cwd: root, input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: part.text }), encoding: 'utf8', timeout: 18000,
+    });
+    if (result.status !== 0) throw new Error(result.stderr || 'PolyForge confirmation failed');
+  },
   'experimental.chat.system.transform': async (_input, output) => {
     const root = worktree || directory;
     const result = spawnSync('node', [join(root, '${hookLauncher}'), 'opencode'], {
@@ -34,35 +46,38 @@ export const PolyForge = async ({ worktree, directory }) => ({
 });
 `;
 
-export function hookConfigWrites(project, previous, selected, assertFile) {
+export function hookConfigWrites(project, previous, selected, assertFile, confirmations = true) {
   const writes = [];
   for (const [harness, relative] of Object.entries(registrations)) {
     if (!previous.includes(harness) && !selected.includes(harness)) continue;
     const file = path.join(project, relative);
     assertFile(file);
     const copilot = harness === 'copilot';
-    const event = copilot ? 'sessionStart' : 'SessionStart';
+    const events = copilot ? ['sessionStart', 'userPromptSubmitted']
+      : ['SessionStart', harness === 'gemini' ? 'BeforeAgent' : 'UserPromptSubmit'];
     const original = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
     const settings = original === null ? (copilot ? { version: 1 } : {}) : JSON.parse(original);
     if (!settings || typeof settings !== 'object' || Array.isArray(settings) ||
         (settings.hooks && (typeof settings.hooks !== 'object' || Array.isArray(settings.hooks))) ||
         (copilot && settings.version !== 1)) throw new Error(`Invalid hook settings: ${relative}`);
     const hooks = settings.hooks ?? {};
-    const current = hooks[event] ?? [];
-    if (!Array.isArray(current)) throw new Error(`Invalid ${event} hooks in ${relative}`);
-    const script = command(harness);
-    const owns = (handler) => handler?.command === script;
-    const next = copilot ? current.filter((hook) => !owns(hook)) : current.flatMap((group) => {
-      if (!Array.isArray(group?.hooks) || !group.hooks.some(owns)) return [group];
-      const handlers = group.hooks.filter((handler) => !owns(handler));
-      return handlers.length ? [{ ...group, hooks: handlers }] : [];
-    });
-    if (selected.includes(harness)) {
-      const handler = { type: 'command', command: script, timeout: harness === 'gemini' ? 20000 : 20 };
-      next.push(copilot ? handler : { hooks: [handler] });
+    for (const event of events) {
+      const current = hooks[event] ?? [];
+      if (!Array.isArray(current)) throw new Error(`Invalid ${event} hooks in ${relative}`);
+      const script = command(harness);
+      const owns = (handler) => handler?.command === script;
+      const next = copilot ? current.filter((hook) => !owns(hook)) : current.flatMap((group) => {
+        if (!Array.isArray(group?.hooks) || !group.hooks.some(owns)) return [group];
+        const handlers = group.hooks.filter((handler) => !owns(handler));
+        return handlers.length ? [{ ...group, hooks: handlers }] : [];
+      });
+      if (selected.includes(harness) && (event === events[0] || confirmations)) {
+        const handler = { type: 'command', command: script, timeout: harness === 'gemini' ? 20000 : 20 };
+        next.push(copilot ? handler : { hooks: [handler] });
+      }
+      if (next.length) hooks[event] = next;
+      else delete hooks[event];
     }
-    if (next.length) hooks[event] = next;
-    else delete hooks[event];
     if (Object.keys(hooks).length) settings.hooks = hooks;
     else delete settings.hooks;
     const data = `${JSON.stringify(settings, null, 2)}\n`;
