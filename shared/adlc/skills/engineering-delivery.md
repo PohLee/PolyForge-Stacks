@@ -12,6 +12,8 @@ For cross-caller, persisted-data and migration changes declare `riskProbe: {appl
 
 ## Implementation planning and readiness
 
+For a shared symbol, look up direct callers with the optional code memory adapter. Once a working-tree diff exists, look up its impact and verify the proposed callers and tests against that diff. Use confirmed results in the existing `riskProbe`. Read product decisions and defect verification from the project's versioned records.
+
 Use for implementation planning, frontend or backend execution, architecture review, or engineering acceptance.
 
 Read architecture_context and its accepted baseline or reviewed non-applicability rationale. Cite affected invariant IDs and proof in the plan. After planning, record the smallest suitable implementation-shape: backend, frontend, fullstack or parallel. Integrate active branches into one versioned implementation_candidate before independent review. Use the host check runner when configured and preserve its logs.

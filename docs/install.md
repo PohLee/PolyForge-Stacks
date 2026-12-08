@@ -13,6 +13,14 @@ Project installation creates a generic `.agents/skills/polyforge/SKILL.md`, a ma
 
 A global binding records the release ID in the project lock; changing the global default does not change that binding. Restore the exact release if it is absent. Project installations can be copied with their release directory. The installer never silently falls back to a newer global version. Keep `.agents/polyforge/releases/` if the project installation must work on another machine. Runs and their pinned material remain local under `.polyforge/local/`. Existing runs resolve their recorded release and stop if its manifest or content is missing or changed.
 
+### Optional code memory for ADLC
+
+To enable caller and change-impact lookups, install the [codebase-memory-mcp binary](https://github.com/DeusData/codebase-memory-mcp/releases) separately and register its absolute executable path as a stdio MCP command with no arguments in your agent client. In Paperclip, expose the connection to the engineering agent doing the assigned work. Open the client at the target product worktree. The technical-design-review and engineering-delivery methods use tools available to that session. Without a matching connection they use the repository and its tests.
+
+For automatic indexing on connection, run `codebase-memory-mcp config set auto_index true` once in the environment running the server. Check `index_status` for the matched project and its `watch.watched` value. A session-scoped watcher follows the open worktree. Keep the index in the provider's local cache. This setup needs no PolyForge Git hook, database service or manually started daemon. See the [v0.12.1 indexing guide](https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/README.md#auto-index).
+
+Hosts with an existing MCP client can import `lookupCodeMemory` from `@polyforge/stacks/memory`. Pass a request with `operation` (`callers` or `changeImpact`), the canonical `worktree`, and a qualified `symbol` for callers. Supply bindings in preference order. Each contains the adapter ID as `adapter`, the provider's matched `project`, canonical `worktree`, `fresh` after checking this lookup's index and coverage, the advertised tool names as a `tools` array, and the connection's bound `callTool` function. The helper returns the first successful MCP result or `null` for source fallback. Add another provider by registering its ID, scope checks and supported query mappings in `shared/adlc/adapters/memory/`. Both the host helper and the two published engineering methods use this registry.
+
 ```sh
 node /path/to/release/bin/polyforge.mjs update --scope project --check
 node /path/to/release/bin/polyforge.mjs update --scope project --dry-run
