@@ -59,7 +59,7 @@ Enable project hooks with `polyforge init --scope project --stacks adlc --harnes
 
 The native hook reads the run selected by `POLYFORGE_RUN_ID` or the single active top-level run in the checkout. If several top-level runs are active, select one explicitly before dispatch. Paperclip assignments return guidance to continue in Paperclip before the hook inspects local state. A native event supplies current routing context to the session, with Project Memory for ready authoring tasks. The harness still drives each workflow command and owns timed reminders and external actions.
 
-For `bug-fast-lane@0.1.1`, local `fix-defect` submission checks the prior red-test commit and paths against the current Git checkout. Keep the red-test commit available in the working repository through the fix.
+For `bug-fast-lane@0.1.1`, local `fix-defect` submission checks the prior red-test commit and paths against the current Git checkout. `integrate-candidate` checks the same files at the exact submitted PR head. Keep the red-test commit available and fetch the PR head into the repository before submitting integration evidence.
 
 ## Signatures and recovery
 

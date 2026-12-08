@@ -21,6 +21,7 @@ import { triageSummary, defectCaseReview } from '../shared/adlc/review-summaries
 import { isRunId } from './run-id.mjs';
 import { readProjectMemory } from './project-memory.mjs';
 import { hasPaperclipAssignment } from './harness-context.mjs';
+import { projectPath, sameProjectPath } from './project-path.mjs';
 import { verifyFrozenRedTests } from './frozen-red-tests.mjs';
 import { projectContractRun, validateDomain } from './domain.mjs';
 import { targetEntryVersion } from '../shared/adlc/product-method-contracts.mjs';
@@ -31,7 +32,7 @@ const hash = (data) => createHash('sha256').update(data).digest('hex');
 const fail = (message) => {
   throw new Error(message);
 };
-const root = (project) => path.resolve(project || process.cwd());
+const root = (project) => projectPath(project || process.cwd());
 const runs = (project) => path.join(root(project), '.polyforge', 'local', 'runs');
 const location = (project, runId) => {
   if (!isRunId(runId)) fail('Invalid run ID');
@@ -95,7 +96,7 @@ function checkpointState(project, runId) {
   const { checksum, ...body } = state;
   if (checksum !== hash(JSON.stringify(body)))
     fail('Checkpoint checksum mismatch. Restore a verified backup.');
-  if (state.schemaVersion !== 1 || state.runId !== runId || state.project !== p)
+  if (state.schemaVersion !== 1 || state.runId !== runId || !sameProjectPath(p, state.project))
     fail('Invalid checkpoint or project binding');
   return state;
 }
@@ -418,11 +419,18 @@ export function submit(opts, payload) {
       const a = payload.artifacts[key];
       if (!a || !a.version || a.value === undefined) fail(`Missing versioned artifact: ${key}`);
     }
-    if (c.state.packId === 'adlc' && c.graph.id === 'bug-fast-lane' && c.graph.version === '0.1.1' &&
-        n.id === 'fix-defect') {
+    const defectLane = c.state.packId === 'adlc' && c.graph.id === 'bug-fast-lane' && c.graph.version === '0.1.1';
+    if (defectLane && (n.id === 'fix-defect' || n.id === 'integrate-candidate')) {
       const red = c.state.artifacts.red_test_commit;
       if (red?.nodeId !== 'defect-red-check' || !c.state.completed['defect-red-check']) fail('Missing recorded red test');
-      verifyFrozenRedTests(c.state.project, red.value, payload.artifacts.defect_fix_proof?.value);
+      if (n.id === 'fix-defect') {
+        verifyFrozenRedTests(c.state.project, red.value, payload.artifacts.defect_fix_proof?.value);
+      } else {
+        const proof = c.state.artifacts.defect_fix_proof;
+        if (proof?.nodeId !== 'fix-defect' || !c.state.completed['fix-defect']) fail('Missing recorded defect fix proof');
+        verifyFrozenRedTests(c.state.project, red.value, proof.value,
+          { headSha: payload.artifacts.implementation_pr?.value?.headSha });
+      }
     }
     if (c.graph.hostAdmission?.reviewedNodeId === n.id) {
       const key = verifiedAttestation(opts, payload);
@@ -470,8 +478,7 @@ export function submit(opts, payload) {
       attestation: payload.attestation,
       seat,
     };
-    if (c.state.packId === 'adlc' && c.graph.id === 'bug-fast-lane' && c.graph.version === '0.1.1' &&
-        n.id === 'integrate-candidate' && observer?.roles.includes('evidence-attestor') &&
+    if (defectLane && n.id === 'integrate-candidate' && observer?.roles.includes('evidence-attestor') &&
         Object.hasOwn(payload.attestation.claims, 'defectCaseReports')) {
       c.state.assignments[n.id].defectCaseReview = defectCaseReview({
         pr: payload.artifacts.implementation_pr?.value, red: c.state.artifacts.red_test_commit?.value,

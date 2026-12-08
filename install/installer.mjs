@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { isRunId } from '../runtime/run-id.mjs';
 import { hasPaperclipAssignment } from '../runtime/harness-context.mjs';
+import { projectPath, sameProjectPath } from '../runtime/project-path.mjs';
 import { hookConfigPaths, hookConfigWrites, hookLauncher, openCodePlugin, openCodeSource } from './hook-registration.mjs';
 
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -104,6 +105,8 @@ function validateState(state, root, scope) {
   for (const [rel, h] of Object.entries(state.managed || {})) {
     const p = path.resolve(root, rel);
     assertFile(p);
+    if (scope === 'project' && path.relative(root, p).toLowerCase() === 'agents.md')
+      throw Error('AGENTS.md ownership must be limited to the marked block');
     if (!/^[a-f0-9]{64}$/.test(h)) throw Error('Invalid managed hash');
   }
   if (state.nativeHooks !== undefined && (!Array.isArray(state.nativeHooks) ||
@@ -135,7 +138,9 @@ const projectDirectoryNames = [
 const skill = `---\nname: polyforge\ndescription: Route software delivery requests through PolyForge, including planning, implementation, PRD orchestration and issue fixes.\n---\n\n# PolyForge\n\nRead .agents/polyforge/stack.lock.json and index.md in the project; if unbound, read ~/.polyforge/global.lock.json and resolve its release under ~/.polyforge/releases/. A project lock takes precedence over the global default; never add unselected stacks. If a Paperclip assignment is present, perform only the assigned node and do not start a duplicate workflow. If the source is unclear, stop.\n\nFor software delivery requests, including plan, implement, execute, orchestrate and fix, read the pinned release docs/automatic-routing.md and route the request before doing delivery work. Follow its steps and the release docs/running.md. A global installation needs an explicit project binding before project workflow commands: run the installed global release's bin/polyforge.mjs init --scope global --bind --project <directory>. For init or update, ask in chat for missing scope, stack and harness choices, then pass explicit flags to the CLI. For init, install, update, doctor and rollback, use the PolyForge CLI in the installed release, as described by the index. Pass user choices as separate arguments, not shell text. For every workflow command run node <release>/bin/polyforge.mjs from the project directory; the dispatcher resolves the run's pinned release. For an upgrade use the CLI from the exact release package supplied by the operator. Preserve knowledge and existing approvals. Missing credentials or verifiable evidence must stop the affected workflow.\n`;
 const markerStart = '<!-- polyforge:start -->',
   markerEnd = '<!-- polyforge:end -->';
-function block(old) {
+const legacyAgentInstruction = 'For PolyForge workflows read `.agents/polyforge/index.md` and the `polyforge` skill. Paperclip assignments execute only their assigned node; do not start a duplicate workflow.';
+
+function blockRange(old) {
   const begin = old.indexOf(markerStart),
     end = old.indexOf(markerEnd);
   if (
@@ -144,15 +149,46 @@ function block(old) {
       (end < begin || old.indexOf(markerStart, begin + 1) >= 0 || old.indexOf(markerEnd, end + 1) >= 0))
   )
     throw Error('AGENTS.md has malformed PolyForge markers');
+  return begin < 0 ? null : [begin, end + markerEnd.length];
+}
+
+function readAgents(project, state) {
+  const p = path.join(project, 'AGENTS.md');
+  assertFile(p);
+  const original = exists(p) ? fs.readFileSync(p, 'utf8') : null;
+  const range = blockRange(original ?? '');
+  const current = range ? original.slice(...range) : null;
+  if ((current ? digest(current) : null) !== (state?.agentsBlockHash ?? null))
+    throw Error('PolyForge block in AGENTS.md is not owned or was modified');
+  return { p, original, range, current };
+}
+
+function rollbackAgents(agents, previous) {
+  const expected = previous.state.agentsBlockHash ?? null;
+  let block = previous.agentsBlock;
+  if (block === undefined) {
+    // Older rollback points stored only the hash. Recover the historical block by its exact hash.
+    const historical = ['\n', '\r\n'].map((nl) => [markerStart, legacyAgentInstruction, markerEnd].join(nl));
+    block = expected === null ? null : [agents.current, ...historical].find((item) => item && digest(item) === expected);
+  }
+  if (block === null && expected === null) return '';
+  const range = typeof block === 'string' && blockRange(block);
+  if (!range || range[0] !== 0 || range[1] !== block.length || digest(block) !== expected)
+    throw Error('Invalid or unavailable rollback block for AGENTS.md');
+  return block;
+}
+
+function block(old) {
+  const range = blockRange(old);
   const nl = old.includes('\r\n') ? '\r\n' : '\n';
   const content = [
     markerStart,
     'For software delivery tasks (planning, implementation, PRD orchestration, and issue fixes), use the `polyforge` skill and route the task before delivery work. Read `.agents/polyforge/index.md`. Paperclip assignments execute only their assigned node; do not start a duplicate workflow.',
     markerEnd,
   ].join(nl);
-  return begin < 0
-    ? old + (old && !old.endsWith('\n') ? nl : '') + (old ? nl : '') + content + nl
-    : old.slice(0, begin) + content + old.slice(end + markerEnd.length);
+  return range
+    ? old.slice(0, range[0]) + content + old.slice(range[1])
+    : old + (old && !old.endsWith('\n') ? nl : '') + (old ? nl : '') + content + nl;
 }
 function parse(args) {
   const out = {};
@@ -389,10 +425,13 @@ function restore(journal) {
   fs.unlinkSync(journal);
 }
 function resolveProject(input) {
-  if (input) return path.resolve(input);
-  const git = spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' });
-  if (git.status === 0) return path.resolve(git.stdout.trim());
-  throw Error('Project scope requires a Git repository or --project <directory>');
+  if (!input) {
+    const git = spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+    if (git.status !== 0) throw Error('Project scope requires a Git repository or --project <directory>');
+    input = git.stdout.trim();
+  }
+  noSymlinkParents(input, true);
+  return projectPath(input);
 }
 function statePaths(scope, project, home) {
   const base = scope === 'project' ? path.join(project, '.polyforge') : path.join(home, '.polyforge');
@@ -600,13 +639,15 @@ export async function main(args) {
       throw Error('Unfinished installation transaction; run doctor and recover');
     let root = path.join(base, 'releases', state.release);
     let hashes = state.hashes;
+    let runtimeProject = project;
     const runIndex = args.indexOf('--run');
     if (command !== 'start' && runIndex >= 0) {
       const run = args[runIndex + 1];
       if (!isRunId(run)) throw Error('Invalid run ID');
       const checkpoint = path.join(project, '.polyforge', 'local', 'runs', `${run}.json`);
       if (exists(checkpoint)) {
-        const pinned = read(checkpoint).releaseId;
+        const { releaseId: pinned, project: recordedProject } = read(checkpoint);
+        if (pinned && sameProjectPath(project, recordedProject)) runtimeProject = recordedProject;
         if (pinned && pinned !== state.release) {
           if (!/^[a-f0-9]{64}$/.test(pinned)) throw Error('Invalid pinned release ID');
           const stores = [path.join(project, '.agents', 'polyforge'), path.join(os.homedir(), '.polyforge')];
@@ -632,10 +673,11 @@ export async function main(args) {
     const entry = command === 'handoff' ? 'handoff.mjs' : 'cli.mjs';
     const forwarded = command === 'handoff' ? args.slice(1) : [...args];
     for (let j = 0; j < forwarded.length - 1; j++) {
-      if (forwarded[j] === '--project') forwarded[j + 1] = project;
+      if (forwarded[j] === '--project') forwarded[j + 1] = runtimeProject;
       else if (['--inputs', '--data', '--key', '--attestation', '--packet'].includes(forwarded[j]))
         forwarded[j + 1] = path.resolve(process.cwd(), forwarded[j + 1]);
     }
+    if (!forwarded.includes('--project') && runtimeProject !== project) forwarded.push('--project', runtimeProject);
     const result = spawnSync(process.execPath, [path.join(root, 'runtime', entry), ...forwarded], {
       cwd: project,
       stdio: 'inherit',
@@ -714,6 +756,7 @@ export async function main(args) {
     );
     if (old) {
       checkManaged(old, ownerRoot);
+      if (out.scope === 'project') readAgents(project, old);
       verifyRelease(path.join(base, 'releases', old.release), old.hashes);
       for (const l of old.links || []) {
         if (l.mode === 'copy') continue;
@@ -730,6 +773,7 @@ export async function main(args) {
   if (command === 'update' && !old) throw Error('No installation found; run init first.');
   if (exists(path.join(transactionBase, 'transaction.json')))
     throw Error('Unfinished transaction; run doctor and recover first');
+  const agents = out.scope === 'project' ? readAgents(project, old) : null;
   if (out.rollback) {
     if (command !== 'update' || !old?.previous) throw Error('No rollback point available');
     checkManaged(old, ownerRoot);
@@ -748,6 +792,8 @@ export async function main(args) {
       )
         throw Error('Invalid rollback file: ' + p);
     }
+    const restoredBlock = agents ? rollbackAgents(agents, prev) : null;
+    if (restoredBlock && !agents.range) throw Error('Cannot restore AGENTS.md without the current managed block');
     if (out.check || out['dry-run']) {
       console.log(json({ scope: out.scope, rollback: prev.release, current: old.release }));
       return;
@@ -756,6 +802,11 @@ export async function main(args) {
       p: managedPath(ownerRoot, p),
       data: Buffer.from(data, 'base64'),
     }));
+    if (agents?.range && restoredBlock !== agents.current) {
+      const [begin, end] = agents.range;
+      writes.push({ p: agents.p, expectedText: agents.original,
+        data: agents.original.slice(0, begin) + restoredBlock + agents.original.slice(end) });
+    }
     for (const rel of Object.keys(old.managed || {}))
       if (
         (/^\.agents[\\/]polyforge[\\/]stacks[\\/]/.test(rel) ||
@@ -856,11 +907,11 @@ export async function main(args) {
     writes.push({ p, data });
     managed[relativePath(ownerRoot, p)] = digest(Buffer.from(data));
   };
-  if (out.scope === 'project') {
+  let agentBlock = null;
+  if (agents) {
     const skillPath = path.join(project, '.agents', 'skills', 'polyforge', 'SKILL.md');
     const index = path.join(project, '.agents', 'polyforge', 'index.md');
     const config = path.join(project, '.agents', 'polyforge', 'project.json');
-    const agents = path.join(project, 'AGENTS.md');
     for (const p of [skillPath, index, config])
       if (exists(p) && !old?.managed?.[relativePath(ownerRoot, p)])
         throw Error(`Existing file is not managed by PolyForge: ${p}`);
@@ -941,16 +992,9 @@ export async function main(args) {
     )
       throw Error('Existing local .gitignore does not ignore runtime files');
     else if (old?.managed?.[relativePath(ownerRoot, localIgnore)]) add(localIgnore, '*\n!.gitignore\n');
-    const original = exists(agents) ? fs.readFileSync(agents, 'utf8') : '';
-    const currentBlock = original.includes(markerStart)
-      ? original.slice(original.indexOf(markerStart), original.indexOf(markerEnd) + markerEnd.length)
-      : null;
-    if (
-      (currentBlock && (!old?.agentsBlockHash || digest(currentBlock) !== old.agentsBlockHash)) ||
-      (!currentBlock && old?.agentsBlockHash)
-    )
-      throw Error('PolyForge block in AGENTS.md is not owned or was modified');
-    writes.push({ p: agents, data: block(original) });
+    const agentText = block(agents.original ?? '');
+    agentBlock = agentText.slice(...blockRange(agentText));
+    writes.push({ p: agents.p, data: agentText, expectedText: agents.original });
     for (const directory of projectDirectoryNames) mkdir(path.join(project, directory));
   } else {
     for (const h of harnesses) {
@@ -990,6 +1034,7 @@ export async function main(args) {
         release: old.release,
         hashes: old.hashes,
         state: { ...old, previous: null },
+        agentsBlock: agents?.current,
         files: Object.fromEntries(
           Object.keys(old.managed || {})
             .filter((p) => exists(managedPath(ownerRoot, p)))
@@ -998,11 +1043,6 @@ export async function main(args) {
         links: old.links || [],
       }
     : null;
-  const agentWrite = writes.find((x) => x.p === path.join(project || '', 'AGENTS.md'));
-  const agentBlock = agentWrite?.data.slice(
-    agentWrite.data.indexOf(markerStart),
-    agentWrite.data.indexOf(markerEnd) + markerEnd.length,
-  );
   const state = {
     format: 1,
     scope: out.scope === 'project' && old?.scope === 'global' ? 'global' : out.scope,

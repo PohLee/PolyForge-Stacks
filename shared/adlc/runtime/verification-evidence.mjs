@@ -30,7 +30,7 @@ export function checkVerificationEvidence(run, kind, payload, read) {
       if (independentReview(run) && payload.headSha !== run.input.pr_head.headSha) throw new Error('Security review head changed');
       break;
     case 'pr_reviews': {
-      if (payload.headSha !== run.input.pr_head.headSha) throw new Error('Review must match PR head');
+      if (!run.input.pr_head?.headSha || payload?.headSha !== run.input.pr_head.headSha) throw new Error('Review must match PR head');
       if (compatibilityReview(run)) checkReviewAxes(payload);
       if (independentReview(run)) {
         const security = read(run, 'security-review', 'head_security_review');

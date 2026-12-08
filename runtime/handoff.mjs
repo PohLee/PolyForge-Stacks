@@ -33,9 +33,9 @@ function git(project, ...args) {
   }).trim();
 }
 function root(project) {
-  const dir = realpathSync(project || process.cwd());
+  const dir = realpathSync.native(project || process.cwd());
   check(
-    realpathSync(git(dir, 'rev-parse', '--show-toplevel')) === dir,
+    realpathSync.native(git(dir, 'rev-parse', '--show-toplevel')) === dir,
     'Use the repository root for a transfer',
   );
   return dir;

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { validateDomain } from '../runtime/domain.mjs';
 const check = ({
   graph = 'request-triage',
@@ -17,6 +18,17 @@ const check = ({
     payload,
   });
 const art = (value) => ({ value, version: '1' });
+
+test('bug triage routes only from the completed triage report', () => {
+  const state = { completed: { 'triage-bug': { attempt: 1 } }, artifacts: {
+    bug_triage: { ...art({ outcome: 'needs-info' }), nodeId: 'triage-bug', attempt: 1 },
+  } };
+  const args = { graph: 'bug-fast-lane', node: 'bug-triage-route', state };
+  assert.equal(check({ ...args, payload: { outcome: 'needs-info' } }).ok, true);
+  assert.match(check({ ...args, payload: { outcome: 'ready-for-agent' } }).errors.join(), /completed bug triage/);
+  assert.match(check({ ...args, state: { ...state, completed: {} },
+    payload: { outcome: 'needs-info' } }).errors.join(), /completed bug triage/);
+});
 test('technical and Creative gates honor the current assessment', () => {
   const spike = {
     graph: 'implementation', node: 'spike-route', state: { artifacts: { spike_plan: art({ required: true }) } },
@@ -570,6 +582,73 @@ test('implementation start accepts an exact publication pin only with signed loc
     false,
   );
 });
+
+test('contract-receipt implementation validates a supplied triage handoff', () => {
+  const definition = JSON.parse(readFileSync(new URL('../dist/portable/adlc/definition.json', import.meta.url)));
+  const graph = definition.graphs.find((item) => item.id === 'implementation' && item.version === '0.1.11');
+  const project = '/fixture-project';
+  const pins = [{ contractId: 'p', section: 'product', commit: 'a'.repeat(40) },
+    { contractId: 'p', section: 'technical', commit: 'b'.repeat(40) }];
+  const reportRef = { id: 'triage-report', version: '1' };
+  const input = { projectId: 'product', contract_pins: pins, contract_merge_receipt: {
+    contractId: 'p', section: 'technical', mergeCommitSha: pins[1].commit, supersedes: null,
+  } };
+  const publication = { currentContracts: true, publicationVerified: true };
+  const payload = { attestationVerified: true, attestorRoles: ['evidence-attestor'], verifiedClaims: publication };
+  const args = { definition, graph, node: null, action: 'start', state: { project, inputs: input }, payload };
+  assert.equal(validateDomain(args).ok, true);
+  const startFrom = (source) => validateDomain({ ...args,
+    state: { project, inputs: { ...input, triage_handoff: reportRef } }, payload: source
+      ? { ...payload, verifiedClaims: { ...publication, crossRunVerified: true, sourceRuns: [source] } } : payload,
+  });
+  assert.match(startFrom().errors.join(), /signed local source-run attestation/);
+  const source = { id: 'triage-run', project, packId: 'adlc', status: 'completed', input: { projectId: 'product' },
+    graph: { id: 'request-triage', version: '0.2.2' }, nodeStates: {
+      'assess-request': { artifacts: [reportRef], output: { brief: { nextGraph: 'implementation' } } },
+      'triage-disposition': { outcome: 'ready' }, 'triage-ready': { status: 'completed' }, g1: { outcome: 'accept' },
+    },
+  };
+  assert.equal(startFrom(source).ok, true);
+  assert.match(startFrom({ ...source, nodeStates: { ...source.nodeStates, g1: { outcome: 'hold' } } }).errors.join(),
+    /Triage handoff needs a ready report/);
+});
+
+for (const version of ['0.1.10', '0.1.11']) {
+  test(`portable verification ${version} binds G5 to completed independent security evidence`, () => {
+    const headSha = 'a'.repeat(40);
+    const pins = [{ contractId: 'p', section: 'product', commit: 'b'.repeat(40) }];
+    const record = (nodeId, value) => ({ ...art(value), nodeId, attempt: 1 });
+    const review = { status: 'completed', findings: [],
+      dimensions: ['security', 'performance', 'logic', 'data-migration', 'tests', 'api-maintainability'] };
+    const assessment = { conclusion: 'Reviewed', evidenceRefs: ['review-log'] };
+    const aggregate = { id: 'combined', version: '1', headSha,
+      reviews: Object.fromEntries(['interrogate', 'deep-review', 'edge-cases', 'security-review', 'council']
+        .map((kind) => [kind, review])), assessments: { standards: assessment, spec: assessment } };
+    const state = { inputs: { pr_head: { headSha }, contract_pins: pins }, completed: {
+      'security-review': { attempt: 1 }, 'review-head': { attempt: 1 },
+    }, artifacts: {
+      head_security_review: record('security-review', { id: 'security', version: '1', headSha, review }),
+      pr_reviews: record('review-head', aggregate),
+      modernize_report: record('modernize', { id: 'plan', version: '1', headSha, riskProbe: { applicable: false } }),
+      verification_manifest: record('verify-head', { checkoutSha: headSha, expectedScenarios: ['S1'], dimensions: [],
+        results: [{ scenarioId: 'S1', result: 'pass', dimensions: {}, evidenceRefs: ['receipt'] }] }),
+    } };
+    const args = { graph: { id: 'verification', version }, state };
+    const submit = () => validateDomain({ ...args, action: 'submit', node: { id: 'review-head' },
+      payload: { artifacts: { pr_reviews: art(aggregate) } } });
+    const decide = () => validateDomain({ ...args, action: 'decide', node: { id: 'g5' }, payload: {
+      outcome: 'accept', kind: 'human', attestationVerified: true, attestorRoles: ['evidence-attestor'], verifiedClaims: {
+        currentContracts: true, reviewIndependence: true, currentPull: true, headSha,
+        pullSnapshot: { headSha, upToDate: true, checksPassed: true, currentPins: pins, prPins: pins },
+      },
+    } });
+    assert.deepEqual(submit().errors, []);
+    assert.deepEqual(decide().errors, []);
+    state.artifacts.head_security_review.value.review = { status: 'not-run', findings: [] };
+    assert.match(submit().errors.join(), /preserve the independent security review/);
+    assert.match(decide().errors.join(), /preserve the independent security review/);
+  });
+}
 
 test('G3 design publication binds exact approved decision, audit, manifest and pins', async () => {
   const { createHash } = await import('node:crypto');

@@ -397,8 +397,18 @@ test('portable defect evidence is derived from a signed observation of the submi
   git('config', '--local', 'core.autocrlf', 'false');
   writeFileSync(path.join(f.project, 'export.test.js'), 'throw new Error("red");\n');
   git('add', '--', 'export.test.js');
-  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Record red test');
-  const redCommit = git('rev-parse', 'HEAD'), headSha = 'b'.repeat(40);
+  const commit = (message) => {
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', '-c', 'commit.gpgsign=false', 'commit', '-qm', message);
+    return git('rev-parse', 'HEAD');
+  };
+  const redCommit = commit('Record red test');
+  writeFileSync(path.join(f.project, 'export.test.js'), 'throw new Error("different test");\n');
+  git('add', '--', 'export.test.js');
+  const changedTestHead = commit('Change the test');
+  git('restore', '--source', redCommit, '--', 'export.test.js');
+  writeFileSync(path.join(f.project, 'export.js'), 'export const rows = [];\n');
+  git('add', '--', 'export.test.js', 'export.js');
+  const headSha = commit('Preserve the red test in the candidate');
   const checkName = 'defect', testPaths = ['export.test.js'], bddId = 'AC-26';
   const report = { acceptanceId: bddId, caseId: 'export.large', assertion: 'all rows exported', executed: true, checkName };
   const makeTask = (nodeId, kind, value) => ({ nodeId, actor: 'developer', session: nodeId,
@@ -425,6 +435,14 @@ test('portable defect evidence is derived from a signed observation of the submi
     }
     submit(opts, fix);
     const data = makeTask('integrate-candidate', 'implementation_pr', { repository: 'team/app', pullNumber: 2, headSha });
+    if (scenario === 'regular') {
+      for (const [candidate, expected] of [[changedTestHead, /PR head changed a frozen red test/],
+        ['b'.repeat(40), /Cannot verify frozen red test files at the PR head/]]) {
+        const submitted = makeTask(data.nodeId, 'implementation_pr', { ...data.artifacts.implementation_pr.value, headSha: candidate });
+        assert.throws(() => submit(opts, submitted), expected);
+        assert.equal(status(opts).artifacts.implementation_pr, undefined);
+      }
+    }
     if (scenario !== 'regular') {
       data.attestation = { keyId: 'observer', claims: { defectCaseReports: {
         red: { ...report, headSha: redCommit, result: 'failed' }, green: { ...report, headSha, result: 'passed' } } } };
@@ -447,7 +465,7 @@ test('portable defect evidence is derived from a signed observation of the submi
         review(opts, { nodeId: data.nodeId, actor: 'reviewer', session: 'other-session', outcome: 'rework',
           isolationEvidence: 'fresh review', rationale: 'Revise the candidate' });
         assert.equal(status(opts).defectCaseReview, undefined);
-        const retry = makeTask(data.nodeId, 'implementation_pr', { repository: 'team/app', pullNumber: 2, headSha: 'c'.repeat(40) });
+        const retry = makeTask(data.nodeId, 'implementation_pr', { repository: 'team/app', pullNumber: 2, headSha });
         retry.artifacts.implementation_pr.version = 'v2';
         submit(opts, retry);
         assert.equal(status(opts).defectCaseReview, undefined);

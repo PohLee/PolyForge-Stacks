@@ -10,7 +10,7 @@ import { renderGalleryHtml, validateConceptSet, validateSelection, validateStati
 import { assertCreativeArtifact, assertMinorEvaluation, validateCreativeArtifact } from '../contracts/validate.mjs';
 import { assertAssuranceConsistency, assertAssuranceStartRefs, sameAssuranceRefs } from '../contracts/assurance.mjs';
 import { validateContractPins } from '../contracts/contract-pins.mjs';
-import { createArtifactLineage } from './artifact-lineage.mjs';
+import { acceptanceReview, createArtifactLineage } from './artifact-lineage.mjs';
 import { packVersion } from '../version.mjs';
 import { currentAttemptPayload } from './current-candidate.mjs';
 
@@ -492,19 +492,9 @@ export function createCreativeHostApi({engine,artifactRootForRun,hasImageProvide
       const finalists=latestPayload(run,'pin-ui-shortlist','pinned_ui_finalists');
       if(!finalists||finalists.candidateRefs?.length!==2||refId(finalists.candidateRefs[0])===refId(finalists.candidateRefs[1])&&finalists.candidateRefs[0]?.version===finalists.candidateRefs[1]?.version) throw new Error('Prototype route requires exactly two distinct pinned finalists');
     }
-    const gates={
-      'accept-brand-foundation':{ready:['brand_foundation_review','review-brand-foundation','accepted']},
-      'brand-disposition':{ready:['brand_review','brand-review','accepted']},
-      'web-design-disposition':{ready:['web_design_review','fidelity-review','complete']},
-      'saas-disposition':{ready:['saas_design_review','saas-independent-review','complete']},
-      'system-disposition':{accepted:['design_system_review','impact-review','accepted']},
-      'assurance-disposition':{verified:['design_review','disposition','verified']},
-      'campaign-disposition':{ready:['campaign_review','campaign-review','accepted']},
-    };
-    const gate=gates[nodeId]?.[outcome];
-    if(gate) {
-      const report=latestPayload(run,gate[1],gate[0]);
-      if(!report||report.disposition!==gate[2]) throw new Error(`${nodeId} ${outcome} requires matching review disposition evidence`);
+    const accepted = acceptanceReview(nodeId, outcome, (producer, kind) => latestPayload(run, producer, kind));
+    if(accepted) {
+      const { report, kind } = accepted;
       if(nodeId==='assurance-disposition'&&outcome==='verified') {
         const subject=latestPayload(run,'pin-review-subject','review_subject');
         const visual=latestPayload(run,'visual-review','visual_review_findings');
@@ -512,9 +502,7 @@ export function createCreativeHostApi({engine,artifactRootForRun,hasImageProvide
         assertAssuranceConsistency({subject, visual, behavior, report, outcome, startRefs:run.input.reviewSubjectRefs, reviewerId:run.nodeStates.disposition?.attempts?.at(-1)?.actor?.executionId, sourceReviewerIds:assuranceSourceReviewers(run)});
         await verifyAssuranceCoverageRefs(run,[visual,behavior,report]);
       }
-      if(report.findings?.some(f=>!['resolved','accepted-exception'].includes(f.status))) throw new Error(`${nodeId} cannot accept unresolved findings`);
-      if(report.unverified===true) throw new Error(`${nodeId} cannot accept unverified evidence`);
-      if(['web_design_review','saas_design_review','design_review'].includes(gate[0])) {
+      if(['web_design_review','saas_design_review','design_review'].includes(kind)) {
         const priorAuthors=report.subjectAuthorExecutionIds??[];
         if(!priorAuthors.length) throw new Error('Review report must identify trusted candidate author executions');
         if(priorAuthors.includes(report.reviewerExecutionId)) throw new Error('Review execution must differ from all candidate author executions');

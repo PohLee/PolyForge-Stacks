@@ -7,6 +7,29 @@ const isRef=ref=>ref&&typeof ref==='object'&&refId(ref)&&ref.version;
 const same=(left,right)=>isRef(left)&&isRef(right)&&refId(left)===refId(right)&&left.version===right.version;
 export const equalArtifactRefs=(left,right)=>Array.isArray(left)&&Array.isArray(right)&&left.length===right.length&&left.every((ref,index)=>same(ref,right[index])&&ref.digest===right[index].digest);
 
+const acceptanceReviews = new Map([
+  ['accept-brand-foundation:ready', ['review-brand-foundation', 'brand_foundation_review', 'accepted']],
+  ['brand-disposition:ready', ['brand-review', 'brand_review', 'accepted']],
+  ['web-design-disposition:ready', ['fidelity-review', 'web_design_review', 'complete']],
+  ['saas-disposition:ready', ['saas-independent-review', 'saas_design_review', 'complete']],
+  ['system-disposition:accepted', ['impact-review', 'design_system_review', 'accepted']],
+  ['assurance-disposition:verified', ['disposition', 'design_review', 'verified']],
+  ['campaign-disposition:ready', ['campaign-review', 'campaign_review', 'accepted']],
+]);
+
+export function acceptanceReview(nodeId, outcome, read) {
+  const rule = acceptanceReviews.get(`${nodeId}:${outcome}`);
+  if (!rule) return null;
+  const [reviewNode, kind, disposition] = rule;
+  const report = read(reviewNode, kind);
+  if (report?.disposition !== disposition)
+    throw new Error(`${nodeId} ${outcome} requires matching review disposition evidence`);
+  if (report.findings?.some((finding) => !['resolved', 'accepted-exception'].includes(finding.status)))
+    throw new Error(`${nodeId} cannot accept unresolved findings`);
+  if (report.unverified === true) throw new Error(`${nodeId} cannot accept unverified evidence`);
+  return { report, reviewNode, kind };
+}
+
 export function assertMinorEvaluationSubject(evaluation, candidate, context) {
   if (!same(evaluation?.candidateRef, candidate)) throw new Error('Minor UI evaluation must cite the exact candidate');
   if (!same(evaluation.contextRef, context)) throw new Error('Minor UI evaluation must cite the exact change context');
@@ -176,7 +199,7 @@ export function createArtifactLineage(run) {
       const ref=nodeId==='inventory-system'?payloads.design_system_inventory.baselineRef:payloads.design_system_change_proposal.expectedBaselineRef;
       if(!same(ref,expected)||ref.digest!==expected?.digest) throw new Error(nodeId==='inventory-system'?'Design-system inventory must cite the exact existing or bootstrap baseline':'Design-system proposal must retain the exact expected baseline');
     }
-    if(nodeId==='pin-review-subject'&&!sameAssuranceRefs(payloads.review_subject.subjectRefs,run.input.reviewSubjectRefs)) throw new Error('Pinned design assurance subject must exactly match the start-run references');
+    if(nodeId==='pin-review-subject'&&!sameAssuranceRefs(payloads.review_subject.subjectRefs,run.input.reviewSubjectRefs)) throw new Error('Pinned design assurance subject must exactly match the start reviewSubjectRefs');
     if(nodeId==='visual-review'||nodeId==='behavior-review') {
       const kind=nodeId==='visual-review'?'visual_review_findings':'behavior_review_findings';
       const subject=latest('pin-review-subject','review_subject');

@@ -12,7 +12,7 @@ const freshTemp = (prefix) => fs.realpathSync.native(fs.mkdtempSync(path.join(os
 function fixture(version = 'one') {
   const dir = freshTemp('polyforge-install-');
   const launcher = ['bin/polyforge.mjs', 'install/installer.mjs', 'install/hook-registration.mjs', 'install/harness-hook.mjs',
-    'runtime/run-id.mjs', 'runtime/harness-context.mjs'];
+    'runtime/run-id.mjs', 'runtime/harness-context.mjs', 'runtime/project-path.mjs'];
   for (const f of launcher) {
     fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
     fs.copyFileSync(path.join(root, f), path.join(dir, f));
@@ -137,6 +137,87 @@ test('update and rollback keep prior immutable releases', () => {
   assert.equal(r.status, 0, r.stderr);
   assert.equal(JSON.parse(fs.readFileSync(lockPath)).release, before.release);
 });
+
+for (const legacyRollback of [false, true]) {
+  test(`rollback restores the prior AGENTS block${legacyRollback ? ' from a legacy rollback point' : ''}`, (t) => {
+    const first = fixture('one'), second = fixture('two'), project = freshTemp('polyforge-agents-rollback-');
+    t.after(() => [first, second, project].forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })));
+    const agents = path.join(project, 'AGENTS.md');
+    const lockPath = path.join(project, '.agents/polyforge/stack.lock.json');
+    const readLock = () => JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+    const writeLock = (lock) => fs.writeFileSync(lockPath, JSON.stringify(lock));
+    const invoke = (pkg, ...args) => {
+      const result = run(pkg, project, ...args, '--scope', 'project');
+      assert.equal(result.status, 0, result.stderr);
+    };
+    fs.writeFileSync(agents, '# Team notes\r\n');
+    invoke(first, 'init', '--stacks', 'adlc');
+    const priorBlock = ['<!-- polyforge:start -->',
+      'For PolyForge workflows read `.agents/polyforge/index.md` and the `polyforge` skill. Paperclip assignments execute only their assigned node; do not start a duplicate workflow.',
+      '<!-- polyforge:end -->'].join('\r\n');
+    const before = fs.readFileSync(agents, 'utf8').replace(/<!-- polyforge:start -->[\s\S]*?<!-- polyforge:end -->/, priorBlock);
+    fs.writeFileSync(agents, before);
+    const prior = readLock();
+    writeLock({ ...prior, agentsBlockHash: hash(priorBlock) });
+    invoke(second, 'update');
+    const after = readLock();
+    assert.equal(after.previous.agentsBlock, priorBlock);
+    if (legacyRollback) {
+      delete after.previous.agentsBlock;
+      writeLock(after);
+    }
+    const suffix = '\r\n## Added after update\r\n';
+    const updated = fs.readFileSync(agents, 'utf8') + suffix;
+    fs.writeFileSync(agents, updated);
+    invoke(second, 'update', '--rollback', '--dry-run');
+    assert.equal(fs.readFileSync(agents, 'utf8'), updated);
+    invoke(second, 'update', '--rollback');
+    assert.equal(fs.readFileSync(agents, 'utf8'), before + suffix);
+    assert.equal(readLock().release, prior.release);
+    invoke(second, 'doctor');
+    invoke(second, 'update');
+    assert.equal(fs.readFileSync(agents, 'utf8'), updated);
+  });
+}
+
+test('Windows native hook discovers and inspects a run through alternate project path casing',
+  { skip: process.platform !== 'win32' }, (t) => {
+    const project = freshTemp('PolyForge-HookCase-');
+    t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+    const alias = path.join(path.dirname(project), path.basename(project).toLowerCase());
+    assert.notEqual(alias, project);
+    const env = { ...process.env, POLYFORGE_AUTHORITY: path.join(project, 'authority.json') };
+    for (const key of ['POLYFORGE_RUN_ID', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_TASK_ID']) delete env[key];
+    fs.writeFileSync(env.POLYFORGE_AUTHORITY, JSON.stringify({
+      project: alias, starter: { id: 'owner', roles: ['human-owner'], modes: ['manual'] }, keys: [],
+    }));
+    const inputs = path.join(project, 'input.json');
+    fs.writeFileSync(inputs, JSON.stringify({ source_request: { id: 'fixture', version: '1' } }));
+    const invoke = (args, extra = {}) => {
+      const result = spawnSync(process.execPath, args, { cwd: alias, encoding: 'utf8', env, ...extra });
+      assert.equal(result.status, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    const cli = (...args) => invoke([path.join(root, 'bin/polyforge.mjs'), ...args, '--project', alias]);
+    cli('init', '--scope', 'project', '--stacks', 'adlc', '--hooks');
+    const runId = 'windows-hook';
+    assert.equal(cli('start', '--stack', 'adlc', '--graph', 'request-triage', '--mode', 'manual',
+      '--inputs', inputs, '--run', runId).project, project);
+    const hook = (environment) => invoke([path.join(alias, '.agents/polyforge/harness-hook.mjs'), 'codex'], {
+      env: environment, input: JSON.stringify({ hook_event_name: 'SessionStart' }),
+    });
+    const checkRoute = (result) => assert.match(result.hookSpecificOutput.additionalContext, /Local run windows-hook\./);
+    checkRoute(hook(env));
+    checkRoute(hook({ ...env, POLYFORGE_RUN_ID: runId }));
+
+    const checkpoint = path.join(project, '.polyforge/local/runs', runId + '.json');
+    const { checksum, ...saved } = JSON.parse(fs.readFileSync(checkpoint, 'utf8'));
+    saved.project = alias;
+    fs.writeFileSync(checkpoint, JSON.stringify({ ...saved, checksum: hash(JSON.stringify(saved)) }));
+    checkRoute(hook(env));
+    assert.equal(cli('status', '--run', runId).project, alias);
+  });
+
 test('foreign project skill blocks installation and bad package hashes fail', () => {
   const pkg = fixture(),
     project = freshTemp('polyforge-conflict-');

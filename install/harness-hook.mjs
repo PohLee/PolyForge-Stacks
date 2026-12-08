@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-const project = path.resolve(import.meta.dirname, '../..');
+const project = realpathSync.native(path.resolve(import.meta.dirname, '../..'));
 const runPattern = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 function activeRuns() {
@@ -21,7 +21,10 @@ function activeRuns() {
     const runId = file.name.slice(0, -5);
     if (!runPattern.test(runId)) continue;
     const state = JSON.parse(readFileSync(path.join(directory, file.name), 'utf8'));
-    if (state.runId === runId && state.project === project && !state.childOf && !state.handoff && state.active?.length)
+    const sameProject = state.project === project || (process.platform === 'win32' &&
+      typeof state.project === 'string' && path.isAbsolute(state.project) &&
+      path.relative(project, state.project) === '' && realpathSync.native(state.project) === project);
+    if (state.runId === runId && sameProject && !state.childOf && !state.handoff && state.active?.length)
       runs.push(runId);
   }
   return runs.sort();
