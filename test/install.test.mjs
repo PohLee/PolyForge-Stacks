@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hash = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const freshTemp = (prefix) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
-test('a personal manual decision advances only after a matching harness reply', (t) => {
+function personalDecision(t) {
   const project = freshTemp('polyforge-personal-');
   t.after(() => fs.rmSync(project, { recursive: true, force: true }));
   const env = { ...process.env };
@@ -22,9 +22,6 @@ test('a personal manual decision advances only after a matching harness reply', 
   };
   const write = (name, value) => fs.writeFileSync(path.join(project, name), JSON.stringify(value));
   const installed = cli('init', '--scope', 'project', '--stacks', 'adlc-creative');
-  assert.deepEqual(installed.nativeHooks, ['codex']);
-  const hook = JSON.parse(fs.readFileSync(path.join(project, '.codex/hooks.json'))).hooks.UserPromptSubmit;
-  assert.match(hook[0].hooks[0].command, /harness-hook/);
   write('inputs.json', { scope: 'none', surfaceMode: 'none', explorationMode: 'none' });
   const run = ['--run', 'personal'];
   const started = cli('start', ...run, '--stack', 'adlc-creative', '--graph', 'creative-intake',
@@ -41,6 +38,21 @@ test('a personal manual decision advances only after a matching harness reply', 
   const proposal = { nodeId: 'route-work', outcome: 'no-design-work', rationale: 'No design requested',
     evidence: ['creative_brief', 'scope', 'surfaceMode', 'explorationMode'] };
   write('decision.json', proposal);
+  const trackReceipt = (request) => {
+    const code = request.confirm.split(' ').at(-1);
+    const bytes = fs.readFileSync(path.join(project, '.polyforge/local/confirmations', code + '.pending'));
+    const file = path.join(os.userInfo().homedir, '.polyforge/confirmations', hash(bytes));
+    t.after(() => fs.rmSync(file, { force: true }));
+    return file;
+  };
+  return { project, cli, env, invoke, installed, write, proposal, run, trackReceipt };
+}
+
+test('a personal manual decision advances only after a matching harness reply', (t) => {
+  const { project, cli, env, invoke, installed, write, proposal, run, trackReceipt } = personalDecision(t);
+  assert.deepEqual(installed.nativeHooks, ['codex']);
+  const hook = JSON.parse(fs.readFileSync(path.join(project, '.codex/hooks.json'))).hooks.UserPromptSubmit;
+  assert.match(hook[0].hooks[0].command, /harness-hook/);
   const session = 'personal-chat';
   const hookFile = path.join(project, '.agents/polyforge/harness-hook.mjs');
   const startEvent = invoke([hookFile, 'codex'], {
@@ -58,13 +70,6 @@ test('a personal manual decision advances only after a matching harness reply', 
     });
     return result;
   };
-  const trackReceipt = (request) => {
-    const code = request.confirm.split(' ').at(-1);
-    const bytes = fs.readFileSync(path.join(project, '.polyforge/local/confirmations', code + '.pending'));
-    const file = path.join(os.userInfo().homedir, '.polyforge/confirmations', hash(bytes));
-    t.after(() => fs.rmSync(file, { force: true }));
-    return file;
-  };
   const initialReceipt = trackReceipt(pending);
   const { confirm, decline } = pending.shortReplies;
   assert.equal(confirm, '\u786e\u8ba4');
@@ -72,6 +77,9 @@ test('a personal manual decision advances only after a matching harness reply', 
   assert.equal(reply(confirm, { session_id: 'another-chat' }).status, 0);
   assert.equal(fs.existsSync(initialReceipt), false);
   assert.equal(reply('yes').status, 0);
+  env.CODEX_THREAD_ID = session;
+  assert.deepEqual(cli('decide', ...run, '--data', 'decision.json'), pending);
+  assert.equal(reply('different message').status, 0);
   assert.equal(reply(confirm).status, 0);
   assert.equal(fs.existsSync(initialReceipt), false);
   assert.equal(reply(pending.confirm, { agent_id: 'child' }).status, 0);
@@ -108,6 +116,47 @@ test('a personal manual decision advances only after a matching harness reply', 
   cli('recover', ...run);
   fs.unlinkSync(receipt);
   assert.throws(() => cli('recover', ...run), /no longer verifies/);
+});
+
+test('a personal decision can resume from an operator terminal when the embedded chat has no prompt hook', (t) => {
+  const { project, cli, env, invoke, write, proposal, run, trackReceipt } = personalDecision(t);
+  env.T3CODE_THREAD_ID = 'embedded';
+  env.CODEX_THREAD_ID = 'provider';
+  const decide = () => cli('decide', ...run, '--data', 'decision.json');
+  const pending = decide();
+  assert.equal(pending.status, 'awaiting-confirmation');
+  assert.equal(pending.shortReplies, undefined);
+  assert.match(pending.instruction, /terminal/i);
+  assert.equal(pending.terminal.directory, project);
+  assert.deepEqual(decide(), pending);
+  const piped = invoke(pending.terminal.confirm.slice(1), { input: 'confirm\n' });
+  assert.notEqual(piped.status, 0);
+  assert.match(piped.stderr, /interactive terminal/i);
+
+  // Give the CLI terminal streams for this disposable operator session.
+  const tty = path.join(project, 'test-tty.cjs');
+  fs.writeFileSync(tty, 'process.stdin.isTTY = process.stdout.isTTY = true;');
+  const operator = (command, answer) => invoke(['--require', tty, ...command.slice(1)], { input: answer + '\n' });
+  trackReceipt(pending);
+  assert.match(operator(pending.terminal.confirm, '').stderr, /cancelled/i);
+  assert.deepEqual(decide(), pending);
+  cli('recover', ...run);
+  assert.match(operator(pending.terminal.confirm, 'confirm').stderr, /stale/i);
+  const updated = decide();
+  trackReceipt(updated);
+  const declined = operator(updated.terminal.decline, 'decline');
+  assert.equal(declined.status, 0, declined.stderr);
+  assert.throws(decide, /declined/);
+
+  cli('update', '--scope', 'project', '--no-hooks');
+  write('decision.json', { ...proposal, rationale: 'Owner inspected revised evidence' });
+  const final = decide();
+  trackReceipt(final);
+  const confirmed = operator(final.terminal.confirm, 'confirm');
+  assert.equal(confirmed.status, 0, confirmed.stderr);
+  assert.match(confirmed.stdout, /Owner inspected revised evidence/);
+  assert.equal(decide().ends[0].nodeId, 'no-design-work');
+  assert.equal(cli('recover', ...run).decisions.length, 1);
 });
 
 function fixture(version = 'one') {

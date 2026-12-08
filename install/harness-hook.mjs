@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkS
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
 
-const project = realpathSync.native(path.resolve(import.meta.dirname, '../..'));
+const project = import.meta.main ? realpathSync.native(path.resolve(import.meta.dirname, '../..')) : undefined;
 const runPattern = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 // Leave time for the launcher and the harness to read the result.
@@ -135,13 +135,12 @@ function context() {
 }
 
 const harness = process.argv[2];
-const confirmations = path.join(project, '.polyforge/local/confirmations');
 
 // Consume the previous turn's offers together. Concurrent submissions for the next turn
 // can start a new file as soon as the rename succeeds.
 function takeChatOffers(chat) {
   if (!chat) return [];
-  const file = path.join(confirmations, 'chats', chat);
+  const file = path.join(project, '.polyforge/local/confirmations/chats', chat);
   const taken = file + '.' + randomUUID();
   try {
     renameSync(file, taken);
@@ -158,7 +157,38 @@ function takeChatOffers(chat) {
   }
 }
 
-try {
+// This module also runs as a standalone project hook. Keep its dependencies built in.
+export function readPendingConfirmation(project, code) {
+  if (!/^[0-9a-f]{20}$/.test(code)) throw new Error('Invalid confirmation code');
+  const bytes = readRun(path.join(project, '.polyforge/local/confirmations', code + '.pending'));
+  if (bytes === null) return null;
+  const proposal = JSON.parse(bytes);
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  if (digest.slice(0, 20) !== code || typeof proposal.runId !== 'string' ||
+      !runPattern.test(proposal.runId) || path.relative(project, proposal.project) !== '' ||
+      (process.env.POLYFORGE_RUN_ID && process.env.POLYFORGE_RUN_ID !== proposal.runId))
+    throw new Error('Confirmation does not match this project or run');
+  const state = JSON.parse(readFileSync(path.join(project, '.polyforge/local/runs', proposal.runId + '.json'), 'utf8'));
+  const message = JSON.parse(proposal.message);
+  if (state.approvalMode !== 'harness' || state.handoff ||
+      createHash('sha256').update(JSON.stringify(state)).digest('hex') !== message.checkpoint)
+    throw new Error('Proposal is stale. Request the current review or decision.');
+  return { digest, runId: proposal.runId, revision: state.revision, message };
+}
+
+export function recordConfirmation(digest, verdict) {
+  const directory = path.join(userInfo().homedir, '.polyforge/confirmations');
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const receipt = path.join(directory, digest);
+  try {
+    writeFileSync(receipt, verdict, { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    if (error.code !== 'EEXIST' || readFileSync(receipt, 'utf8') !== verdict)
+      throw new Error('Could not record this confirmation. Check the existing receipt and permissions.');
+  }
+}
+
+function runHook() {
   const input = JSON.parse(readFileSync(0, 'utf8'));
   const session = input.session_id ?? input.sessionId;
   const chat = typeof session === 'string' && session && createHash('sha256').update(harness + ':' + session).digest('hex');
@@ -166,40 +196,25 @@ try {
     ? (typeof input.prompt === 'string' ? 'UserPromptSubmit' : 'SessionStart') : null);
   if ((['codex', 'claude', 'copilot', 'opencode'].includes(harness) && event === 'UserPromptSubmit') ||
       (harness === 'gemini' && event === 'BeforeAgent')) {
-    if (process.env.PAPERCLIP_RUN_ID || process.env.PAPERCLIP_TASK_ID || input.agent_id || input.agentId) process.exit(0);
+    if (process.env.PAPERCLIP_RUN_ID || process.env.PAPERCLIP_TASK_ID || input.agent_id || input.agentId) return;
+    if (harness === 'codex' && chat) {
+      const sessions = path.join(project, '.polyforge/local/confirmations/sessions');
+      mkdirSync(sessions, { recursive: true });
+      writeFileSync(path.join(sessions, chat), '', { mode: 0o600 });
+    }
     const offers = takeChatOffers(chat);
     const text = typeof input.prompt === 'string' ? input.prompt.trim() : '';
     const coded = /^polyforge (confirm|decline) ([0-9a-f]{20})$/.exec(text);
     const short = text === '\u786e\u8ba4' ? 'confirm' : text === '\u62d2\u7edd' ? 'decline' : undefined;
-    if (!coded && (!short || !offers.length)) process.exit(0);
+    if (!coded && (!short || !offers.length)) return;
     if (short && offers.length > 1)
       throw new Error('Multiple proposals were shown in this chat. Ask which one the user meant and present it again.');
     const verdict = coded?.[1] ?? short;
-    const file = path.join(confirmations, coded?.[2] ?? offers[0]);
-    const bytes = readRun(file + '.pending');
-    if (!bytes) process.exit(0);
-    const proposal = JSON.parse(bytes);
-    const digest = createHash('sha256').update(bytes).digest('hex');
-    if (digest.slice(0, 20) !== path.basename(file) || typeof proposal.runId !== 'string' ||
-        !runPattern.test(proposal.runId) || path.relative(project, proposal.project) !== '' ||
-        (process.env.POLYFORGE_RUN_ID && process.env.POLYFORGE_RUN_ID !== proposal.runId))
-      throw new Error('Confirmation does not match this project or run');
-    const state = JSON.parse(readFileSync(path.join(project, '.polyforge/local/runs', proposal.runId + '.json'), 'utf8'));
-    if (state.approvalMode !== 'harness' || state.handoff ||
-        createHash('sha256').update(JSON.stringify(state)).digest('hex') !== JSON.parse(proposal.message).checkpoint)
-      throw new Error('Proposal is stale. Request the current review or decision.');
-    const directory = path.join(userInfo().homedir, '.polyforge/confirmations');
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const receipt = path.join(directory, digest);
-    try {
-      writeFileSync(receipt, verdict, { flag: 'wx', mode: 0o600 });
-    } catch (error) {
-      if (error.code !== 'EEXIST' || readFileSync(receipt, 'utf8') !== verdict)
-        throw new Error('Could not record this confirmation. Check the existing receipt and permissions.');
-    }
-    process.exit(0);
+    const pending = readPendingConfirmation(project, coded?.[2] ?? offers[0]);
+    if (pending) recordConfirmation(pending.digest, verdict);
+    return;
   }
-  if (event !== 'SessionStart') process.exit(0);
+  if (event !== 'SessionStart') return;
   const replyHint = chat && !input.agent_id && !input.agentId && !process.env.PAPERCLIP_RUN_ID && !process.env.PAPERCLIP_TASK_ID
     ? 'For personal PolyForge review and decide commands in this chat, pass --reply-context ' + chat + ' so the user can answer in chat.'
     : '';
@@ -210,7 +225,13 @@ try {
       : { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } };
     console.log(JSON.stringify(output));
   }
-} catch (error) {
-  console.error(`PolyForge harness hook: ${error.message}`);
-  process.exitCode = 1;
+}
+
+if (import.meta.main) {
+  try {
+    runHook();
+  } catch (error) {
+    console.error(`PolyForge harness hook: ${error.message}`);
+    process.exitCode = 1;
+  }
 }

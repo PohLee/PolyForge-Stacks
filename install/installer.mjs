@@ -9,6 +9,7 @@ import { isRunId } from '../runtime/run-id.mjs';
 import { hasPaperclipAssignment } from '../runtime/harness-context.mjs';
 import { projectPath, sameProjectPath } from '../runtime/project-path.mjs';
 import { hookConfigPaths, hookConfigWrites, hookLauncher, openCodePlugin, openCodeSource } from './hook-registration.mjs';
+import { readPendingConfirmation, recordConfirmation } from './harness-hook.mjs';
 
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const relativePath = (root, p) => path.relative(root, p).split(path.sep).join('/');
@@ -135,7 +136,7 @@ const projectDirectoryNames = [
   'knowledge/contracts',
   '.agents/polyforge/overrides',
 ];
-const skill = `---\nname: polyforge\ndescription: Route software delivery requests through PolyForge, including planning, implementation, PRD orchestration and issue fixes.\n---\n\n# PolyForge\n\nRead .agents/polyforge/stack.lock.json and index.md in the project; if unbound, read ~/.polyforge/global.lock.json and resolve its release under ~/.polyforge/releases/. A project lock takes precedence over the global default; never add unselected stacks. If a Paperclip assignment is present, perform only the assigned node and do not start a duplicate workflow. If the source is unclear, stop.\n\nFor software delivery requests, including plan, implement, execute, orchestrate and fix, read the pinned release docs/automatic-routing.md and route the request before doing delivery work. Follow its steps and the release docs/running.md. A global installation needs an explicit project binding before project workflow commands: run the installed global release's bin/polyforge.mjs init --scope global --bind --project <directory>. For init or update, ask in chat for missing scope, stack and harness choices, then pass explicit flags to the CLI. For init, install, update, doctor and rollback, use the PolyForge CLI in the installed release, as described by the index. Pass user choices as separate arguments, not shell text. For every workflow command run node <release>/bin/polyforge.mjs from the project directory; the dispatcher resolves the run's pinned release. For an upgrade use the CLI from the exact release package supplied by the operator. Preserve knowledge and existing approvals. Missing credentials or verifiable evidence must stop the affected workflow.\n`;
+const skill = `---\nname: polyforge\ndescription: Route software delivery requests through PolyForge, including planning, implementation, PRD orchestration and issue fixes.\n---\n\n# PolyForge\n\nRead .agents/polyforge/stack.lock.json and index.md in the project; if unbound, read ~/.polyforge/global.lock.json and resolve its release under ~/.polyforge/releases/. A project lock takes precedence over the global default; never add unselected stacks. If a Paperclip assignment is present, perform only the assigned node and do not start a duplicate workflow. If the source is unclear, stop.\n\nFor software delivery requests, including plan, implement, execute, orchestrate and fix, read the pinned release docs/automatic-routing.md and route the request before doing delivery work. Follow its steps and the release docs/running.md. A global installation needs an explicit project binding before project workflow commands: run the installed global release's bin/polyforge.mjs init --scope global --bind --project <directory>. For init or update, ask in chat for missing scope, stack and harness choices, then pass explicit flags to the CLI. For init, install, update, doctor and rollback, use the PolyForge CLI in the installed release, as described by the index. Pass user choices as separate arguments, not shell text. For every workflow command run node <release>/bin/polyforge.mjs from the project directory; the dispatcher resolves the run's pinned release. For an upgrade use the CLI from the exact release package supplied by the operator. If a personal chat reply leaves the same proposal awaiting confirmation, show the operator the terminal confirm and decline commands from the updated dispatcher, then retry the original submission after their choice is recorded. Preserve knowledge and existing approvals. Missing credentials or verifiable evidence must stop the affected workflow.\n`;
 const markerStart = '<!-- polyforge:start -->',
   markerEnd = '<!-- polyforge:end -->';
 const legacyAgentInstruction = 'For PolyForge workflows read `.agents/polyforge/index.md` and the `polyforge` skill. Paperclip assignments execute only their assigned node; do not start a duplicate workflow.';
@@ -456,7 +457,7 @@ function checkManaged(old, root) {
   }
 }
 function usage() {
-  return `Usage: polyforge init|install --scope project|global --stacks adlc,adlc-creative [--harnesses codex,claude,opencode,copilot,gemini] [--project PATH] [--bind] [--hooks]\n       polyforge update --scope project|global [--check|--dry-run|--rollback] [--project PATH] [--hooks|--no-hooks]\n       polyforge doctor|recover --scope project|global [--project PATH]\nProject installs can enable native lifecycle hooks. Global installs require at least one harness.\n`;
+  return `Usage: polyforge init|install --scope project|global --stacks adlc,adlc-creative [--harnesses codex,claude,opencode,copilot,gemini] [--project PATH] [--bind] [--hooks]\n       polyforge update --scope project|global [--check|--dry-run|--rollback] [--project PATH] [--hooks|--no-hooks]\n       polyforge doctor|recover --scope project|global [--project PATH]\n       polyforge confirm|decline <code> [--project PATH] (interactive terminal)\nProject installs can enable native lifecycle hooks. Global installs require at least one harness.\n`;
 }
 function planProjectBinding(project, home, stacks, bundle) {
   const previousContext = context;
@@ -586,7 +587,30 @@ async function prompt(out) {
     rl.close();
   }
 }
+async function terminalConfirmation([verdict, code, ...args]) {
+  if (!/^[0-9a-f]{20}$/.test(code) || (args.length && (args.length !== 2 || args[0] !== '--project' || !args[1])))
+    throw Error('Usage: polyforge ' + verdict + ' <code> [--project DIR]');
+  if (hasPaperclipAssignment()) throw Error('Continue in the assigned Paperclip task.');
+  if (!process.stdin.isTTY || !process.stdout.isTTY) throw Error('Open an interactive terminal to inspect and record your choice.');
+  const project = resolveProject(args[1]);
+  const pending = readPendingConfirmation(project, code);
+  if (!pending) throw Error('No pending proposal with this code in the selected project.');
+  console.log(json({ project, runId: pending.runId, revision: pending.revision, proposal: pending.message }));
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await rl.question(`Type ${verdict} to record this choice, or press Enter to cancel: `);
+    if (answer.trim() !== verdict) throw Error('Cancelled. No choice recorded.');
+  } finally {
+    rl.close();
+  }
+  if (readPendingConfirmation(project, code)?.digest !== pending.digest)
+    throw Error('Proposal changed. Request the current review or decision.');
+  recordConfirmation(pending.digest, verdict);
+  console.log(`Recorded ${verdict} for ${pending.runId}. Retry the same review or decision.`);
+}
+
 export async function main(args) {
+  if (['confirm', 'decline'].includes(args[0])) return terminalConfirmation(args);
   if (args[0] === 'hook' && hasPaperclipAssignment()) {
     console.log(json({ action: 'host', dispatch: false }));
     return;

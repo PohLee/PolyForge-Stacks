@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const localOwner = Object.freeze({ id: 'local-owner', kind: 'human', roles: Object.freeze(['human-owner']) });
 
@@ -22,8 +23,12 @@ export function confirmation(state, message) {
         throw new Error('Invalid harness reply context');
       if (verdict() === 'decline') throw new Error('The local owner declined this proposal.');
       const lock = path.join(state.project, '.agents/polyforge/stack.lock.json');
-      if (existsSync(lock) && !JSON.parse(readFileSync(lock, 'utf8')).harnessConfirmations)
-        throw new Error('Enable project prompt hooks with polyforge update --scope project --hooks and reload your harness.');
+      const hooksEnabled = !existsSync(lock) || JSON.parse(readFileSync(lock, 'utf8')).harnessConfirmations;
+      if (!hooksEnabled) replyContext = undefined;
+      else if (!replyContext && process.env.CODEX_THREAD_ID) {
+        const chat = createHash('sha256').update('codex:' + process.env.CODEX_THREAD_ID).digest('hex');
+        if (existsSync(path.join(directory, 'sessions', chat))) replyContext = chat;
+      }
       mkdirSync(directory, { recursive: true });
       try {
         writeFileSync(file + '.pending', bytes, { flag: 'wx', mode: 0o600 });
@@ -35,13 +40,19 @@ export function confirmation(state, message) {
         mkdirSync(chats, { recursive: true });
         appendFileSync(path.join(chats, replyContext), code + '\n', { mode: 0o600 });
       }
+      const dispatcher = fileURLToPath(new URL('../bin/polyforge.mjs', import.meta.url));
       return {
         status: 'awaiting-confirmation', runId: state.runId, revision, proposal: JSON.parse(message),
         confirm: 'polyforge confirm ' + code, decline: 'polyforge decline ' + code,
+        terminal: {
+          directory: state.project,
+          confirm: ['node', dispatcher, 'confirm', code, '--project', '.'],
+          decline: ['node', dispatcher, 'decline', code, '--project', '.'],
+        },
         ...(replyContext && { shortReplies: { confirm: '\u786e\u8ba4', decline: '\u62d2\u7edd' } }),
         instruction: replyContext
-          ? 'Show the proposal and ask for one of the two shortReplies as the next chat message. Retry the same submission after confirmation.'
-          : 'Show the proposal and both coded replies to the user. Wait for their chat reply, then retry the same submission.',
+          ? 'Show the proposal and ask for a short reply. Retry the same submission. If it is still pending after a reply, show the user the terminal commands to run from terminal.directory.'
+          : 'Show the proposal and format terminal.confirm and terminal.decline for the user to run in their own terminal from terminal.directory. Retry the same submission after the user records their choice.',
       };
     },
   };
