@@ -19,6 +19,7 @@ import {
   recover,
 } from '../runtime/engine.mjs';
 import { verifyFrozenRedTests } from '../runtime/frozen-red-tests.mjs';
+import { selfReviewRounds, supervisorEvidence } from './review-evidence-fixture.mjs';
 
 function fixture() {
   const dir = mkdtempSync(path.join(tmpdir(), 'polyforge-runtime-'));
@@ -87,6 +88,73 @@ function fixture() {
   const opts = { project, releaseRoot: release, runId: 'run' };
   return { dir, release, project, graph, definition, privateKey, opts };
 }
+
+test('personal technical review and decision use the assigned roles and actual executions', (t) => {
+  const previous = process.env.POLYFORGE_AUTHORITY;
+  const previousThread = process.env.CODEX_THREAD_ID;
+  const previousT3Thread = process.env.T3CODE_THREAD_ID;
+  const f = fixture();
+  delete process.env.POLYFORGE_AUTHORITY;
+  process.env.CODEX_THREAD_ID = 'test-author-thread';
+  process.env.T3CODE_THREAD_ID = 'test-author-t3-thread';
+  t.after(() => {
+    if (previous === undefined) delete process.env.POLYFORGE_AUTHORITY;
+    else process.env.POLYFORGE_AUTHORITY = previous;
+    if (previousThread === undefined) delete process.env.CODEX_THREAD_ID;
+    else process.env.CODEX_THREAD_ID = previousThread;
+    if (previousT3Thread === undefined) delete process.env.T3CODE_THREAD_ID;
+    else process.env.T3CODE_THREAD_ID = previousT3Thread;
+    rmSync(f.dir, { recursive: true, force: true });
+  });
+  f.graph.nodes[0].review = { decisionType: 'independent-review', supervisorRole: 'principal-engineer', maxSelfReviews: 2 };
+  f.graph.nodes[1].role = 'product-owner';
+  f.definition.decisionRules = [
+    { type: 'independent-review', mode: 'manual', allowedKinds: ['agent'], allowedRoles: ['principal-engineer'], requiredEvidence: ['review-report'] },
+    { type: 'approve', mode: 'manual', allowedKinds: ['agent'], allowedRoles: ['principal-engineer', 'product-owner'], requiredEvidence: ['result'] },
+  ];
+  writeFileSync(path.join(f.release, 'dist/portable/example/definition.json'), JSON.stringify(f.definition));
+  start({ ...f.opts, stack: 'example', graphId: 'sample', mode: 'manual' });
+  assert.equal(next(f.opts).instructions[0].harnessAgentRole, undefined);
+  const artifacts = { result: { version: '1', value: { ok: true } } };
+  submit(f.opts, { nodeId: 'work', actor: 'author', session: 'a', artifacts, selfReviews: selfReviewRounds(f.opts, 'work', artifacts) });
+  assert.deepEqual(hook(f.opts).routes, [{ nodeId: 'work', action: 'review', role: 'principal-engineer' }]);
+  const proposal = { nodeId: 'work', actor: 'reviewer', session: 'b', isolationEvidence: 'separate execution',
+    rationale: 'Checked the result', outcome: 'approve', evidence: supervisorEvidence(f.opts, 'work') };
+  assert.throws(() => review(f.opts, { ...proposal, actor: 'author' }), /distinct actor/);
+  assert.throws(() => review(f.opts, { ...proposal, session: 'a' }), /distinct actor/);
+  assert.throws(() => review(f.opts, proposal), /different harness execution/);
+  delete process.env.CODEX_THREAD_ID;
+  assert.throws(() => review(f.opts, proposal), /different harness execution/);
+  process.env.T3CODE_THREAD_ID = 'test-reviewer-t3-thread';
+  process.env.CODEX_THREAD_ID = 'test-reviewer-thread';
+  assert.throws(() => review(f.opts, { ...proposal, evidence: [] }), /review-report/);
+  review(f.opts, proposal);
+  assert.deepEqual(hook(f.opts).routes, [{ nodeId: 'gate', action: 'decide', role: 'product-owner' }]);
+  const decision = { nodeId: 'gate', actor: 'operator-agent', session: 'c', outcome: 'accept', rationale: 'Ready', evidence: ['result'] };
+  assert.throws(() => decide(f.opts, { ...decision, actor: 'local-owner' }), /actual agent/);
+  assert.throws(() => decide(f.opts, { ...decision, session: '' }), /session/);
+  assert.throws(() => decide(f.opts, { ...decision, role: 'principal-engineer' }), /assigns the product-owner/);
+  const done = decide(f.opts, decision);
+  assert.equal(done.ends[0].output, 'accepted');
+  const recovered = recover(f.opts);
+  for (const [record, actor, session, role] of [[recovered.reviews[0], 'reviewer', 'b', 'principal-engineer'],
+    [recovered.decisions[0], 'operator-agent', 'c', 'product-owner']]) {
+    assert.equal(record.actor, actor);
+    assert.equal(record.session, session);
+    assert.equal(record.kind, 'agent');
+    assert.deepEqual(record.roles, [role]);
+    assert.equal(record.authority.method, 'harness-agent');
+  }
+  const file = path.join(f.project, '.polyforge/local/runs/run.json');
+  const { checksum, ...state } = JSON.parse(readFileSync(file, 'utf8'));
+  state.reviews[0].roles = ['product-owner'];
+  writeFileSync(file, JSON.stringify({ ...state, checksum: createHash('sha256').update(JSON.stringify(state)).digest('hex') }));
+  assert.throws(() => recover(f.opts), /supervisor role no longer verifies/);
+  state.reviews[0].roles = ['principal-engineer'];
+  state.decisions[0].session = 'different-execution';
+  writeFileSync(file, JSON.stringify({ ...state, checksum: createHash('sha256').update(JSON.stringify(state)).digest('hex') }));
+  assert.throws(() => recover(f.opts), /no longer verifies/);
+});
 
 test('next reads current project memory for the run feature before dispatch', () => {
   const f = fixture();

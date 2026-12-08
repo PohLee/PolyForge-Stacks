@@ -122,24 +122,57 @@ function guard() {
   if (hasPaperclipAssignment())
     fail('Paperclip dispatch detected. Continue in the host.');
 }
+function rulesFor(state, node, definition) {
+  const type = node.type === 'task' ? node.review?.decisionType : node.decisionType;
+  return (definition.decisionRules ?? []).filter(rule => rule.mode === state.mode && rule.type === type);
+}
+function harnessAgentRole(state, node, rules) {
+  const role = node.type === 'decision' ? node.role : node.review?.supervisorRole;
+  if (state.approvalMode === 'harness' && !state.escalated?.[node.id] && role && rules.length &&
+      rules.every(rule => !rule.requiresHuman && rule.allowedKinds?.includes('agent') &&
+        (!rule.allowedRoles || rule.allowedRoles.includes(role)))) return role;
+}
+function hasExecutionIdentity(payload) {
+  return typeof payload.actor === 'string' && !!payload.actor.trim() && payload.actor !== localOwner.id &&
+    typeof payload.session === 'string' && !!payload.session.trim();
+}
+function harnessExecution() {
+  const codex = process.env.CODEX_THREAD_ID;
+  const t3 = process.env.T3CODE_THREAD_ID;
+  if (codex || t3) return [
+    ...(codex ? [hash(`codex:${codex}`)] : []),
+    ...(t3 ? [hash(`t3:${t3}`)] : []),
+  ];
+}
 function mutation(opts, action, fn, proposal) {
   guard();
   return lock(opts.project, opts.runId, () => {
     const c = readCheckpoint(opts);
     if (c.state.handoff) fail('Run is frozen for handoff');
     checkDomain({ ...c, action: 'recover', node: null, payload: {} });
-    let receipt;
+    let receipt, localActor;
     const localNode = proposal && c.state.approvalMode === 'harness' &&
       current(c, proposal.nodeId, action === 'review' ? 'task' : 'decision');
     if (localNode && (localNode.type === 'decision' || localNode.review?.decisionType)) {
       if (proposal.authority !== undefined) fail('Harness proposals must omit authority');
-      if (proposal.actor !== undefined && proposal.actor !== localOwner.id)
-        fail('For a harness confirmation omit actor or use local-owner');
-      proposal = { ...proposal, actor: localOwner.id };
-      receipt = confirmation(c.state, decisionBytes(c.state, localNode, proposal));
-      proposal.authority = { method: 'harness', digest: receipt.digest };
+      const role = harnessAgentRole(c.state, localNode, rulesFor(c.state, localNode, c.definition));
+      if (role) {
+        if (!hasExecutionIdentity(proposal)) fail(`Supply the actual agent actor and session executing the ${role} role`);
+        if (proposal.role !== undefined && proposal.role !== role) fail(`This node assigns the ${role} role`);
+        localActor = { id: proposal.actor, kind: 'agent', roles: [role] };
+        proposal = { ...proposal, harnessExecution: harnessExecution(), authority: { method: 'harness-agent', role } };
+        const digest = hash(decisionBytes(c.state, localNode, proposal));
+        proposal = { ...proposal, kind: localActor.kind, roles: localActor.roles, authority: { ...proposal.authority, digest } };
+      } else {
+        if (proposal.actor !== undefined && proposal.actor !== localOwner.id)
+          fail('For a harness confirmation omit actor or use local-owner');
+        localActor = localOwner;
+        proposal = { ...proposal, actor: localOwner.id, kind: localOwner.kind, roles: localOwner.roles };
+        receipt = confirmation(c.state, decisionBytes(c.state, localNode, proposal));
+        proposal.authority = { method: 'harness', digest: receipt.digest };
+      }
     }
-    const result = fn(c, proposal, receipt ? localOwner : undefined);
+    const result = fn(c, proposal, localActor);
     // Validate the whole transition before presenting it. Only persist it after consent.
     if (receipt && !receipt.accepted()) return receipt.request(opts.replyContext);
     save(opts.project, c.state);
@@ -284,6 +317,7 @@ export function start({
     if (mode !== 'manual' || Object.hasOwn(process.env, 'POLYFORGE_AUTHORITY'))
       fail('Harness confirmation requires manual mode without a configured operator authority');
     state.approvalMode = 'harness';
+    state.confirmationStore = 'project';
   }
   if (allowed) {
     const grant = state.approvalMode === 'harness' ? { ...localOwner, modes: ['manual'] } : trust(project).starter;
@@ -375,12 +409,11 @@ export function status(opts) {
         c.definition.id === 'creative-team'
           ? Object.fromEntries((n.produces || []).map((k) => [k, requiredCreativeFields(k)]))
           : undefined;
-      const rules = (c.definition.decisionRules || []).filter(
-        (r) => r.mode === c.state.mode && r.type === (n.decisionType ?? n.review?.decisionType),
-      );
+      const rules = rulesFor(c.state, n, c.definition);
       const pending = c.state.pendingReview?.[id];
+      const role = (pending || n.type === 'decision') && harnessAgentRole(c.state, n, rules);
       const packet = pending && n.review?.decisionType ? reviewPacket(c.state, id, pending.attempt) : undefined;
-      return { ...n, fields, rules, reviewPacket: packet, methods: c.definition.workflowMethods?.[c.graph.id] || [] };
+      return { ...n, fields, rules, ...(role && { harnessAgentRole: role }), reviewPacket: packet, methods: c.definition.workflowMethods?.[c.graph.id] || [] };
     }),
   };
 }
@@ -394,7 +427,7 @@ export function next(opts) {
 
 function nextRoute(state, node) {
   const nodeId = node.id;
-  if (state.pendingReview?.[nodeId]) return { nodeId, action: 'review' };
+  if (state.pendingReview?.[nodeId]) return { nodeId, action: 'review', ...(node.harnessAgentRole && { role: node.harnessAgentRole }) };
   if (node.type === 'join') return { nodeId, action: 'wait-join' };
   const childRunId = state.children?.[nodeId];
   if (childRunId) return { nodeId, action: 'inspect-child', childRunId };
@@ -406,6 +439,7 @@ function nextRoute(state, node) {
   if (node.type === 'workflow') return { nodeId, action: 'child-start' };
   if (node.type === 'decision') {
     if (!node.rules.length) return { nodeId, action: 'wait-rule' };
+    if (node.harnessAgentRole) return { nodeId, action: 'decide', role: node.harnessAgentRole };
     const human = state.approvalMode === 'harness' || state.escalated?.[nodeId] === true || node.rules.some((rule) => rule.requiresHuman ||
       (rule.allowedKinds && !rule.allowedKinds.includes('agent')));
     return { nodeId, action: human ? 'wait-human' : 'decide' };
@@ -557,7 +591,11 @@ export function submit(opts, payload) {
     if (n.review)
       c.state.pendingReview = {
         ...(c.state.pendingReview || {}),
-        [n.id]: { actor: payload.actor, session: payload.session, attempt },
+        [n.id]: { actor: payload.actor, session: payload.session, attempt,
+          ...(harnessAgentRole(c.state, n, rulesFor(c.state, n, c.definition)) && {
+            harnessExecution: harnessExecution(),
+          }),
+        },
       };
     else {
       move(c, n);
@@ -584,6 +622,9 @@ export function review(opts, proposal) {
       fail('Review requires actor, session, rationale and approve or rework');
     if (payload.actor === pending.actor || payload.session === pending.session || !payload.isolationEvidence)
       fail('Review requires a distinct actor and session and isolation evidence');
+    if (owner?.kind === 'agent' &&
+        payload.harnessExecution?.some(id => [pending.harnessExecution].flat().includes(id)))
+      fail('Review requires a different harness execution from the author');
     if (n.review.decisionType) checkSupervisor(c, n, payload, pending.attempt, false, owner);
     checkDomain({ ...c, node: n, action: 'review', payload });
     c.state.reviews.push({
@@ -684,7 +725,7 @@ function decisionBytes(state, node, payload, checkpoint) {
   let subjects;
   if (node.type === 'decision') {
     if (checkpoint === undefined) subjects = decisionSubjects(state);
-    else if (payload.subjectsSigned === true || payload.authority?.method === 'harness') subjects = payload.subjects;
+    else if (payload.subjectsSigned === true || ['harness', 'harness-agent'].includes(payload.authority?.method)) subjects = payload.subjects;
   }
   return JSON.stringify({
     purpose: 'polyforge-local-decision-v1',
@@ -698,6 +739,7 @@ function decisionBytes(state, node, payload, checkpoint) {
     attestation: payload.attestation,
     session: payload.session,
     isolationEvidence: payload.isolationEvidence,
+    harnessExecution: payload.authority?.method === 'harness-agent' ? payload.harnessExecution : undefined,
     subjects,
     scope: subjects ? { project: state.project, runId: state.runId, definitionDigest: state.definitionDigest } : undefined,
   });
@@ -771,10 +813,17 @@ function verifiedAttestation(state, node, payload) {
 }
 function authority(project, payload, state, node, checkpoint) {
   const auth = payload.authority;
+  if (auth?.method === 'harness-agent') {
+    const role = node.type === 'decision' ? node.role : node.review?.supervisorRole;
+    if (state.approvalMode !== 'harness' || state.mode !== 'manual' || !checkpoint || !role ||
+        role !== auth.role || !hasExecutionIdentity(payload) ||
+        hash(decisionBytes(state, node, payload, checkpoint)) !== auth.digest) return null;
+    return { id: payload.actor, kind: 'agent', roles: [role] };
+  }
   if (auth?.method === 'harness') {
     if (state.approvalMode !== 'harness' || state.mode !== 'manual' || !checkpoint || payload.actor !== localOwner.id)
       return null;
-    const receipt = confirmation(state, decisionBytes(state, node, payload, checkpoint));
+    const receipt = confirmation(state, decisionBytes(state, node, payload, checkpoint), { recorded: true });
     return receipt.digest === auth.digest && receipt.accepted() ? localOwner : null;
   }
   if (!auth?.keyId || !auth?.signature) return false;
@@ -799,14 +848,16 @@ function authority(project, payload, state, node, checkpoint) {
 }
 function checkSupervisor(c, node, payload, attempt, recorded = false, owner) {
   const key = owner ?? authority(c.state.project, payload, c.state, node, recorded ? payload.signedCheckpoint : undefined);
-  const rules = c.definition.decisionRules.filter(
-    (rule) => rule.type === node.review.decisionType && rule.mode === c.state.mode,
-  );
+  const rules = rulesFor(c.state, node, c.definition);
   if (!key || !rules.length || rules.some((rule) =>
     (rule.allowedKinds && !rule.allowedKinds.includes(key.kind)) ||
     (rule.allowedRoles && !rule.allowedRoles.some((role) => key.roles.includes(role))) ||
     (rule.requiresHuman && key.kind !== 'human')
   )) fail('Authorized supervisor signature required');
+  if (recorded && payload.authority?.method === 'harness-agent' &&
+      (payload.kind !== key.kind || !Array.isArray(payload.roles) ||
+        payload.roles.length !== 1 || payload.roles[0] !== key.roles[0]))
+    fail('Recorded supervisor role no longer verifies');
   if (key.kind === 'agent' && !key.roles.includes(node.review.supervisorRole)) fail('Wrong supervisor role');
   if (c.definition.id === 'adlc' && c.graph.id === 'architecture-improvement' &&
       node.id === 'prioritize-tech-debt' && !key.roles.includes(node.review.supervisorRole))
@@ -890,7 +941,7 @@ function loadApprovalSources({ state, graph, releaseRoot }) {
       fail('Source approval must belong to a different run in the same project');
     const sourceGraph = graphFor(definition, source.graphId, source.graphVersion);
     const record = source.decisions.find((decision) => decision.id === reference.decisionId);
-    if (record?.authority?.method === 'harness' && state.approvalMode !== 'harness')
+    if (['harness', 'harness-agent'].includes(record?.authority?.method) && state.approvalMode !== 'harness')
       fail('A signed run requires a signed source approval');
     const gate = sourceGraph.nodes.find((node) => node.id === record?.nodeId);
     if (gate?.decisionContract?.type !== type || record?.outcome !== 'accept' ||
@@ -929,7 +980,7 @@ function checkRecordedDecision(state, node, record, definition) {
   if (!key || key.kind !== record.kind || !Array.isArray(record.roles) ||
       !record.roles.every((role) => key.roles.includes(role)))
     fail('Recorded approval no longer verifies');
-  const rules = definition.decisionRules?.filter((rule) => rule.type === node.decisionType && rule.mode === state.mode);
+  const rules = rulesFor(state, node, definition);
   if (!rules?.length || rules.some((rule) =>
     (rule.requiresHuman && key.kind !== 'human') ||
     (rule.allowedKinds && !rule.allowedKinds.includes(key.kind)) ||
@@ -950,9 +1001,7 @@ export function decide(opts, proposal) {
       !Array.isArray(payload.evidence)
     )
       fail('Decision requires a permitted outcome, actor, rationale and evidence array');
-    const rules = (c.definition.decisionRules || []).filter(
-      (r) => r.type === n.decisionType && r.mode === c.state.mode,
-    );
+    const rules = rulesFor(c.state, n, c.definition);
     if (!rules.length) fail(`No decision rule for ${n.decisionType} in ${c.state.mode}`);
     for (const r of rules)
       for (const key of r.requiredEvidence || [])

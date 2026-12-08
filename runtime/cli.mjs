@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
-import { createHash, sign } from 'node:crypto';
+import { sign } from 'node:crypto';
 import {
   start,
   hook,
@@ -107,8 +107,6 @@ try {
   } else if (['submit', 'review', 'decide'].includes(command)) {
     if (!opts.run || !opts.data) throw new Error('--run and --data are required');
     common.replyContext = opts['reply-context'];
-    if (!common.replyContext && process.env.CODEX_THREAD_ID)
-      common.replyContext = createHash('sha256').update('codex:' + process.env.CODEX_THREAD_ID).digest('hex');
     result = { submit, review, decide }[command](common, JSON.parse(readFileSync(opts.data, 'utf8')));
   } else throw new Error(`Unknown command: ${command}`);
   const response = await result;

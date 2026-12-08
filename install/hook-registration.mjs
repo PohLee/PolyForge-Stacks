@@ -19,8 +19,6 @@ const bootstrap = [
 ].join('');
 const command = (harness) => `node -e "${bootstrap}" ${harness}`;
 export const openCodeSource = `import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const PolyForge = async ({ worktree, directory, client }) => ({
@@ -29,9 +27,7 @@ export const PolyForge = async ({ worktree, directory, client }) => ({
     const [part] = parts;
     const prompt = parts.length === 1 && part.type === 'text' && !part.synthetic && !part.ignored ? part.text : '';
     const root = worktree || directory;
-    const chat = createHash('sha256').update('opencode:' + sessionID).digest('hex');
-    if (!existsSync(join(root, '.polyforge/local/confirmations/chats', chat)) &&
-        !/^polyforge (confirm|decline) [0-9a-f]{20}$/.test(prompt.trim())) return;
+    if (!/^polyforge (confirm|decline) [0-9a-f]{20}$/.test(prompt.trim())) return;
     const { data: session } = await client.session.get({ path: { id: sessionID } });
     if (session?.id !== sessionID || session.parentID) return;
     const result = spawnSync('node', [join(root, '${hookLauncher}'), 'opencode'], {

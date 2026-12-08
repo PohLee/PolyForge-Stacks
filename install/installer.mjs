@@ -9,6 +9,7 @@ import { isRunId } from '../runtime/run-id.mjs';
 import { hasPaperclipAssignment } from '../runtime/harness-context.mjs';
 import { projectPath, sameProjectPath } from '../runtime/project-path.mjs';
 import { hookConfigPaths, hookConfigWrites, hookLauncher, openCodePlugin, openCodeSource } from './hook-registration.mjs';
+import { readPendingConfirmation, recordConfirmation } from './harness-hook.mjs';
 
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const relativePath = (root, p) => path.relative(root, p).split(path.sep).join('/');
@@ -111,6 +112,9 @@ function validateState(state, root, scope) {
   }
   if (state.nativeHooks !== undefined && (!Array.isArray(state.nativeHooks) ||
       state.nativeHooks.some((harness) => !Object.hasOwn(harnessPaths, harness)))) throw Error('Invalid native hook selection');
+  if (state.legacyConfirmationCodes !== undefined && (!Array.isArray(state.legacyConfirmationCodes) ||
+      state.legacyConfirmationCodes.some(code => typeof code !== 'string' || !/^[0-9a-f]{20}$/.test(code))))
+    throw Error('Invalid legacy confirmation codes');
   for (const l of state.links || []) {
     if (l.mode === 'copy') {
       const match = Object.values(harnessPaths).some(
@@ -135,7 +139,7 @@ const projectDirectoryNames = [
   'knowledge/contracts',
   '.agents/polyforge/overrides',
 ];
-const skill = `---\nname: polyforge\ndescription: Route software delivery requests through PolyForge, including planning, implementation, PRD orchestration and issue fixes.\n---\n\n# PolyForge\n\nRead .agents/polyforge/stack.lock.json and index.md in the project; if unbound, read ~/.polyforge/global.lock.json and resolve its release under ~/.polyforge/releases/. A project lock takes precedence over the global default; never add unselected stacks. If a Paperclip assignment is present, perform only the assigned node and do not start a duplicate workflow. If the source is unclear, stop.\n\nFor software delivery requests, including plan, implement, execute, orchestrate and fix, read the pinned release docs/automatic-routing.md and route the request before doing delivery work. Follow its steps and the release docs/running.md. A global installation needs an explicit project binding before project workflow commands: run the installed global release's bin/polyforge.mjs init --scope global --bind --project <directory>. For init or update, ask in chat for missing scope, stack and harness choices, then pass explicit flags to the CLI. For init, install, update, doctor and rollback, use the PolyForge CLI in the installed release, as described by the index. Pass user choices as separate arguments, not shell text. For every workflow command run node <release>/bin/polyforge.mjs from the project directory; the dispatcher resolves the run's pinned release. For an upgrade use the CLI from the exact release package supplied by the operator. Preserve knowledge and existing approvals. Missing credentials or verifiable evidence must stop the affected workflow.\n`;
+const skill = `---\nname: polyforge\ndescription: Route software delivery requests through PolyForge, including planning, implementation, PRD orchestration and issue fixes.\n---\n\n# PolyForge\n\nRead .agents/polyforge/stack.lock.json and index.md in the project; if unbound, read ~/.polyforge/global.lock.json and resolve its release under ~/.polyforge/releases/. A project lock takes precedence over the global default; never add unselected stacks. If a Paperclip assignment is present, perform only the assigned node and do not start a duplicate workflow. If the source is unclear, stop.\n\nFor software delivery requests, including plan, implement, execute, orchestrate and fix, read the pinned release docs/automatic-routing.md and route the request before doing delivery work. Follow its steps and the release docs/running.md. A global installation needs an explicit project binding before project workflow commands: run the installed global release's bin/polyforge.mjs init --scope global --bind --project <directory>. For init or update, ask in chat for missing scope, stack and harness choices, then pass explicit flags to the CLI. For init, install, update, doctor and rollback, use the PolyForge CLI in the installed release, as described by the index. Pass user choices as separate arguments, not shell text. For every workflow command run node <release>/bin/polyforge.mjs from the project directory; the dispatcher resolves the run's pinned release. For an upgrade use the CLI from the exact release package supplied by the operator. When next specifies harnessAgentRole, execute the assigned decision or independent review within the harness permissions and submit the actual actor and session. For a personal human proposal, present the outcome and evidence in chat. Wait until the user explicitly accepts or declines the exact proposal after seeing it, then run the corresponding confirm or decline command with its code. Reuse that reply if the same proposal is still pending. For an older pinned run use the updated dispatcher to record the reply. Retry the original submission after acceptance. Ask for clarification if the choice or proposal is ambiguous. Preserve knowledge and existing approvals. Missing credentials or verifiable evidence must stop the affected workflow.\n`;
 const markerStart = '<!-- polyforge:start -->',
   markerEnd = '<!-- polyforge:end -->';
 const legacyAgentInstruction = 'For PolyForge workflows read `.agents/polyforge/index.md` and the `polyforge` skill. Paperclip assignments execute only their assigned node; do not start a duplicate workflow.';
@@ -456,7 +460,7 @@ function checkManaged(old, root) {
   }
 }
 function usage() {
-  return `Usage: polyforge init|install --scope project|global --stacks adlc,adlc-creative [--harnesses codex,claude,opencode,copilot,gemini] [--project PATH] [--bind] [--hooks]\n       polyforge update --scope project|global [--check|--dry-run|--rollback] [--project PATH] [--hooks|--no-hooks]\n       polyforge doctor|recover --scope project|global [--project PATH]\nProject installs can enable native lifecycle hooks. Global installs require at least one harness.\n`;
+  return `Usage: polyforge init|install --scope project|global --stacks adlc,adlc-creative [--harnesses codex,claude,opencode,copilot,gemini] [--project PATH] [--bind] [--hooks]\n       polyforge update --scope project|global [--check|--dry-run|--rollback] [--project PATH] [--hooks|--no-hooks]\n       polyforge doctor|recover --scope project|global [--project PATH]\n       polyforge confirm|decline <code> [--project PATH]\nProject installs can enable native lifecycle hooks. Global installs require at least one harness.\n`;
 }
 function planProjectBinding(project, home, stacks, bundle) {
   const previousContext = context;
@@ -586,7 +590,35 @@ async function prompt(out) {
     rl.close();
   }
 }
+function recordPersonalReply([verdict, code, ...args]) {
+  if (!/^[0-9a-f]{20}$/.test(code) || (args.length && (args.length !== 2 || args[0] !== '--project' || !args[1])))
+    throw Error('Usage: polyforge ' + verdict + ' <code> [--project DIR]');
+  if (hasPaperclipAssignment()) throw Error('Continue in the assigned Paperclip task.');
+  const project = resolveProject(args[1]);
+  const pending = readPendingConfirmation(project, code);
+  if (!pending) throw Error('No pending proposal with this code in the selected project.');
+  recordConfirmation(pending, verdict);
+  console.log(`Recorded ${verdict} for ${pending.runId}. Retry the same review or decision.`);
+}
+
+function legacyConfirmationCodes(project, installation) {
+  const recorded = installation?.legacyConfirmationCodes ?? [];
+  if (!project || !installation || installation.projectConfirmationReceipts) return recorded;
+  const directory = path.join(project, '.polyforge/local/confirmations');
+  let entries;
+  try {
+    entries = fs.readdirSync(directory);
+  } catch (error) {
+    if (error.code === 'ENOENT') return recorded;
+    throw error;
+  }
+  // A legacy hook could have written a home receipt for any offer made before this upgrade.
+  const pending = entries.filter(name => /^[0-9a-f]{20}\.pending$/.test(name)).map(name => name.slice(0, 20));
+  return [...new Set([...recorded, ...pending])].sort();
+}
+
 export async function main(args) {
+  if (['confirm', 'decline'].includes(args[0])) return recordPersonalReply(args);
   if (args[0] === 'hook' && hasPaperclipAssignment()) {
     console.log(json({ action: 'host', dispatch: false }));
     return;
@@ -816,7 +848,10 @@ export async function main(args) {
     if (project && out.scope === 'project')
       writes.push(...hookConfigWrites(project, old.nativeHooks ?? [], prev.state.nativeHooks ?? [], assertFile,
         prev.state.harnessConfirmations === true));
-    writes.push({ p: lock, data: json({ ...prev.state, previous: null }) });
+    const legacyCodes = [...new Set([...(prev.state.legacyConfirmationCodes ?? []),
+      ...legacyConfirmationCodes(out.scope === 'project' ? project : null, old)])].sort();
+    writes.push({ p: lock, data: json({ ...prev.state, previous: null,
+      ...(legacyCodes.length && { legacyConfirmationCodes: legacyCodes }) }) });
     for (const l of old.links || [])
       if (l.mode === 'copy' && !(prev.links || []).some((p) => p.p === l.p))
         writes.push({ p: l.target, remove: true });
@@ -1043,6 +1078,7 @@ export async function main(args) {
         links: old.links || [],
       }
     : null;
+  const legacyCodes = legacyConfirmationCodes(out.scope === 'project' ? project : null, old);
   const state = {
     format: 1,
     scope: out.scope === 'project' && old?.scope === 'global' ? 'global' : out.scope,
@@ -1053,6 +1089,8 @@ export async function main(args) {
     nativeHooks,
     hashes: b.hashes,
     harnessConfirmations: nativeHooks.length > 0,
+    projectConfirmationReceipts: true,
+    ...(legacyCodes.length && { legacyConfirmationCodes: legacyCodes }),
     managed,
     links: links.filter((l) => !l.remove),
     agentsBlockHash: agentBlock ? digest(agentBlock) : null,
