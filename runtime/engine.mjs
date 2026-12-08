@@ -14,6 +14,7 @@ import {
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { evaluateAdmission, evaluateSubmission } from '../shared/adlc/runtime/small-change.mjs';
 import { validateWorkflowInput, childInputs, mappedChildInputs, mappedOutputs } from './composition.mjs';
 import { checkSeat } from './seats.mjs';
@@ -24,6 +25,7 @@ import { hasPaperclipAssignment } from './harness-context.mjs';
 import { confirmation, localOwner } from './harness-confirmation.mjs';
 import { projectPath, sameProjectPath } from './project-path.mjs';
 import { verifyFrozenRedTests } from './frozen-red-tests.mjs';
+import { verifyInitialImplementationBaseline } from './initial-contract-baseline.mjs';
 import { projectContractRun, validateDomain } from './domain.mjs';
 import { targetEntryVersion } from '../shared/adlc/product-method-contracts.mjs';
 import { reviewPacket, validateSelfReviews, validateSupervisorEvidence } from './review-evidence.mjs';
@@ -34,6 +36,12 @@ const fail = (message) => {
   throw new Error(message);
 };
 const root = (project) => projectPath(project || process.cwd());
+const localImplementationPurpose = {
+  'inspect-spike': 'Read the technical files at the reviewed baseline. Record whether a spike is needed. If needed, specify the hypothesis, threshold and positive time budget.',
+  'run-spike': 'Ask an independent local execution to test the spike in an isolated worktree within the recorded budget. Record its execution reference, the result against the threshold and the pass, PE or product outcome. Discard prototype code.',
+  'plan-tickets': 'Plan independently verifiable vertical slices. Assign each ticket to a local developer, cite the contract pins, and record blocking dependencies, likely files and acceptance checks.',
+  'build-tickets': 'Use an isolated worktree for each assigned ticket in dependency order. Commit a failing test before changes, implement and self-review. Record done, notDone, skipped, blocked and unverified tickets. For done tickets cite the worktree, red and green commits, self-review and actual developer execution reference. Pause affected tickets at spec blockers.',
+};
 const runs = (project) => path.join(root(project), '.polyforge', 'local', 'runs');
 const location = (project, runId) => {
   if (!isRunId(runId)) fail('Invalid run ID');
@@ -48,10 +56,19 @@ function loadDefinition(releaseRoot, stack) {
   return { definition: JSON.parse(bytes), digest: hash(bytes) };
 }
 function checkDomain(args) {
+  if (args.action === 'recover') checkInitialImplementationBaseline(args.state);
   const approvalSources = loadApprovalSources(args);
   const result = validateDomain({ ...args, approvalSources });
   if (!result?.ok) fail(`Domain validation: ${(result?.errors || ['validation unavailable']).join('; ')}`);
   return result;
+}
+function checkInitialImplementationBaseline(state) {
+  const admitted = state.initialContractBaseline;
+  if (!admitted) return;
+  const current = verifyInitialImplementationBaseline(state.project, state.inputs);
+  if (!isDeepStrictEqual({ ...current, verifiedHead: admitted.verifiedHead }, admitted)) {
+    fail('The initial contract baseline no longer matches this run');
+  }
 }
 function graphFor(definition, id, version) {
   const matches = definition.graphs.filter((g) => g.id === id && (!version || g.version === version));
@@ -287,6 +304,11 @@ export function start({
   if (graphVersion && target && graphVersion !== target)
     fail('Explicit graph version conflicts with the contracted entry version for these inputs');
   const graph = graphFor(definition, graphId, graphVersion || target);
+  const usesInitialBaseline = Object.hasOwn(inputs, 'initial_contract_baseline');
+  if (usesInitialBaseline && (definition.id !== 'adlc' || graph.id !== 'implementation' || graph.version !== '0.1.11' ||
+      mode !== 'manual' || approvalMode !== 'harness' || attestation || childOf)) {
+    fail('Reviewed initial baselines require local manual implementation@0.1.11 in personal mode');
+  }
   const state = {
     schemaVersion: 1,
     runId,
@@ -346,6 +368,7 @@ export function start({
   });
   if (attestation && !attestor) fail('Invalid start attestation');
   if (attestor) state.startAttestation = attestation;
+  if (usesInitialBaseline) state.initialContractBaseline = verifyInitialImplementationBaseline(project, inputs);
   if (graph.hostAdmission) {
     if (!attestor?.roles.includes('evidence-attestor'))
       fail('Small change requires attested checkout inspection');
@@ -413,7 +436,9 @@ export function status(opts) {
       const pending = c.state.pendingReview?.[id];
       const role = (pending || n.type === 'decision') && harnessAgentRole(c.state, n, rules);
       const packet = pending && n.review?.decisionType ? reviewPacket(c.state, id, pending.attempt) : undefined;
-      return { ...n, fields, rules, ...(role && { harnessAgentRole: role }), reviewPacket: packet, methods: c.definition.workflowMethods?.[c.graph.id] || [] };
+      const localPurpose = c.state.initialContractBaseline && localImplementationPurpose[n.id];
+      return { ...n, ...(localPurpose && { purpose: localPurpose }), fields, rules,
+        ...(role && { harnessAgentRole: role }), reviewPacket: packet, methods: c.definition.workflowMethods?.[c.graph.id] || [] };
     }),
   };
 }
@@ -421,6 +446,7 @@ export function next(opts) {
   const state = status(opts);
   if (state.handoff) return { ...state, instructions: [] };
   if (!state.instructions.length) return state;
+  checkInitialImplementationBaseline(state);
   const feature = artifactValue(state, 'feature') ?? state.inputs.workflowInput?.feature;
   return { ...state, projectMemory: readProjectMemory(state.project, feature) };
 }
@@ -458,6 +484,7 @@ export function hook(opts) {
       : !s.active.length
         ? 'ended'
         : 'inspect';
+  if (action === 'inspect') checkInitialImplementationBaseline(s);
   const routes = action === 'inspect' ? s.instructions.map((node) => nextRoute(s, node)) : [];
   return { action, dispatch: false, runId: s.runId, revision: s.revision, active: s.active, ends: s.ends, routes };
 }

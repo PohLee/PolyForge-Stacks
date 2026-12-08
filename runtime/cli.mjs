@@ -20,7 +20,7 @@ import {
 } from './engine.mjs';
 
 const usage = `PolyForge portable runtime
-  import-baseline --commit COMMIT [--contract ID] [--root PATH] [--project DIR]
+  import-baseline --commit COMMIT [--contract ID] [--for implementation] [--root PATH] [--project DIR]
   start --stack ID --graph ID --mode manual|assisted|autonomous --inputs FILE [--version VERSION] [--project DIR] [--run ID]
   next|status|hook|recover --run ID [--project DIR]
   child-start|child-collect --run ID --node ID [--project DIR]
@@ -47,9 +47,11 @@ try {
   const common = { project: opts.project, runId: opts.run };
   let result;
   if (command === 'import-baseline') {
-    if (Object.keys(opts).some(option => !['commit', 'contract', 'root', 'project'].includes(option)))
-      throw new Error('import-baseline accepts --commit, --contract, --root and --project');
-    result = importInitialContractBaseline({ project: opts.project, commit: opts.commit, root: opts.root, contractId: opts.contract });
+    if (Object.keys(opts).some(option => !['commit', 'contract', 'for', 'root', 'project'].includes(option)))
+      throw new Error('import-baseline accepts --commit, --contract, --for, --root and --project');
+    result = importInitialContractBaseline({
+      project: opts.project, commit: opts.commit, root: opts.root, contractId: opts.contract, target: opts.for,
+    });
   } else if (command === 'start') {
     if (!opts.stack || !opts.graph || !opts.mode || !opts.inputs)
       throw new Error('start requires --stack, --graph, --mode and --inputs');

@@ -624,9 +624,11 @@ export function validateDomain({
           `${graph.id} requires a technical contract pin`,
         );
       if (['implementation', 'verification', 'code-delivery'].includes(graph.id)) {
-        validateTechnicalInputs(graph.id, state.inputs ?? {});
+        const initialBaseline = graph.id === 'implementation' && graph.version === '0.1.11' &&
+          state.initialContractBaseline?.source === 'initial-project-baseline';
+        validateTechnicalInputs(graph.id, state.inputs ?? {}, { initialBaseline });
         requireThat(
-          attested(payload, 'currentContracts', 'publicationVerified'),
+          initialBaseline || attested(payload, 'currentContracts', 'publicationVerified'),
           'Start requires locally attested current contracts and publication receipt',
         );
       }

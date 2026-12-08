@@ -12,7 +12,17 @@ polyforge import-baseline --commit FULL_COMMIT --contract PRC-687256771405 > wor
 polyforge start --stack adlc --graph technical-design --version 0.1.7 --mode manual --inputs workflow-input.json
 ```
 
-The command verifies the entire baseline before returning product pins. With `--contract`, the output contains the selected product pin, the feature slug, and a versioned requirement identified by the contract ID and commit. Use `--root` if the contract root differs from `knowledge/contracts`. The output is tied to the supplied historical commit. Initial pins are local technical-design inputs. Formal publication and implementation still require the applicable host receipts and signed evidence.
+The command verifies the entire baseline before returning product pins. With `--contract`, the output contains the selected product pin, the feature slug, and a versioned requirement identified by the contract ID and commit. Use `--root` if the contract root differs from `knowledge/contracts`.
+
+To start local implementation from an initial baseline that includes reviewed technical files, have the project owner select the reviewed Git commit and run in personal manual mode with `POLYFORGE_AUTHORITY` unset.
+
+```sh
+polyforge import-baseline --commit FULL_COMMIT --contract PRC-687256771405 --for implementation > implementation-input.json
+polyforge start --stack adlc --graph implementation --version 0.1.11 --mode manual --inputs implementation-input.json --run implementation-example
+polyforge next --run implementation-example
+```
+
+The runtime checks the selected contract against the current committed index, ancestry, lock and checkout before dispatch and when continuing the run. Follow the local instructions returned by `next` for ticket assignment and independent review. Keep changes to the reviewed contract in a separate revision and start from the applicable formal publication when it supersedes the baseline. Formal publication, hosted implementation, PR verification and delivery retain their authorized receipt and attestation requirements.
 
 ## Personal harness confirmation
 

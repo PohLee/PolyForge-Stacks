@@ -1,5 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { validateContractPins } from '../shared/adlc-creative-team/contracts/contract-pins.mjs';
 import { isGitObjectId } from '../shared/adlc-creative-team/contracts/git-object-id.mjs';
 import {
@@ -9,6 +12,8 @@ import {
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const nonempty = value => typeof value === 'string' && value.trim().length > 0;
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const normalizedText = bytes => utf8.decode(bytes).replaceAll('\r\n', '\n');
 
 function indexedContracts(rows) {
   if (!Array.isArray(rows) || !rows.length) throw new Error('Expected contract entries');
@@ -55,9 +60,22 @@ function readBlobs(tree, paths, git) {
   return blobs;
 }
 
-export function importInitialContractBaseline({ project, commit, root = 'knowledge/contracts', contractId }) {
+function readTree(git, commit) {
+  const tree = new Map();
+  const listing = git(['ls-tree', '-r', '-z', '--full-tree', commit]).toString('utf8');
+  for (const row of listing.split('\0').slice(0, -1)) {
+    const tab = row.indexOf('\t');
+    const [mode, , object] = row.slice(0, tab).split(' ');
+    tree.set(row.slice(tab + 1), { mode, object });
+  }
+  return tree;
+}
+
+const json = (path, blobs) => JSON.parse(validateContractDocument(path, blobs.get(path)));
+
+function readBaseline({ project, commit, root }) {
   validateContractPath(root);
-  const git = (args, input) => execFileSync('git', ['--no-replace-objects', ...args], {
+  const git = (args, input) => execFileSync('git', ['--no-replace-objects', '--literal-pathspecs', ...args], {
     cwd: project, input, windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'],
   });
   let resolved;
@@ -67,17 +85,10 @@ export function importInitialContractBaseline({ project, commit, root = 'knowled
   }
   if (!resolved || resolved !== commit) throw new Error('Import requires the exact commit of the owner-reviewed baseline');
 
-  const tree = new Map();
-  const listing = git(['ls-tree', '-r', '-z', '--full-tree', commit]).toString('utf8');
-  for (const row of listing.split('\0').slice(0, -1)) {
-    const tab = row.indexOf('\t');
-    const [mode, , object] = row.slice(0, tab).split(' ');
-    tree.set(row.slice(tab + 1), { mode, object });
-  }
+  const tree = readTree(git, commit);
   const manifestPath = root + '/initial-baseline.json';
   const indexPath = root + '/INDEX.json';
   const metadata = readBlobs(tree, [manifestPath, indexPath], git);
-  const json = (path, blobs) => JSON.parse(validateContractDocument(path, blobs.get(path)));
   const baseline = json(manifestPath, metadata);
   const { id, revisionId, review } = baseline;
   if (baseline.kind !== 'initial-project-baseline' || ![id, revisionId, review].every(nonempty)) {
@@ -93,7 +104,7 @@ export function importInitialContractBaseline({ project, commit, root = 'knowled
   for (const [path, sha256] of [...sources, ...files]) {
     if (digest(blobs.get(path)) !== sha256) throw new Error('Baseline digest mismatch: ' + path);
   }
-  const pins = [];
+  const inspected = new Map();
   for (const [key, contract] of contracts) {
     const indexed = index.get(key);
     if (contract.status !== 'active' || indexed?.status !== 'active' ||
@@ -110,7 +121,8 @@ export function importInitialContractBaseline({ project, commit, root = 'knowled
       throw new Error('Lock does not bind the reviewed baseline: ' + lockPath);
     }
     if (!lock.files.some(file => file.section === 'product')) throw new Error('Baseline contract has no product files: ' + folder);
-    const committed = new Set([...tree.keys()].filter(path => path.startsWith(folder)));
+    const paths = [...tree.keys()].filter(path => path.startsWith(folder));
+    const committed = new Set(paths);
     committed.delete(lockPath);
     for (const file of lock.files) {
       const path = folder + file.path;
@@ -120,12 +132,99 @@ export function importInitialContractBaseline({ project, commit, root = 'knowled
       validateContractDocument(file.path, blobs.get(path));
     }
     if (committed.size) throw new Error('Lock file list differs from the committed folder: ' + folder);
-    pins.push({ contractId: contract.contractId, section: 'product', commit });
+    inspected.set(contract.contractId, { slug, folder, paths, hasTechnical: lock.files.some(file => file.section === 'technical') });
   }
-  const selected = contractId ? pins.filter(pin => pin.contractId === contractId) : pins;
-  if (!selected.length) throw new Error('Unknown baseline contract: ' + contractId);
-  const result = { baseline: { id, revisionId, commit }, contract_pins: validateContractPins(selected) };
+  return { git, tree, root, id, revisionId, commit, baselineDigest, manifestPath, indexPath, metadata, blobs, inspected };
+}
+
+const productPin = (contractId, commit) => ({ contractId, section: 'product', commit });
+
+function selectedContract(baseline, contractId) {
+  const contract = baseline.inspected.get(contractId);
+  if (!contract) throw new Error('Unknown baseline contract: ' + contractId);
+  return contract;
+}
+
+function implementationInputs(baseline, contractId) {
+  const { slug, hasTechnical } = selectedContract(baseline, contractId);
+  if (!hasTechnical) throw new Error('Initial baseline contract has no approved technical files: ' + contractId);
+  const { id, revisionId, commit, baselineDigest, root } = baseline;
+  const technical = { contractId, section: 'technical', commit };
+  return {
+    feature: slug,
+    versioned_requirement: { id: contractId, version: commit },
+    contract_pins: [productPin(contractId, commit), technical],
+    initial_contract_baseline: { id, revisionId, commit, digest: baselineDigest, root },
+    // The graph uses this input to identify the technical revision. This binding comes from the local Git baseline.
+    contract_merge_receipt: { contractId, section: 'technical', mergeCommitSha: commit, supersedes: null, source: 'initial-project-baseline' },
+  };
+}
+
+export function importInitialContractBaseline({ project, commit, root = 'knowledge/contracts', contractId, target }) {
+  if (target !== undefined && target !== 'implementation') throw new Error('import-baseline --for must be implementation');
+  if (target && !contractId) throw new Error('Implementation import requires --contract');
+  const baseline = readBaseline({ project, commit, root });
+  if (target) return implementationInputs(baseline, contractId);
+
+  const { id, revisionId, inspected } = baseline;
+  const selected = contractId ? [contractId] : [...inspected.keys()];
+  const result = { baseline: { id, revisionId, commit }, contract_pins: validateContractPins(selected.map(id => productPin(id, commit))) };
   if (!contractId) return result;
-  const { slug } = parseContractFolder(index.get(contractId.toLowerCase()).folder);
+  const { slug } = selectedContract(baseline, contractId);
   return { ...result, feature: slug, versioned_requirement: { id: contractId, version: commit } };
+}
+
+function assertCheckoutFile(root, path, expected) {
+  const file = join(root, path);
+  try {
+    const info = lstatSync(file);
+    if (info.isFile() && info.size <= expected.length * 2 && realpathSync.native(file) === file) {
+      const bytes = readFileSync(file);
+      if (bytes.equals(expected) || normalizedText(bytes) === normalizedText(expected)) return;
+    }
+  } catch {
+    // A missing, linked, or unreadable file cannot be bound to the reviewed checkout.
+  }
+  throw new Error('Initial contract baseline drift in checkout: ' + path);
+}
+
+export function verifyInitialImplementationBaseline(project, inputs) {
+  const { initial_contract_baseline: reference, contract_merge_receipt: receipt } = inputs;
+  if (!reference || !receipt || typeof reference.root !== 'string') {
+    throw new Error('Local implementation requires inputs from import-baseline --for implementation');
+  }
+  const { commit, root } = reference;
+  const baseline = readBaseline({ project, commit, root });
+  const expected = implementationInputs(baseline, receipt.contractId);
+  if (Object.entries(expected).some(([key, value]) => !isDeepStrictEqual(inputs[key], value))) {
+    throw new Error('Implementation inputs do not match the reviewed baseline');
+  }
+
+  const { git, tree, manifestPath, indexPath, metadata, blobs } = baseline;
+  const { paths, folder } = selectedContract(baseline, receipt.contractId);
+  const currentHead = () => git(['rev-parse', '--verify', 'HEAD^{commit}']).toString('ascii').trim();
+  const head = currentHead();
+  try { git(['merge-base', '--is-ancestor', commit, head]); }
+  catch { throw new Error('The reviewed baseline commit is not in the current checkout history'); }
+
+  const current = readTree(git, head);
+  const currentIndex = readBlobs(current, [indexPath], git);
+  const entry = indexedContracts(json(indexPath, currentIndex)).get(receipt.contractId.toLowerCase());
+  if (entry?.status !== 'active' || entry.contractId !== receipt.contractId || root + '/' + entry.folder + '/' !== folder) {
+    throw new Error('The baseline contract is no longer active at its reviewed location');
+  }
+  const currentPaths = [...current.keys()].filter(path => path.startsWith(folder));
+  if (!isDeepStrictEqual(currentPaths, paths) ||
+      [manifestPath, ...paths].some(path => !isDeepStrictEqual(current.get(path), tree.get(path)))) {
+    throw new Error('Initial contract baseline drift in the current Git commit: ' + folder);
+  }
+  const changes = git(['-c', 'core.fsmonitor=false', 'status', '--porcelain=v1', '-z', '--untracked-files=all',
+    '--ignored=matching', '--ignore-submodules=none', '--', indexPath, manifestPath, folder]);
+  if (changes.length) throw new Error('Initial contract baseline drift in the index or checkout: ' + folder);
+  const checkout = realpathSync.native(project);
+  assertCheckoutFile(checkout, manifestPath, metadata.get(manifestPath));
+  assertCheckoutFile(checkout, indexPath, currentIndex.get(indexPath));
+  for (const path of paths) assertCheckoutFile(checkout, path, blobs.get(path));
+  if (head !== currentHead()) throw new Error('Checkout changed during initial baseline verification');
+  return { ...reference, contractId: receipt.contractId, source: 'initial-project-baseline', verifiedHead: head };
 }
