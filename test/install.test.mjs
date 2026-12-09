@@ -79,7 +79,9 @@ test('init recommends a project-bound assisted grant and saves one editable choi
   configure({ ...config, keys: [] });
   assert.equal(ok(...init, '--dry-run').routing.recommendedMode, 'manual');
   configure(config);
-  assert.equal(ok(...init, '--dry-run').routing.recommendedMode, 'assisted');
+  const recommended = ok(...init, '--dry-run').routing;
+  assert.equal(recommended.recommendedMode, 'assisted');
+  assert.match(recommended.guidance, /CPO agent signer/);
   assert.match(invoke(...init).stderr, /Select once/);
   assert.equal(fs.existsSync(file), false);
   ok(...init, '--default-mode', 'assisted');
@@ -117,6 +119,12 @@ test('a personal manual decision advances only after a matching harness reply', 
   assert.equal(pending.status, 'awaiting-confirmation');
   assert.equal(pending.proposal.subjects.creative_brief.version, '1');
   const code = pending.confirm.split(' ').at(-1);
+  const folder = path.join(project, '.polyforge/local/confirmations');
+  const foreign = JSON.stringify({ project: path.join(project, 'other'), runId: 'another-run' });
+  const foreignCode = hash(foreign).slice(0, 20);
+  fs.writeFileSync(path.join(folder, foreignCode + '.pending'), foreign);
+  fs.writeFileSync(path.join(folder, '00000000000000000000.pending'), '{');
+  assert.throws(() => cli('confirm', foreignCode), /does not match this project/);
   const current = () => cli('confirmations');
   assert.deepEqual(current(), [{ runId: 'personal', revision: pending.revision, code,
     status: 'awaiting-confirmation', proposal: pending.proposal }]);

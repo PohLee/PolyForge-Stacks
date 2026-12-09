@@ -178,13 +178,18 @@ export function currentConfirmations(project, runId = process.env.POLYFORGE_RUN_
   for (const name of names.sort()) {
     if (!/^[0-9a-f]{20}\.pending$/.test(name)) continue;
     const code = name.slice(0, 20);
-    const pending = lookupConfirmation(project, code, { listing: true, runId });
-    if (!pending) continue;
-    const verdict = readConfirmation(pending.state, pending.digest);
-    if (verdict === 'decline') continue;
-    if (verdict !== null && verdict !== 'confirm') throw new Error('Invalid confirmation receipt');
-    results.push({ runId: pending.runId, revision: pending.state.revision, code,
-      status: verdict === 'confirm' ? 'confirmed' : 'awaiting-confirmation', proposal: pending.message });
+    try {
+      const pending = lookupConfirmation(project, code, { listing: true, runId });
+      if (!pending) continue;
+      const verdict = readConfirmation(pending.state, pending.digest);
+      if (verdict === 'decline') continue;
+      if (verdict !== null && verdict !== 'confirm') throw new Error('Invalid confirmation receipt');
+      results.push({ runId: pending.runId, revision: pending.state.revision, code,
+        status: verdict === 'confirm' ? 'confirmed' : 'awaiting-confirmation', proposal: pending.message });
+    } catch {
+      // A damaged offer or receipt must not hide valid work from other runs.
+      console.error('PolyForge skipped unreadable or invalid confirmation ' + code + '.');
+    }
   }
   return results;
 }

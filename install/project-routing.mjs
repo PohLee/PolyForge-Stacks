@@ -66,6 +66,8 @@ export async function initialRouting(project, stacks, requested, preview) {
       : 'In manual mode the owner confirms human decisions and governed reviews.'];
   if (reason && Object.hasOwn(process.env, 'POLYFORGE_AUTHORITY'))
     guidance.push('Personal manual runs require POLYFORGE_AUTHORITY to be unset. Signed manual runs need a manual grant.');
+  if (stacks.includes('adlc'))
+    guidance.push('Signed product spike returns also need a CPO agent signer. In every mode the assigned supervisor confirms handoff receipts.');
   const hint = guidance.join(' ');
   let selected = requested;
   if (!selected && !preview && process.stdin.isTTY) {

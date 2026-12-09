@@ -31,7 +31,7 @@ polyforge sign-start --stack adlc --graph implementation --version 0.1.12 --mode
 polyforge start --stack adlc --graph implementation --version 0.1.12 --mode assisted --run implementation-example --inputs implementation-input.json --attestation start-attestation.json
 ```
 
-In assisted mode the CTO reviews the spike plan and the Principal Engineer reviews the resulting report. Each signs the exact candidate from an independent execution using the existing `sign-decision` and `review` commands. The Principal Engineer then routes the reviewed result to ticket planning, engineering follow-up or product follow-up. Decisions reserved for a human still require the authorized human signer. Mode selection happens at start.
+In assisted mode the CTO reviews the spike plan and the Principal Engineer reviews the resulting report. Each signs the exact candidate from an independent execution using the existing `sign-decision` and `review` commands. The Principal Engineer then routes the reviewed result to ticket planning, engineering follow-up or product follow-up. Decisions reserved for a human still require the authorized human signer. Product spike returns need a CPO agent signer in signed assisted mode. In every mode the assigned supervisor can accept a handoff receipt and close the source run. This acknowledges ownership of the follow-up item. A new experiment or change of scope requires separate authorization. Mode selection happens at start.
 
 ## Personal harness confirmation
 

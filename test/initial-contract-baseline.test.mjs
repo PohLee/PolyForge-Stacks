@@ -194,53 +194,55 @@ test('imports every reviewed product contract from the exact committed baseline'
   });
   env.POLYFORGE_AUTHORITY = join(operator, 'authority.json');
   writeFileSync(env.POLYFORGE_AUTHORITY, json({ project, starter: { id: 'operator', roles: ['human-owner'], modes: ['assisted'] }, keys }));
-  const signedRun = { project, runId: 'assisted' };
-  const common = ['--run', signedRun.runId];
-  const args = ['--stack', 'adlc', '--graph', 'implementation', '--version', '0.1.11', '--mode', 'assisted',
-    '--inputs', join(project, '.git', 'assisted.json'), ...common];
-  const data = join(operator, 'proposal.json');
-  const success = (...command) => {
-    const result = invoke(...command);
-    assert.equal(result.status, 0, result.stderr);
-    return JSON.parse(result.stdout);
-  };
-  const attest = claims => {
-    writeFileSync(data, json(claims));
-    const proof = success('sign-start', ...args, '--data', data, '--key', join(operator, 'observer'), '--key-id', 'observer');
-    writeFileSync(data, json(proof));
-  };
-  assert.match(invoke('start', ...args).stderr, /attested current contracts and a reviewed initial baseline/);
-  attest({ currentContracts: true, publicationVerified: true });
-  assert.match(invoke('start', ...args, '--attestation', data).stderr, /reviewed initial baseline/);
-  attest({ currentContracts: true, initialBaselineReviewed: true });
-  assert.equal(success('start', ...args, '--attestation', data).mode, 'assisted');
-  const signed = (command, payload) => {
-    writeFileSync(data, json(payload));
-    const authority = success('sign-decision', ...common, '--data', data,
-      '--key', join(operator, payload.actor), '--key-id', payload.actor);
-    writeFileSync(data, json({ ...payload, authority }));
-    return success(command, ...common, '--data', data);
-  };
-  for (const [task, kind, value, author, reviewer, gate, outcome] of [
-    ['inspect-spike', 'spike_plan', { required: true, hypothesis: 'Stable ordering', threshold: 'All fixtures agree', budgetMinutes: 15 },
-      'pe', 'cto', 'spike-route', 'required'],
-    ['run-spike', 'spike_conclusion', { outcome: 'pass', evidence: ['fixture comparison'] }, 'developer', 'pe', 'spike-result', 'pass'],
-  ]) {
-    const artifacts = { [kind]: { version: '1', value } };
-    writeFileSync(data, json({ nodeId: task, actor: author, session: task, artifacts,
-      selfReviews: selfReviewRounds(signedRun, task, artifacts) }));
-    success('submit', ...common, '--data', data);
-    const review = { nodeId: task, actor: reviewer, session: 'review-' + task, isolationEvidence: 'Separate reviewer session',
-      outcome: 'approve', rationale: 'Compared the exact artifact with the agreed threshold.', evidence: supervisorEvidence(signedRun, task) };
-    writeFileSync(data, json(review));
-    assert.match(invoke('review', ...common, '--data', data).stderr, /supervisor signature/);
-    assert.deepEqual(signed('review', review).active, [gate]);
-    const routed = signed('decide', { nodeId: gate, actor: 'pe', session: 'route-' + task, outcome,
-      rationale: 'Matches the reviewed artifact.', evidence: ['routing_evidence'],
-      supportingEvidence: { routing_evidence: { ref: task + '/' + kind } } });
-    assert.deepEqual(routed.active, [gate === 'spike-route' ? 'run-spike' : 'plan-tickets']);
+  for (const version of ['0.1.11', '0.1.12']) {
+    const signedRun = { project, runId: 'assisted-' + version };
+    const common = ['--run', signedRun.runId];
+    const args = ['--stack', 'adlc', '--graph', 'implementation', '--version', version, '--mode', 'assisted',
+      '--inputs', join(project, '.git', 'assisted.json'), ...common];
+    const data = join(operator, 'proposal.json');
+    const success = (...command) => {
+      const result = invoke(...command);
+      assert.equal(result.status, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    const attest = claims => {
+      writeFileSync(data, json(claims));
+      const proof = success('sign-start', ...args, '--data', data, '--key', join(operator, 'observer'), '--key-id', 'observer');
+      writeFileSync(data, json(proof));
+    };
+    assert.match(invoke('start', ...args).stderr, /attested current contracts and a reviewed initial baseline/);
+    attest({ currentContracts: true, publicationVerified: true });
+    assert.match(invoke('start', ...args, '--attestation', data).stderr, /reviewed initial baseline/);
+    attest({ currentContracts: true, initialBaselineReviewed: true });
+    assert.equal(success('start', ...args, '--attestation', data).mode, 'assisted');
+    const signed = (command, payload) => {
+      writeFileSync(data, json(payload));
+      const authority = success('sign-decision', ...common, '--data', data,
+        '--key', join(operator, payload.actor), '--key-id', payload.actor);
+      writeFileSync(data, json({ ...payload, authority }));
+      return success(command, ...common, '--data', data);
+    };
+    for (const [task, kind, value, author, reviewer, gate, outcome] of [
+      ['inspect-spike', 'spike_plan', { required: true, hypothesis: 'Stable ordering', threshold: 'All fixtures agree', budgetMinutes: 15 },
+        'pe', 'cto', 'spike-route', 'required'],
+      ['run-spike', 'spike_conclusion', { outcome: 'pass', evidence: ['fixture comparison'] }, 'developer', 'pe', 'spike-result', 'pass'],
+    ]) {
+      const artifacts = { [kind]: { version: '1', value } };
+      writeFileSync(data, json({ nodeId: task, actor: author, session: task, artifacts,
+        selfReviews: selfReviewRounds(signedRun, task, artifacts) }));
+      success('submit', ...common, '--data', data);
+      const review = { nodeId: task, actor: reviewer, session: 'review-' + task, isolationEvidence: 'Separate reviewer session',
+        outcome: 'approve', rationale: 'Compared the exact artifact with the agreed threshold.', evidence: supervisorEvidence(signedRun, task) };
+      writeFileSync(data, json(review));
+      assert.match(invoke('review', ...common, '--data', data).stderr, /supervisor signature/);
+      assert.deepEqual(signed('review', review).active, [gate]);
+      const routed = signed('decide', { nodeId: gate, actor: 'pe', session: 'route-' + task, outcome,
+        rationale: 'Matches the reviewed artifact.', evidence: ['routing_evidence'],
+        supportingEvidence: { routing_evidence: { ref: task + '/' + kind } } });
+      assert.deepEqual(routed.active, [gate === 'spike-route' ? 'run-spike' : 'plan-tickets']);
+    }
+    assert.equal(success('recover', ...common).reviews.length, 2);
   }
-  assert.equal(success('recover', ...common).reviews.length, 2);
   delete env.POLYFORGE_AUTHORITY;
 
   write(firstFolder + '/' + spec, '# Uncommitted change\n');
