@@ -232,6 +232,48 @@ test('a hookless personal chat can record one choice and resume without a termin
   assert.equal(cli('recover', ...run).decisions.length, 1);
 });
 
+test('an invalid receipt on the active run reports recovery guidance and preserves valid proposals', t => {
+  const { project, cli, env, invoke, proposal, run, write, receiptPath } = personalDecision(t);
+  const decide = () => cli('decide', ...run, '--data', 'decision.json');
+  const damaged = decide();
+  const code = damaged.confirm.split(' ').at(-1);
+  const receipt = receiptPath(damaged);
+  fs.mkdirSync(path.dirname(receipt), { recursive: true });
+  fs.writeFileSync(receipt, 'damaged receipt bytes');
+  write('decision.json', { ...proposal, rationale: 'A separate proposal at the same revision' });
+  const valid = decide().confirm.split(' ').at(-1);
+  const checkpoint = path.join(project, '.polyforge/local/runs/personal.json');
+  const before = fs.readFileSync(checkpoint);
+  const diagnostic = 'PolyForge skipped confirmation ' + code + ' for run personal. Invalid confirmation receipt. Run recover, then request a fresh proposal.';
+  for (const command of [['confirmations'], ['hook', ...run]]) {
+    const result = invoke([path.join(root, 'bin/polyforge.mjs'), ...command, '--project', project]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.stderr.includes(diagnostic), result.stderr);
+    const output = JSON.parse(result.stdout);
+    if (command[0] === 'confirmations') {
+      assert.deepEqual(output.map(item => item.code), [valid]);
+    } else {
+      assert.equal(output.routes[0].action, 'wait-human');
+      assert.deepEqual(output.routes[0].confirmations.map(item => item.code), [valid]);
+      assert.deepEqual(output.confirmationWarnings, [diagnostic]);
+    }
+  }
+  const hook = invoke([path.join(project, '.agents/polyforge/harness-hook.mjs'), 'codex'], {
+    input: JSON.stringify({ hook_event_name: 'SessionStart' }), env: { ...env, POLYFORGE_RUN_ID: 'personal' } });
+  assert.equal(hook.status, 0, hook.stderr);
+  const context = JSON.parse(hook.stdout).hookSpecificOutput.additionalContext;
+  assert.ok(context.includes(diagnostic));
+  assert.doesNotMatch(context, /damaged receipt bytes/);
+  assert.notEqual(invoke(damaged.terminal.confirm.slice(1)).status, 0);
+  assert.equal(fs.readFileSync(receipt, 'utf8'), 'damaged receipt bytes');
+  assert.deepEqual(fs.readFileSync(checkpoint), before);
+  cli('recover', ...run);
+  write('decision.json', proposal);
+  const fresh = decide();
+  assert.equal(fresh.status, 'awaiting-confirmation');
+  assert.notEqual(fresh.confirm, damaged.confirm);
+});
+
 test('an earlier personal checkpoint keeps its original receipt store across a dispatcher update', (t) => {
   const { project, cli, run, invoke, receiptPath } = personalDecision(t);
   const file = path.join(project, '.polyforge/local/runs/personal.json');
@@ -280,10 +322,14 @@ test('a project-scoped run honors a decline written by a legacy hook after rollb
   assert.match(invoke(pending.terminal.confirm.slice(1)).stderr, /different verdict/);
   const receiptProbe = `
     const [source, project, code, operation] = process.argv.slice(1);
-    const { readPendingConfirmation, readConfirmation, recordConfirmation } = await import(source);
-    const pending = readPendingConfirmation(project, code);
-    if (operation === 'recover') readConfirmation(pending.state, pending.digest, { recorded: true });
-    else recordConfirmation(pending, 'confirm');
+    const { readPendingConfirmation, readConfirmation, recordConfirmation, currentConfirmations } = await import(source);
+    if (operation === 'list') {
+      console.log(JSON.stringify(currentConfirmations(project)));
+    } else {
+      const pending = readPendingConfirmation(project, code);
+      if (operation === 'recover') readConfirmation(pending.state, pending.digest, { recorded: true });
+      else recordConfirmation(pending, 'confirm');
+    }
   `;
   const relayWithProjectPermissions = (request, operation = 'confirm') => invoke(['--permission', '--allow-fs-read=' + pending.terminal.directory,
     '--allow-fs-read=' + root, '--allow-fs-write=' + pending.terminal.directory, '--input-type=module', '--eval',
@@ -297,6 +343,13 @@ test('a project-scoped run honors a decline written by a legacy hook after rollb
 
   cli('update', '--scope', 'project');
   assert.match(relayWithProjectPermissions(pending).stderr, /proposal may have a legacy receipt/);
+  const restricted = relayWithProjectPermissions(pending, 'list');
+  assert.equal(restricted.status, 0, restricted.stderr);
+  assert.deepEqual(JSON.parse(restricted.stdout), []);
+  assert.match(restricted.stderr, /Grant read access to the home confirmation store/);
+  const conflict = cli('hook', ...run);
+  assert.match(conflict.confirmationWarnings[0], /Conflicting confirmation receipts. Run recover/);
+  assert.equal(conflict.routes[0].action, 'wait-human');
   assert.throws(decide, /Conflicting confirmation receipts/);
   fs.unlinkSync(projectReceipt);
   assert.match(relayWithProjectPermissions(pending, 'recover').stderr, /grant read access to the home confirmation store/i);

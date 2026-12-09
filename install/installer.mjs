@@ -607,7 +607,9 @@ function recordPersonalReply([verdict, code, ...args]) {
 
 function showConfirmationRoutes(project, hook) {
   if (hook.action !== 'inspect' || !hook.routes?.some(route => ['review', 'wait-human'].includes(route.action))) return hook;
-  const current = currentConfirmations(project, hook.runId);
+  const warnings = [];
+  const current = currentConfirmations(project, hook.runId, warning => warnings.push(warning));
+  if (warnings.length) hook.confirmationWarnings = warnings;
   for (const route of hook.routes) {
     if (!['review', 'wait-human'].includes(route.action)) continue;
     const proposals = current.filter(item => item.revision === hook.revision && item.proposal.nodeId === route.nodeId);
