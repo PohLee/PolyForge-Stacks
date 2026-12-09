@@ -15,12 +15,64 @@ const pins = ['technical', 'product'].map(section => ({ contractId: 'C1', sectio
 const graph = id => pack.graphs.find(g => g.id === id && g.version === technicalVersions[id]);
 const node = (id, name) => graph(id).nodes.find(n => n.id === name);
 
+test('host spike return submission binds the authenticated receiving owner to the current decision', async () => {
+  const graph = pack.graphs.find(g => g.id === 'implementation' && g.version === '0.1.12');
+  const actor = { id: 'product-user', kind: 'agent', roles: ['product-owner'], executionId: 'separate-execution' };
+  const gate = { status: 'completed', outcome: 'product', attempts: [{ decisionId: 'routing-decision' }] };
+  const run = { id: 'implementation-run', packId: 'adlc', graph, input: { contract_pins: pins }, nodeStates: { 'spike-result': gate } };
+  const api = createAdlcHostApi({ engine: { getRun: async () => run, submitNode: async args => args },
+    resolveActor: () => actor, runValidationDigest: () => 'fixture' });
+  const receipt = { id: 'return', version: 'v1', sourceRunId: run.id, sourceDecisionId: 'routing-decision',
+    outcome: 'product', ownerId: actor.id, trackingRef: 'product/42', nextAction: 'Review the change in scope',
+    resumeWhen: 'Owner accepts a revised baseline', dependencies: [{ ref: 'change/3', owner: 'owner', needed: 'Approved scope' }],
+    evidenceRefs: ['spike/conclusion-v1'] };
+  const submit = value => api.submitNode({ runId: run.id, nodeId: 'receive-product-return', actor,
+    artifacts: [{ kind: 'spike_return_receipt', id: receipt.id, version: receipt.version }], payloads: { spike_return_receipt: value } });
+  assert.deepEqual((await submit(receipt)).output.adlcProductMethods.spike_return_receipt, receipt);
+  for (const patch of [{ ownerId: 'other' }, { sourceDecisionId: 'older' }, { sourceRunId: 'other' }, { outcome: 'pe' }])
+    await assert.rejects(submit({ ...receipt, ...patch }), /current spike-result decision/);
+  gate.status = 'pending';
+  await assert.rejects(submit(receipt), /completed spike-result/);
+});
+
+test('CTO acknowledges the exact PR or technical review and previous graph versions retain their direct exits', async () => {
+  const actor = { kind: 'agent', id: 'engineering-cto', executionId: 'cto-session', roles: ['cto-caio'] };
+  for (const [id, previous, version, gate, producer, kind, end] of [
+    ['verification', '0.1.11', '0.1.12', 'review-route', 'review-head', 'pr_reviews', 'review-escalation'],
+    ['technical-design', '0.1.7', '0.1.9', 'egm-route', 'comprehension-review', 'implementation_egm', 'technical-review-escalation'],
+    ['technical-design', '0.1.8', '0.1.10', 'egm-route', 'comprehension-review', 'implementation_egm', 'technical-review-escalation']
+  ]) {
+    const lookup = v => pack.graphs.find(g => g.id === id && g.version === v);
+    const route = g => g.edges.find(edge => edge.from === gate && edge.when === 'escalate').to;
+    const graph = lookup(version), receiver = route(graph);
+    assert.equal(route(lookup(previous)), end);
+    assert.equal(graph.nodes.find(n => n.id === receiver).role, 'cto-caio');
+    assert.deepEqual(graph.edges.filter(edge => edge.to === end), [{ from: receiver, to: end }]);
+    const run = { id: 'escalation', packId: 'adlc', graph, input: { contract_pins: pins },
+      nodeStates: { [gate]: { status: 'completed', outcome: 'escalate', attempts: [{ decisionId: 'current' }] },
+        [producer]: { status: 'completed', artifacts: [{ kind, version: 'r1' }, { kind, version: 'r8' }] } } };
+    const api = createAdlcHostApi({ engine: { getRun: async () => run, submitNode: async args => args },
+      resolveActor: () => actor, runValidationDigest: () => 'test' });
+    const receipt = { id: 'escalation-receipt', version: '1', sourceRunId: run.id, sourceDecisionId: 'current', sourceRevision: 'r8',
+      ownerId: actor.id, trackingRef: 'engineering/42', nextAction: 'Resolve the disputed findings',
+      resumeWhen: 'A corrected revision is ready', evidenceRefs: ['review/r8'] };
+    const submit = patch => api.submitNode({ runId: run.id, nodeId: receiver, actor,
+      artifacts: [{ kind: 'review_handoff_receipt', id: receipt.id, version: receipt.version }],
+      payloads: { review_handoff_receipt: { ...receipt, ...patch } } });
+    assert.deepEqual((await submit({})).output.adlcProductMethods.review_handoff_receipt, receipt);
+    for (const bad of [{ sourceRunId: 'other' }, { sourceDecisionId: 'old' }, { sourceRevision: 'r1' }, { ownerId: 'another' }])
+      await assert.rejects(submit(bad), /current decision/);
+    run.nodeStates[gate].outcome = 'pass';
+    await assert.rejects(submit({}), /current decision/);
+  }
+});
+
 test('W3 versions declare contract pins and preserve legacy pins', () => {
   for (const id of Object.keys(technicalVersions)) {
     assert.ok(graph(id).requiredRunInputs.includes('contract_pins'));
     assert.ok(graph(id).nodes.filter(n => n.type === 'task').every(n => n.requiredInputs.includes('contract_pins')));
     if (id !== 'bug-fast-lane') assert.equal(pack.graphs.filter(g => g.id === id).length,
-      ({ 'technical-design': 9, verification: 5, implementation: 5 })[id] ?? 2);
+      ({ 'technical-design': 11, verification: 6, implementation: 6 })[id] ?? 2);
   }
 });
 
@@ -129,6 +181,11 @@ test('WP3.2 host allows the receipt only after Core records the matching technic
   await assert.rejects(api.startRun(args), /recorded technical contract merge event/);
   audit.push({ kind: 'contract.merged', projectId: 'P1', ...contract_merge_receipt });
   assert.equal((await api.startRun(args)).input.contract_merge_receipt, contract_merge_receipt);
+  await assert.rejects(api.startRun({ ...args, input: { ...args.input, initial_contract_baseline: { commit } } }),
+    /verified local implementation/);
+  await assert.rejects(api.startRun({ ...args, input: { ...args.input,
+    contract_merge_receipt: { ...contract_merge_receipt, source: 'initial-project-baseline' } } }),
+    /verified local implementation/);
 });
 
 test('target Graphs require their contract pin sections', () => {

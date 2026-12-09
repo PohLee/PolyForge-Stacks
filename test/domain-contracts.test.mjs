@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { packs } from '../index.mjs';
+import { portableReviewSummary } from '../runtime/engine.mjs';
+import { reviewHandoffs } from '../shared/adlc-creative-team/contracts/review-handoff.mjs';
 import { validateDomain } from '../runtime/domain.mjs';
 const check = ({
   graph = 'request-triage',
@@ -1132,4 +1135,36 @@ test('G3 approval requires an owner or design-director role', () => {
     true,
   );
   assert.equal(check({ ...args, payload: { ...payload, kind: 'agent', roles: ['other'] } }).ok, false);
+});
+
+
+test('portable handoff submission and recovery bind each receipt to its active source and receiver', () => {
+  for (const definition of packs) for (const graph of definition.graphs) {
+    const route = reviewHandoffs[graph.id];
+    const node = graph.nodes.find(n => n.id === route?.receiver);
+    if (!node) continue;
+    const state = { runId: 'local-run', graphId: graph.id, packId: definition.id, inputs: {}, mode: 'manual',
+      completed: { [route.gate]: { outcome: route.outcome }, [route.producer]: { attempt: 1 } },
+      decisions: [{ id: 'route-2', nodeId: route.gate, outcome: route.outcome }],
+      artifacts: { [route.kind]: { value: { id: 'report', version: '2' }, version: '2', nodeId: route.producer, attempt: 1 } }, ends: [] };
+    const receipt = { id: 'handoff', version: '1', sourceRunId: state.runId, sourceRevision: '2',
+      sourceDecisionId: 'route-2', ownerId: 'receiver', trackingRef: 'work/123', nextAction: 'Review findings',
+      resumeWhen: 'A revised candidate is ready', evidenceRefs: ['report/2'] };
+    const record = { value: receipt, version: '1', nodeId: node.id, actor: 'receiver', attempt: 1 };
+    const submit = value => validateDomain({ graph, definition, node, state, action: 'submit',
+      payload: { actor: record.actor, artifacts: { review_handoff_receipt: { ...record, value } } } });
+    assert.deepEqual(submit(receipt).errors, []);
+    assert.match(submit({ ...receipt, sourceDecisionId: 'old' }).errors.join(), /current decision/);
+    state.artifacts.review_handoff_receipt = record;
+    state.completed[node.id] = { attempt: 1 };
+    const recover = () => validateDomain({ graph, definition, state, action: 'recover' });
+    assert.deepEqual(recover().errors, []);
+    assert.equal(portableReviewSummary(state).reviewHandoff, undefined);
+    state.ends.push({ nodeId: route.terminal });
+    assert.deepEqual(portableReviewSummary(state).reviewHandoff, receipt);
+    record.actor = 'unrelated';
+    assert.match(recover().errors.join(), /assigned receiving task/);
+    delete state.artifacts.review_handoff_receipt;
+    assert.match(recover().errors.join(), /Review handoff needs/);
+  }
 });

@@ -78,7 +78,7 @@ function loadRole(spec, skillProfile = spec.id) {
 }
 
 const roles = Object.fromEntries(roleCatalog.map(spec => [spec.id, loadRole(spec)]));
-const packVersion = '1.0.0';
+const packVersion = '1.0.2';
 // The source templates for intake and discovery lack G1. Only expose their admission-aware forms.
 const otherLifecycleGraphs = lifecycleGraphs.filter(g => !admissionGraphs.some(current => current.id === g.id));
 const graphs = [...admissionGraphs, ...engineeringGraphs, ...otherLifecycleGraphs, ...architectureDeliveryGraphs, ...designAssuranceGraphs, ...workflowCompositionGraphs, ...targetWorkflowGraphs, ...targetTechnicalGraphs];

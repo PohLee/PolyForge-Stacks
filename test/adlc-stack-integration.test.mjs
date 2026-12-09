@@ -75,7 +75,7 @@ test('both product routes converge on a draft, all three reviews and EGM before 
   assert.deepEqual(outgoing('product-council-route'), ['challenge-requirements']);
   for (const id of ids) assert.deepEqual(outgoing(id), ['product-council-join']);
   assert.ok(pack.decisionRules.filter(rule => rule.type === 'requirements-acceptance').every(rule => rule.requiresHuman));
-  assert.equal(targetEntryVersion(pack, 'verification', { pr_head: {} }), '0.1.11');
+  assert.equal(targetEntryVersion(pack, 'verification', { pr_head: {} }), '0.1.12');
   assert.equal(targetEntryVersion(pack, 'verification', { implementation_candidate: {} }), undefined);
 });
 

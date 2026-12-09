@@ -2,6 +2,7 @@ import { validateAdmissionPlan, checkAdmissionRoute } from '../admission.mjs';
 import { createHash } from 'node:crypto';
 import { pack } from '../index.mjs';
 import { blocksAcceptance, checkAttemptGuardrails, checkGuardrails, checkPrincipleProposal, principleIdsFrom, requiresGuardrails } from './engineering-principles.mjs';
+import { checkReviewHandoff } from '../../adlc-creative-team/contracts/review-handoff.mjs';
 import { mergeProducers, currentAttemptPayload } from '../merge-producers.mjs';
 import { currentNodePayload } from '../../adlc-creative-team/runtime/current-candidate.mjs';
 import {
@@ -18,7 +19,7 @@ import { productCouncilRoles } from '../target-workflow-graphs.mjs';
 import {
   assertCurrentPull, assessImplementationRisk, reviewPasses, samePins,
   technicalValidators, technicalVersions, validateTechnicalInputs, checkModernizeBasis, checkCompatibilityProof,
-  checkDesignBasis, checkDesignReadback, checkLeadHandoff, checkSpikeRoute
+  checkDesignBasis, checkDesignReadback, checkLeadHandoff, checkSpikeRoute, checkSpikeReturn
 } from './technical-workflow.mjs';
 import { checkQaApprovalSubjects, checkQaRoute, checkReviewAuthors, checkVerificationEvidence, compatibilityReview, independentReview } from './verification-evidence.mjs';
 
@@ -115,8 +116,14 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
   }
   const automatedMerge = run => independentReview(run) || (run.graph.id === 'verification' && run.graph.version === automatedVerificationVersion);
   const architectureDesign = run => run.graph.id === 'technical-design' && architectureDesignVersions.includes(run.graph.version);
-  const leadImplementation = run => run.graph.id === 'implementation' && ['0.1.9', '0.1.10', '0.1.11'].includes(run.graph.version);
-  const designHandoff = run => run.graph.id === 'technical-design' && ['0.1.7', '0.1.8'].includes(run.graph.version);
+  const leadImplementation = run => run.graph.id === 'implementation' && ['0.1.9', '0.1.10', '0.1.11', '0.1.12'].includes(run.graph.version);
+  function checkReceivedSpike(run, nodeId, receipt, actorId) {
+    const gate = run.nodeStates['spike-result'];
+    if (gate?.status !== 'completed') throw new Error('Spike return requires a completed spike-result decision');
+    checkSpikeReturn(receipt, { runId: run.id, decisionId: gate?.attempts?.at(-1)?.decisionId,
+      outcome: gate?.outcome, nodeId, actorId });
+  }
+  const designHandoff = run => run.graph.id === 'technical-design' && ['0.1.7', '0.1.8', '0.1.9', '0.1.10'].includes(run.graph.version);
   const improvement = run => run.graph.id === 'architecture-improvement' && run.graph.version === '0.1.0';
   const retrospective = run => run.graph.id === 'retro-correct' && ['0.1.0', '0.1.1'].includes(run.graph.version);
   const pinnedTechnicalRun = run => automatedMerge(run) || architectureDesign(run) ||
@@ -302,11 +309,13 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
         throw new Error('Publication contract_pins must match the G2 publication baseline');
       }
     }
+    if (payloads.review_handoff_receipt) checkReviewHandoff(run, nodeId, payloads.review_handoff_receipt, actor.id);
     if (!technicalRun(run)) return;
     const { contract_pins: pins, pr_head: pr } = run.input;
     const read = (node, kind) => latestPayload(run, node, kind);
     if (leadImplementation(run)) {
-      if (run.graph.version === '0.1.11' && payloads.implementation_pr) checkLeadHandoff(payloads.implementation_pr, actor.id);
+      if (payloads.spike_return_receipt) checkReceivedSpike(run, nodeId, payloads.spike_return_receipt, actor.id);
+      if (['0.1.11', '0.1.12'].includes(run.graph.version) && payloads.implementation_pr) checkLeadHandoff(payloads.implementation_pr, actor.id);
       if (payloads.spike_conclusion) {
         const spike = read('inspect-spike', 'spike_plan'), result = payloads.spike_conclusion;
         if (!spike?.required || !result.executionId || !result.assignee) throw new Error('Spike requires an independent execution against the PE plan');
@@ -569,11 +578,13 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
         }
         try {
           validateArtifact(kind,payload);
+          if (kind === 'review_handoff_receipt') checkReviewHandoff(run, node.id, payload, attempt.actor.id);
+          if (kind === 'spike_return_receipt') checkReceivedSpike(run, node.id, payload, attempt.actor.id);
           if (designHandoff(run) && kind === 'technical_specs') checkDesignBasis(payload.specs);
           if (designHandoff(run) && kind === 'implementation_egm') {
             checkDesignReadback(payload, latestPayload(run, 'draft-technical-design', 'technical_specs').specs);
           }
-          if (leadImplementation(run) && run.graph.version === '0.1.11' && kind === 'implementation_pr') checkLeadHandoff(payload, attempt.actor.id);
+          if (leadImplementation(run) && ['0.1.11', '0.1.12'].includes(run.graph.version) && kind === 'implementation_pr') checkLeadHandoff(payload, attempt.actor.id);
           if (run.graph.id === 'verification' && pinnedTechnicalRun(run)) checkVerificationEvidence(run, kind, payload, latestPayload);
           if (kind === 'retro_report' && retrospective(run)) checkRetroPrinciples(run, payload);
           validatedSubjectRefs.push({id:payload.id ?? payload.artifactId,version:payload.version,kind});

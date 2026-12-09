@@ -1,3 +1,4 @@
+import { withReviewHandoff } from '../adlc-creative-team/contracts/review-handoff.mjs';
 import { engineeringGraphs } from './engineering-graphs.mjs';
 import { designAssuranceGraphs } from './design-assurance-graphs.mjs';
 import { architectureDeliveryGraphs } from './architecture-delivery-graphs.mjs';
@@ -197,7 +198,7 @@ const architectureDesign = {
     !edge.from.startsWith('clarification'))
 };
 
-export const architectureDesignVersions = [architectureDesign.version, '0.1.4', architectureDesignVersion, '0.1.8'];
+export const architectureDesignVersions = [architectureDesign.version, '0.1.4', architectureDesignVersion, '0.1.8', '0.1.10'];
 
 const updateTechnicalPublication = (base, version) => ({
   ...base,
@@ -321,11 +322,39 @@ const handoffBuild = { ...buildMilestone, version: '0.1.11', nodes: buildMilesto
   node.id === 'integrate-candidate' ? { ...node, purpose: node.purpose +
     ' Include LE watcher ownership, CI status, deduplicated event dispositions and outstanding work in implementation_pr.handoff per engineering-delivery.' } : node) };
 
+// The receiver owns an active task until it acknowledges the exact spike decision.
+const spikeReturns = [
+  { outcome: 'pe', role: 'principal-engineer' },
+  { outcome: 'product', role: 'product-owner' }
+];
+const receivedBuild = {
+  ...handoffBuild, version: '0.1.12',
+  nodes: [...handoffBuild.nodes, ...spikeReturns.map(({ outcome, role }) => task('receive-' + outcome + '-return', role,
+    'Accept ownership of the spike return. Read the current spike-result decision and its reviewed plan and conclusion. Record the source run and decision IDs, your actor ID, the outstanding dependencies with their owners and tracking references, the next action, evidence and the condition for a separately authorized retry. Reuse tracking references for shared prerequisites. See engineering-delivery.',
+    ['spike_return_receipt'], ['contract_pins', 'spike_plan', 'spike_conclusion'], {
+      review: { decisionType: 'spike-return-receipt-review', maxSelfReviews: 5, supervisorRole: outcome === 'pe' ? 'cto-caio' : 'cpo' }
+    }))],
+  edges: [...handoffBuild.edges.map(edge => edge.from === 'spike-result' && spikeReturns.some(r => r.outcome === edge.when)
+    ? { ...edge, to: 'receive-' + edge.when + '-return' } : edge),
+    ...spikeReturns.map(({ outcome }) => ({ from: 'receive-' + outcome + '-return', to: 'return-to-' + outcome }))]
+};
+
+const productDesignHandoff = withDesignHandoff(productMilestone, '0.1.7');
+const architectureDesignHandoff = withDesignHandoff(architectureMilestone, '0.1.8');
+function receiveEscalation(base, version, inputs, subject) {
+  return withReviewHandoff(base, version, { requiredInputs: inputs, decisionTraceRequired: true,
+    review: { decisionType: 'escalation-receipt-review', maxSelfReviews: 5, supervisorRole: 'principal-engineer' },
+    purpose: 'Claim the escalation for ' + subject + '. Record the outstanding findings, a durable work item, next action and the evidence required for a new review in review_handoff_receipt. Bind sourceRunId, sourceDecisionId and sourceRevision to the routed review and ownerId to your actor. See docs/workflow-handoffs.md.' });
+}
+
 export const targetTechnicalGraphs = [technicalDesign, build, verify, observe, bug, automatedVerify,
   improvement, architectureDesign, principleRetro, retrospective,
   productPublication, architecturePublication, leadBuild, independentVerify, provenBug,
   productMilestone, architectureMilestone, buildMilestone, compatibilityVerify,
-  withDesignHandoff(productMilestone, '0.1.7'), withDesignHandoff(architectureMilestone, '0.1.8'), handoffBuild];
+  productDesignHandoff, architectureDesignHandoff, handoffBuild, receivedBuild,
+  receiveEscalation(productDesignHandoff, '0.1.9', ['technical_specs'], 'the unreadable or incomplete specification'),
+  receiveEscalation(architectureDesignHandoff, '0.1.10', ['technical_specs'], 'the authorized architecture specification'),
+  receiveEscalation(compatibilityVerify, '0.1.12', ['pr_head'], 'the pinned PR head')];
 export const technicalDecisionRules = Object.entries({
   'technical-routing': [['principal-engineer', 'product-owner', 'cpo'], 'routing_evidence'],
   'architecture-improvement-authorization': [['cto-caio'], 'architecture_authorization'],
@@ -340,4 +369,10 @@ export const technicalDecisionRules = Object.entries({
   return { type, mode, allowedRoles: agentMerge ? [...allowedRoles, 'cto-caio'] : allowedRoles,
     allowedKinds: agentMerge ? ['human', 'agent'] : [human ? 'human' : 'agent'],
     requiredEvidence: [evidence], requiresHuman: human && !agentMerge };
-}));
+})).concat(Object.entries({
+  'spike-return-receipt-review': ['cto-caio', 'cpo'],
+  'escalation-receipt-review': ['principal-engineer']
+}).flatMap(([type, allowedRoles]) => ['manual', 'assisted', 'autonomous'].map(mode => ({
+  type, mode, allowedRoles, allowedKinds: ['agent'],
+  requiredEvidence: ['artifact_version', 'review_findings', 'self_review_history'], requiresHuman: false
+}))));

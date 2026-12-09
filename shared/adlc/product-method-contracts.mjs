@@ -556,6 +556,13 @@ export function resolveSeatOrder(layers) {
   return resolved;
 }
 
+// Each new contracted entry accepts its immediate predecessor when explicitly pinned.
+export const previousContractedEntry = {
+  'technical-design': { '0.1.9': '0.1.7', '0.1.10': '0.1.8' },
+  implementation: { '0.1.12': '0.1.11' },
+  verification: { '0.1.12': '0.1.11' }
+};
+
 // Legacy generic QA takes a candidate. PR assurance takes a repository and exact head.
 export function targetEntryVersion(pack, graphId, input) {
   if (pack.id !== 'adlc') return undefined;
@@ -563,9 +570,12 @@ export function targetEntryVersion(pack, graphId, input) {
   if (graphId === 'bug-fast-lane' && input?.contract_pins) version = '0.1.1';
   if (graphId === 'code-delivery' && input?.implementation_merge_request) version = '0.1.1';
   if (graphId === 'requirements-baseline') version = '0.1.4';
-  if (graphId === 'technical-design' && input?.contract_pins) version = input.architecture_authorization ? '0.1.8' : '0.1.7';
-  if (graphId === 'implementation' && input?.contract_merge_receipt) version = '0.1.11';
-  if (graphId === 'verification' && input?.pr_head) version = '0.1.11';
+  if (graphId === 'technical-design' && input?.contract_pins) version = input.architecture_authorization ? '0.1.10' : '0.1.9';
+  if (graphId === 'implementation' && input?.contract_merge_receipt)
+    version = '0.1.12';
+  if (graphId === 'verification' && input?.pr_head) version = '0.1.12';
+  if (!pack.graphs.some(graph => graph.id === graphId && graph.version === version))
+    version = previousContractedEntry[graphId]?.[version];
   return pack.graphs.some(graph => graph.id === graphId && graph.version === version) ? version : undefined;
 }
 

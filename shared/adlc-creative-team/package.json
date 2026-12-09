@@ -1,6 +1,6 @@
 {
   "name": "@polyforge/adlc-creative-team",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "Standalone ADLC Creative Team Pack for PolyForge Graph Core",

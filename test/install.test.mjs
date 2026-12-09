@@ -52,6 +52,61 @@ function personalDecision(t, previousPackage) {
   return { project, cli, env, invoke, installed, write, proposal, run, receiptPath };
 }
 
+test('init recommends a project-bound assisted grant and saves one editable choice for new runs', t => {
+  const project = freshTemp('polyforge-routing-');
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const env = { ...process.env };
+  delete env.POLYFORGE_AUTHORITY;
+  for (const key of ['POLYFORGE_RUN_ID', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_TASK_ID']) delete env[key];
+  const invoke = (...args) => spawnSync(process.execPath, [path.join(root, 'bin/polyforge.mjs'), ...args, '--project', project],
+    { cwd: project, encoding: 'utf8', env });
+  const ok = (...args) => {
+    const r = invoke(...args);
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const init = ['init', '--scope', 'project', '--stacks', 'adlc'];
+  const file = path.join(project, '.agents/polyforge/routing.json');
+  assert.equal(ok(...init, '--dry-run').routing.recommendedMode, 'manual');
+  env.POLYFORGE_AUTHORITY = path.join(project, 'fixture-authority.json');
+  const key = crypto.generateKeyPairSync('ed25519').publicKey.export({type: 'spki', format: 'pem'});
+  const config = { project, starter: { id: 'owner', roles: ['human-owner'], modes: ['assisted'] },
+    keys: [{ id: 'reviewer', kind: 'agent', roles: ['cto-caio', 'principal-engineer'], publicKey: key },
+      { id: 'observer', kind: 'attestor', roles: ['evidence-attestor'], publicKey: key }] };
+  const configure = c => fs.writeFileSync(env.POLYFORGE_AUTHORITY, JSON.stringify(c));
+  configure({ ...config, project: path.dirname(project) });
+  assert.equal(ok(...init, '--dry-run').routing.recommendedMode, 'manual');
+  configure({ ...config, keys: [] });
+  assert.equal(ok(...init, '--dry-run').routing.recommendedMode, 'manual');
+  configure(config);
+  const recommended = ok(...init, '--dry-run').routing;
+  assert.equal(recommended.recommendedMode, 'assisted');
+  assert.match(recommended.guidance, /CPO agent signer/);
+  assert.match(invoke(...init).stderr, /Select once/);
+  assert.equal(fs.existsSync(file), false);
+  ok(...init, '--default-mode', 'assisted');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), { defaultMode: 'assisted' });
+  fs.writeFileSync(path.join(project, 'request.json'), JSON.stringify({ source_request: { id: 'fixture', version: '1' } }));
+  const start = ['start', '--graph', 'request-triage', '--stack', 'adlc', '--inputs', 'request.json'];
+  assert.equal(ok(...start, '--run', 'first').mode, 'assisted');
+  const checkpoint = path.join(project, '.polyforge/local/runs/first.json');
+  const before = fs.readFileSync(checkpoint);
+  const custom = '{"defaultMode":"manual","projectNote":"keep formatting"}\n';
+  fs.writeFileSync(file, custom);
+  ok(...init);
+  ok('update', '--scope', 'project');
+  assert.equal(fs.readFileSync(file, 'utf8'), custom);
+  assert.equal(ok(...start, '--mode', 'assisted', '--run', 'explicit').mode, 'assisted');
+  delete env.POLYFORGE_AUTHORITY;
+  assert.equal(ok(...start, '--run', 'second').mode, 'manual');
+  assert.equal(ok('next', '--run', 'first').mode, 'assisted');
+  assert.deepEqual(fs.readFileSync(checkpoint), before);
+  fs.unlinkSync(file);
+  ok(...init);
+  ok('update', '--scope', 'project');
+  assert.equal(fs.existsSync(file), false);
+});
+
 test('a personal manual decision advances only after a matching harness reply', (t) => {
   const { project, cli, env, invoke, installed, write, proposal, run, receiptPath } = personalDecision(t);
   assert.deepEqual(installed.nativeHooks, ['codex']);
@@ -63,6 +118,18 @@ test('a personal manual decision advances only after a matching harness reply', 
   const pending = decide();
   assert.equal(pending.status, 'awaiting-confirmation');
   assert.equal(pending.proposal.subjects.creative_brief.version, '1');
+  const code = pending.confirm.split(' ').at(-1);
+  const folder = path.join(project, '.polyforge/local/confirmations');
+  const foreign = JSON.stringify({ project: path.join(project, 'other'), runId: 'another-run' });
+  const foreignCode = hash(foreign).slice(0, 20);
+  fs.writeFileSync(path.join(folder, foreignCode + '.pending'), foreign);
+  fs.writeFileSync(path.join(folder, '00000000000000000000.pending'), '{');
+  assert.throws(() => cli('confirm', foreignCode), /does not match this project/);
+  const current = () => cli('confirmations');
+  assert.deepEqual(current(), [{ runId: 'personal', revision: pending.revision, code,
+    status: 'awaiting-confirmation', proposal: pending.proposal }]);
+  const route = () => cli('hook', ...run).routes[0];
+  assert.deepEqual(route().confirmations, [{ code, outcome: proposal.outcome, status: 'awaiting-confirmation' }]);
   const reply = (prompt, fields = {}, environment = env) => {
     const result = invoke([hookFile, 'codex'], {
       input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: session, prompt, ...fields }), env: environment,
@@ -88,10 +155,12 @@ test('a personal manual decision advances only after a matching harness reply', 
   assert.deepEqual(decide(), pending);
   assert.equal(cli('status', ...run).revision, pending.revision);
   cli('recover', ...run);
+  assert.deepEqual(current(), []);
   assert.match(reply(pending.confirm).stderr, /stale/);
   const updated = decide();
   assert.notEqual(updated.confirm, pending.confirm);
   assert.equal(reply(updated.decline).status, 0);
+  assert.deepEqual(current(), []);
   assert.throws(decide, /declined/);
   write('decision.json', { ...proposal, rationale: 'Owner checked the revised brief' });
   const final = decide();
@@ -105,10 +174,13 @@ test('a personal manual decision advances only after a matching harness reply', 
   write('decision.json', { ...proposal, rationale: 'Owner checked the revised brief' });
   assert.deepEqual(decide(), final);
   assert.equal(reply(final.confirm).status, 0);
+  assert.equal(route().action, 'retry-submission');
+  assert.equal(current().find(item => item.code === final.confirm.split(' ').at(-1)).status, 'confirmed');
   write('decision.json', { ...proposal, rationale: 'Different rationale' });
   assert.equal(decide().status, 'awaiting-confirmation');
   write('decision.json', { ...proposal, rationale: 'Owner checked the revised brief' });
   const completed = decide();
+  assert.deepEqual(current(), []);
   assert.equal(completed.ends[0].nodeId, 'no-design-work');
   assert.equal(completed.decisions[0].authority.method, 'harness');
   assert.equal(completed.decisions[0].subjectsSigned, false);
@@ -160,6 +232,48 @@ test('a hookless personal chat can record one choice and resume without a termin
   assert.equal(cli('recover', ...run).decisions.length, 1);
 });
 
+test('an invalid receipt on the active run reports recovery guidance and preserves valid proposals', t => {
+  const { project, cli, env, invoke, proposal, run, write, receiptPath } = personalDecision(t);
+  const decide = () => cli('decide', ...run, '--data', 'decision.json');
+  const damaged = decide();
+  const code = damaged.confirm.split(' ').at(-1);
+  const receipt = receiptPath(damaged);
+  fs.mkdirSync(path.dirname(receipt), { recursive: true });
+  fs.writeFileSync(receipt, 'damaged receipt bytes');
+  write('decision.json', { ...proposal, rationale: 'A separate proposal at the same revision' });
+  const valid = decide().confirm.split(' ').at(-1);
+  const checkpoint = path.join(project, '.polyforge/local/runs/personal.json');
+  const before = fs.readFileSync(checkpoint);
+  const diagnostic = 'PolyForge skipped confirmation ' + code + ' for run personal. Invalid confirmation receipt. Run recover, then request a fresh proposal.';
+  for (const command of [['confirmations'], ['hook', ...run]]) {
+    const result = invoke([path.join(root, 'bin/polyforge.mjs'), ...command, '--project', project]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.stderr.includes(diagnostic), result.stderr);
+    const output = JSON.parse(result.stdout);
+    if (command[0] === 'confirmations') {
+      assert.deepEqual(output.map(item => item.code), [valid]);
+    } else {
+      assert.equal(output.routes[0].action, 'wait-human');
+      assert.deepEqual(output.routes[0].confirmations.map(item => item.code), [valid]);
+      assert.deepEqual(output.confirmationWarnings, [diagnostic]);
+    }
+  }
+  const hook = invoke([path.join(project, '.agents/polyforge/harness-hook.mjs'), 'codex'], {
+    input: JSON.stringify({ hook_event_name: 'SessionStart' }), env: { ...env, POLYFORGE_RUN_ID: 'personal' } });
+  assert.equal(hook.status, 0, hook.stderr);
+  const context = JSON.parse(hook.stdout).hookSpecificOutput.additionalContext;
+  assert.ok(context.includes(diagnostic));
+  assert.doesNotMatch(context, /damaged receipt bytes/);
+  assert.notEqual(invoke(damaged.terminal.confirm.slice(1)).status, 0);
+  assert.equal(fs.readFileSync(receipt, 'utf8'), 'damaged receipt bytes');
+  assert.deepEqual(fs.readFileSync(checkpoint), before);
+  cli('recover', ...run);
+  write('decision.json', proposal);
+  const fresh = decide();
+  assert.equal(fresh.status, 'awaiting-confirmation');
+  assert.notEqual(fresh.confirm, damaged.confirm);
+});
+
 test('an earlier personal checkpoint keeps its original receipt store across a dispatcher update', (t) => {
   const { project, cli, run, invoke, receiptPath } = personalDecision(t);
   const file = path.join(project, '.polyforge/local/runs/personal.json');
@@ -208,10 +322,14 @@ test('a project-scoped run honors a decline written by a legacy hook after rollb
   assert.match(invoke(pending.terminal.confirm.slice(1)).stderr, /different verdict/);
   const receiptProbe = `
     const [source, project, code, operation] = process.argv.slice(1);
-    const { readPendingConfirmation, readConfirmation, recordConfirmation } = await import(source);
-    const pending = readPendingConfirmation(project, code);
-    if (operation === 'recover') readConfirmation(pending.state, pending.digest, { recorded: true });
-    else recordConfirmation(pending, 'confirm');
+    const { readPendingConfirmation, readConfirmation, recordConfirmation, currentConfirmations } = await import(source);
+    if (operation === 'list') {
+      console.log(JSON.stringify(currentConfirmations(project)));
+    } else {
+      const pending = readPendingConfirmation(project, code);
+      if (operation === 'recover') readConfirmation(pending.state, pending.digest, { recorded: true });
+      else recordConfirmation(pending, 'confirm');
+    }
   `;
   const relayWithProjectPermissions = (request, operation = 'confirm') => invoke(['--permission', '--allow-fs-read=' + pending.terminal.directory,
     '--allow-fs-read=' + root, '--allow-fs-write=' + pending.terminal.directory, '--input-type=module', '--eval',
@@ -225,6 +343,13 @@ test('a project-scoped run honors a decline written by a legacy hook after rollb
 
   cli('update', '--scope', 'project');
   assert.match(relayWithProjectPermissions(pending).stderr, /proposal may have a legacy receipt/);
+  const restricted = relayWithProjectPermissions(pending, 'list');
+  assert.equal(restricted.status, 0, restricted.stderr);
+  assert.deepEqual(JSON.parse(restricted.stdout), []);
+  assert.match(restricted.stderr, /Grant read access to the home confirmation store/);
+  const conflict = cli('hook', ...run);
+  assert.match(conflict.confirmationWarnings[0], /Conflicting confirmation receipts. Run recover/);
+  assert.equal(conflict.routes[0].action, 'wait-human');
   assert.throws(decide, /Conflicting confirmation receipts/);
   fs.unlinkSync(projectReceipt);
   assert.match(relayWithProjectPermissions(pending, 'recover').stderr, /grant read access to the home confirmation store/i);
@@ -239,7 +364,7 @@ test('a project-scoped run honors a decline written by a legacy hook after rollb
 
 function fixture(version = 'one') {
   const dir = freshTemp('polyforge-install-');
-  const launcher = ['bin/polyforge.mjs', 'install/installer.mjs', 'install/hook-registration.mjs', 'install/harness-hook.mjs',
+  const launcher = ['bin/polyforge.mjs', 'install/installer.mjs', 'install/project-routing.mjs', 'install/hook-registration.mjs', 'install/harness-hook.mjs',
     'runtime/run-id.mjs', 'runtime/harness-context.mjs', 'runtime/project-path.mjs'];
   for (const f of launcher) {
     fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
@@ -567,11 +692,13 @@ test('global selection can bind a project and change owned harness links', () =>
     '--harnesses',
     'codex',
     '--bind',
+    '--default-mode', 'assisted',
     '--project',
     project,
   );
   assert.equal(r.status, 0, r.stderr);
   const projectLock = path.join(project, '.agents/polyforge/stack.lock.json');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(project, '.agents/polyforge/routing.json'))).defaultMode, 'assisted');
   let bound = JSON.parse(fs.readFileSync(projectLock));
   assert.equal(bound.scope, 'global');
   assert.ok(fs.lstatSync(path.join(home, '.agents/skills/polyforge')).isSymbolicLink());

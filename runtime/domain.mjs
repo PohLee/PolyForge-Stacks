@@ -24,10 +24,12 @@ import {
   checkCompatibilityProof,
   checkModernizeBasis,
   checkSpikeRoute,
+  checkSpikeReturn,
   mergeEvidenceComplete,
   assertCurrentPull,
 } from '../shared/adlc/runtime/technical-workflow.mjs';
-import { checkVerificationEvidence, independentReview } from '../shared/adlc/runtime/verification-evidence.mjs';
+import { checkVerificationEvidence, compatibilityReview, independentReview } from '../shared/adlc/runtime/verification-evidence.mjs';
+import { checkReviewHandoff, reviewHandoffs } from '../shared/adlc-creative-team/contracts/review-handoff.mjs';
 import { assertAssuranceConsistency, assertAssuranceStartRefs } from '../shared/adlc-creative-team/contracts/assurance.mjs';
 import { assertMinorEvaluation, validateCreativeArtifact } from '../shared/adlc-creative-team/contracts/validate.mjs';
 import { acceptanceReview, assertMinorEvaluationSubject, createArtifactLineage, equalArtifactRefs } from '../shared/adlc-creative-team/runtime/artifact-lineage.mjs';
@@ -45,7 +47,7 @@ import {
   validateContractPublicationRequest,
   judgeVerificationManifest,
 } from '../shared/adlc/product-method-contracts.mjs';
-import { validateContractPins } from '../shared/adlc-creative-team/contracts/contract-pins.mjs';
+import { requiresVisualContractPins, validateContractPins } from '../shared/adlc-creative-team/contracts/contract-pins.mjs';
 import { isGitObjectId } from '../shared/adlc-creative-team/contracts/git-object-id.mjs';
 import { sameProjectPath } from './project-path.mjs';
 
@@ -295,7 +297,26 @@ export function validateDomain({
   };
   const creative = isCreative(definition, graph);
   const contractRun = projectContractRun(graph, state, { creative });
+  const handoff = reviewHandoffs[graph.id];
+  if (handoff && ['submit', 'recover'].includes(action)) {
+    const submitting = action === 'submit';
+    const record = submitting ? payload.artifacts?.review_handoff_receipt : state.artifacts?.review_handoff_receipt;
+    if (record || (!submitting && state.completed?.[handoff.receiver])) {
+      const decision = state.decisions?.findLast(item => item.nodeId === handoff.gate);
+      run(() => checkReviewHandoff(contractRun, submitting ? node.id : record?.nodeId, record?.value,
+        submitting ? payload.actor : record?.actor, decision?.id));
+    }
+  }
   const hasIndependentReview = independentReview(contractRun);
+  if (graph.id === 'implementation' && graph.version === '0.1.12' && ['submit', 'recover'].includes(action)) {
+    const decision = state.decisions?.findLast(d => d.nodeId === 'spike-result');
+    const receiver = 'receive-' + decision?.outcome + '-return';
+    const record = action === 'submit' ? payload.artifacts?.spike_return_receipt : state.artifacts?.spike_return_receipt;
+    if (record || (action === 'recover' && state.completed?.[receiver]))
+      run(() => checkSpikeReturn(record?.value, { runId: state.runId, decisionId: decision?.id,
+        outcome: decision?.outcome, nodeId: action === 'submit' ? node.id : record?.nodeId,
+        actorId: action === 'submit' ? payload.actor : record?.actor }));
+  }
   const readCompleted = (_run, nodeId, kind) => completedArtifact(state, nodeId, kind);
   const snapshot = { runs: Object.assign(Object.create(null), { [contractRun.id]: contractRun }), decisions: [] };
   for (const source of approvalSources) {
@@ -421,7 +442,7 @@ export function validateDomain({
       for (const [kind, record] of entries)
         if (technicalValidators[kind]) run(() => technicalValidators[kind](record.value));
     }
-    if (graph.id === 'verification' && graph.version === '0.1.11') {
+    if (compatibilityReview(contractRun)) {
       if (node.id === 'modernize')
         run(() => checkModernizeBasis(value(state, payload, 'modernize_report'), state.inputs?.pr_head?.headSha));
       if (node.id === 'verify-head')
@@ -511,7 +532,7 @@ export function validateDomain({
             JSON.stringify(r.neverAutoMerge) === JSON.stringify(context.neverAutoMerge),
           'Merge request must preserve G5 pins and risk',
         );
-        if (['0.1.10', '0.1.11'].includes(graph.version))
+        if (hasIndependentReview)
           requireThat(
             r.authorAgentId === context.authorAgentId && r.evidenceComplete === context.evidenceComplete,
             'Merge request must preserve current author and evidence completeness',
@@ -582,7 +603,7 @@ export function validateDomain({
             'Design publication requires exact evidence approved at G3',
           );
         }
-        if (['0.1.2', '0.1.3'].includes(graph.version))
+        if (requiresVisualContractPins(graph))
           requireThat(
             samePins(request.contract_pins, state.inputs?.contract_pins),
             'Design publication pins must exactly match the run inputs',
@@ -599,7 +620,7 @@ export function validateDomain({
         );
       });
   }
-  if (action === 'start' && graph.id === 'g3-visual-contract' && ['0.1.2', '0.1.3'].includes(graph.version))
+  if (action === 'start' && requiresVisualContractPins(graph))
     run(() => {
       const pins = validateContractPins(state.inputs?.contract_pins);
       requireThat(
@@ -624,11 +645,15 @@ export function validateDomain({
           `${graph.id} requires a technical contract pin`,
         );
       if (['implementation', 'verification', 'code-delivery'].includes(graph.id)) {
-        validateTechnicalInputs(graph.id, state.inputs ?? {});
-        requireThat(
-          attested(payload, 'currentContracts', 'publicationVerified'),
-          'Start requires locally attested current contracts and publication receipt',
-        );
+        const initialBaseline = graph.id === 'implementation' && ['0.1.11', '0.1.12'].includes(graph.version) &&
+          state.initialContractBaseline?.source === 'initial-project-baseline';
+        validateTechnicalInputs(graph.id, state.inputs ?? {}, { initialBaseline });
+        if (initialBaseline && state.mode === 'assisted')
+          requireThat(attested(payload, 'currentContracts', 'initialBaselineReviewed'),
+            'Assisted start requires attested current contracts and a reviewed initial baseline');
+        else if (!initialBaseline)
+          requireThat(attested(payload, 'currentContracts', 'publicationVerified'),
+            'Start requires locally attested current contracts and publication receipt');
       }
     });
   if (action === 'decide' && graph.id === 'design-assurance' && node.id === 'assurance-disposition')
@@ -792,7 +817,7 @@ export function validateDomain({
             'Verification and live pull request must match the exact attested head',
           );
           judgeVerificationManifest(manifest);
-          if (graph.id === 'verification' && graph.version === '0.1.11')
+          if (compatibilityReview(contractRun))
             checkCompatibilityProof(manifest, state.artifacts?.modernize_report?.value);
           const exception = node.id === 'verification-exception';
           if (exception) {
