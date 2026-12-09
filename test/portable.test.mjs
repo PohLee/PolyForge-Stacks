@@ -51,7 +51,7 @@ test('optional memory queries use the connected project and fall back for uncove
 });
 
 test('both projections match the reviewed definitions without importing Core', () => {
-  assert.deepEqual(packs.map(p => [p.id,p.version]), [['adlc','1.0.2'],['creative-team','1.0.1']]);
+  assert.deepEqual(packs.map(p => [p.id,p.version]), [['adlc','1.0.3'],['creative-team','1.0.1']]);
   verify(JSON.parse(JSON.stringify(packs)),files,approved);
   assert.match(files.get(path), /Stop|stop/);
   assert.match(files.get(path), /On "hold" → \*\*admission-held/);

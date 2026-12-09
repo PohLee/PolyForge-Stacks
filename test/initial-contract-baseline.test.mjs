@@ -72,10 +72,10 @@ test('imports every reviewed product contract from the exact committed baseline'
   assert.match(run(approved, '--contract', 'unknown').stderr, /Unknown baseline contract/);
 
   const firstFolder = root + '/' + contracts[0].folder;
-  const start = (inputs, id, graph = 'implementation', mode = 'manual') => {
+  const start = (inputs, id, graph = 'implementation', mode = 'manual', version) => {
     const file = join(project, '.git', id + '.json');
     writeFileSync(file, json(inputs));
-    return invoke('start', '--stack', 'adlc', '--graph', graph, '--mode', mode, '--inputs', file, '--run', id);
+    return invoke('start', '--stack', 'adlc', '--graph', graph, '--mode', mode, '--inputs', file, '--run', id, ...(version ? ['--version', version] : []));
   };
   const implementation = run(approved, '--contract', pins[0].contractId, '--for', 'implementation');
   assert.equal(implementation.status, 0, implementation.stderr);
@@ -99,8 +99,8 @@ test('imports every reviewed product contract from the exact committed baseline'
   const admitted = start(inputs, 'implementation');
   assert.equal(admitted.status, 0, admitted.stderr);
   const checkpoint = JSON.parse(admitted.stdout);
-  assert.equal(checkpoint.graphVersion, '0.1.12');
-  assert.deepEqual(checkpoint.active, ['inspect-spike']);
+  assert.equal(checkpoint.graphVersion, '0.1.13');
+  assert.deepEqual(checkpoint.active, ['assess-spike-readiness']);
   assert.equal(checkpoint.initialContractBaseline.digest, initial_contract_baseline.digest);
 
   const opts = { project, runId: 'implementation' };
@@ -120,16 +120,55 @@ test('imports every reviewed product contract from the exact committed baseline'
     }
     return JSON.parse(result.stdout);
   };
-  const nodeId = 'inspect-spike';
-  const artifacts = { spike_plan: { version: '1', value: { required: false } } };
-  transition('submit', { nodeId, artifacts, actor: 'fixture-pe', session: 'fixture-author',
-    selfReviews: selfReviewRounds(opts, nodeId, artifacts) });
-  transition('review', { nodeId, session: 'fixture-review',
-    isolationEvidence: 'separate fixture execution', outcome: 'approve',
-    rationale: 'Reviewed the spike decision against the pinned spec.', evidence: supervisorEvidence(opts, nodeId) });
-  const planned = transition('decide', { nodeId: 'spike-route', actor: 'fixture-pe', session: 'fixture-decision',
-    outcome: 'skip', rationale: 'The specification is ready for ticket planning.', evidence: ['routing_evidence'],
-    supportingEvidence: { routing_evidence: { ref: 'implementation/inspect-spike/spike_plan' } } });
+  const readiness = (runId, outcome, prerequisites = []) => {
+    const nodeId = 'assess-spike-readiness';
+    const report = { id: runId + '-readiness', version: '1', outcome, baseCommit: current,
+      reason: 'Checked the required service on the pinned base', evidenceRefs: ['service-inventory'], prerequisites };
+    const source = { project, runId };
+    const artifacts = { spike_readiness: { version: '1', value: report } };
+    const threadKeys = ['T3CODE_THREAD_ID', 'CODEX_THREAD_ID'];
+    const saved = threadKeys.map(key => env[key]);
+    try {
+      for (const key of threadKeys) env[key] = 'fixture-readiness-author';
+      transition('submit', { nodeId, actor: 'fixture-pe', session: 'readiness', artifacts,
+        selfReviews: selfReviewRounds(source, nodeId, artifacts) }, runId);
+      for (const key of threadKeys) env[key] = 'fixture-readiness-reviewer';
+      transition('review', { nodeId, actor: 'fixture-cto', session: 'readiness-review', isolationEvidence: 'Separate review execution',
+        outcome: 'approve', rationale: 'Current readiness is supported by the cited observations.',
+        evidence: supervisorEvidence(source, nodeId) }, runId);
+    } finally {
+      threadKeys.forEach((key, i) => {
+        if (saved[i] === undefined) delete env[key];
+        else env[key] = saved[i];
+      });
+    }
+    const proposal = { nodeId: 'spike-readiness-route', actor: 'fixture-pe', session: 'readiness-route',
+      rationale: 'Matches the recorded observation', evidence: ['routing_evidence'],
+      supportingEvidence: { routing_evidence: { ref: runId + '/spike_readiness' } } };
+    if (outcome === 'blocked') {
+      const file = join(project, '.git', 'bad-route.json');
+      writeFileSync(file, json({ ...proposal, outcome: 'ready' }));
+      assert.match(invoke('decide', '--run', runId, '--data', file).stderr, /match the recorded spike readiness/);
+    }
+    return transition('decide', { ...proposal, outcome }, runId);
+  };
+  const blocker = { capabilityId: 'platform-transaction', owner: 'platform', trackingRef: 'work/platform-transaction',
+    acceptance: 'The real transaction service passes the integration check', status: 'missing' };
+  const billing = run(approved, '--contract', pins[1].contractId, '--for', 'implementation');
+  assert.equal(billing.status, 0, billing.stderr);
+  for (const [runId, contractInputs] of [['blocked-orders', inputs], ['blocked-billing', JSON.parse(billing.stdout)]]) {
+    assert.equal(start(contractInputs, runId).status, 0);
+    const held = readiness(runId, 'blocked', [blocker]);
+    assert.deepEqual(held.active, []);
+    assert.equal(held.ends[0].output, 'spike_prerequisites_blocked');
+    assert.equal(held.artifacts.spike_readiness.value.prerequisites[0].trackingRef, blocker.trackingRef);
+    assert.equal(held.artifacts.spike_plan, undefined);
+    assert.equal(held.artifacts.spike_conclusion, undefined);
+    const hook = invoke('hook', '--run', runId);
+    assert.equal(hook.status, 0, hook.stderr);
+    assert.deepEqual(JSON.parse(hook.stdout).spikeReadiness, held.artifacts.spike_readiness.value);
+  }
+  const planned = readiness(opts.runId, 'skip');
   assert.deepEqual(planned.active, ['plan-tickets']);
   const next = invoke('next', '--run', opts.runId);
   assert.equal(next.status, 0, next.stderr);
@@ -140,9 +179,11 @@ test('imports every reviewed product contract from the exact committed baseline'
     const source = { project, runId };
     const step = (command, data) => transition(command, data, runId);
     assert.equal(start(inputs, runId).status, 0);
+    const ready = readiness(runId, 'ready', [{ ...blocker, status: 'verified', evidenceRefs: ['integration/result'] }]);
+    assert.deepEqual(ready.active, ['inspect-spike']);
     let routed;
     for (const [task, kind, value, gate, route] of [
-      ['inspect-spike', 'spike_plan', { required: true, hypothesis: 'Can read the base', threshold: 'Read succeeds', budgetMinutes: 15 }, 'spike-route', 'required'],
+      ['inspect-spike', 'spike_plan', { required: true, hypothesis: 'Can read the base', threshold: 'Read succeeds', budgetMinutes: 15, baseCommit: current }, 'spike-route', 'required'],
       ['run-spike', 'spike_conclusion', { outcome }, 'spike-result', outcome],
     ]) {
       const artifacts = { [kind]: { version: '1', value } };

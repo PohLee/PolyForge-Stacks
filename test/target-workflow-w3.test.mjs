@@ -6,7 +6,7 @@ import { pack } from '../shared/adlc/index.mjs';
 import { createAdlcHostApi } from '../shared/adlc/runtime/host-api.mjs';
 import {
   assessImplementationRisk, assertCurrentPull, assertVerificationRoute,
-  reviewPasses, technicalValidators, technicalVersions, validateTechnicalInputs
+  checkPreparedSpike, checkSpikeReadinessRoute, reviewPasses, technicalValidators, technicalVersions, validateTechnicalInputs
 } from '../shared/adlc/runtime/technical-workflow.mjs';
 
 const headSha = 'a'.repeat(40);
@@ -14,6 +14,23 @@ const commit = 'b'.repeat(40);
 const pins = ['technical', 'product'].map(section => ({ contractId: 'C1', section, commit }));
 const graph = id => pack.graphs.find(g => g.id === id && g.version === technicalVersions[id]);
 const node = (id, name) => graph(id).nodes.find(n => n.id === name);
+
+test('spike readiness requires verified prerequisites and keeps the experiment on the assessed revision', () => {
+  const item = { capabilityId: 'transactions', owner: 'platform', trackingRef: 'platform/transactions',
+    acceptance: 'Real integration check passed', status: 'missing' };
+  const report = { id: 'readiness', version: '1', baseCommit: commit, reason: 'Ambiguous rollback behavior',
+    outcome: 'blocked', evidenceRefs: ['inspected-code/tree'], prerequisites: [item] };
+  checkSpikeReadinessRoute('blocked', report);
+  assert.throws(() => checkSpikeReadinessRoute('skip', report), /match the recorded/);
+  assert.throws(() => checkSpikeReadinessRoute('ready', { ...report, outcome: 'ready' }), /must remain blocked/);
+  const ready = { ...report, outcome: 'ready', prerequisites: [{ ...item, status: 'verified', evidenceRefs: ['ci/1'] }] };
+  const plan = { required: true, hypothesis: 'Rollback leaves no audit entries', threshold: 'No residual rows',
+    budgetMinutes: 10, baseCommit: commit };
+  checkSpikeReadinessRoute('ready', ready);
+  checkPreparedSpike(plan, ready);
+  assert.throws(() => checkPreparedSpike({ ...plan, baseCommit: headSha }, ready), /exact base commit/);
+  assert.throws(() => checkPreparedSpike({ required: false }, ready), /ready assessment/);
+});
 
 test('host spike return submission binds the authenticated receiving owner to the current decision', async () => {
   const graph = pack.graphs.find(g => g.id === 'implementation' && g.version === '0.1.12');
@@ -72,7 +89,7 @@ test('W3 versions declare contract pins and preserve legacy pins', () => {
     assert.ok(graph(id).requiredRunInputs.includes('contract_pins'));
     assert.ok(graph(id).nodes.filter(n => n.type === 'task').every(n => n.requiredInputs.includes('contract_pins')));
     if (id !== 'bug-fast-lane') assert.equal(pack.graphs.filter(g => g.id === id).length,
-      ({ 'technical-design': 11, verification: 6, implementation: 6 })[id] ?? 2);
+      ({ 'technical-design': 11, verification: 6, implementation: 7 })[id] ?? 2);
   }
 });
 

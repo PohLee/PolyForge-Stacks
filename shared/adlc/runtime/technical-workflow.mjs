@@ -197,6 +197,19 @@ export const technicalValidators = {
     'Approval manifest must cite exact technical revisions and byte digests');
     return payload;
   },
+  spike_readiness: report => {
+    assert(report && nonempty(report.id) && nonempty(report.version) && sha(report.baseCommit) &&
+      ['ready', 'skip', 'blocked'].includes(report.outcome) && nonempty(report.reason) && nonemptyList(report.evidenceRefs) &&
+      Array.isArray(report.prerequisites), 'Spike readiness requires a base commit, reason, outcome and evidence');
+    assert(report.prerequisites.every(item => item && [item.capabilityId, item.owner, item.trackingRef, item.acceptance].every(nonempty) &&
+      (item.status === 'missing' || item.status === 'verified' && nonemptyList(item.evidenceRefs))),
+      'Each readiness prerequisite needs a capability ID, owner, tracking reference and acceptance evidence when verified');
+    assert(new Set(report.prerequisites.map(item => item.capabilityId)).size === report.prerequisites.length,
+      'Record each shared capability once');
+    assert((report.outcome === 'blocked') === report.prerequisites.some(item => item.status === 'missing'),
+      'Spike readiness must remain blocked while any required capability is missing');
+    return report;
+  },
   spike_plan: payload => {
     assert(typeof payload.required === 'boolean' && (!payload.required ||
       (nonempty(payload.hypothesis) && nonempty(payload.threshold) && Number.isSafeInteger(payload.budgetMinutes) &&
@@ -255,6 +268,17 @@ export function checkModernizeBasis(report, headSha, currentBase) {
   assert(typeof probe?.applicable === 'boolean' && (probe.applicable
     ? [probe.assumption, probe.caller, probe.expected, probe.checkName].every(nonempty) : nonempty(probe.reason)),
     'Declare a falsifiable compatibility assumption and caller or explain non-applicability');
+}
+
+export function checkSpikeReadinessRoute(outcome, report) {
+  technicalValidators.spike_readiness(report);
+  assert(outcome === report.outcome, 'Decision route must match the recorded spike readiness');
+}
+
+export function checkPreparedSpike(plan, report) {
+  technicalValidators.spike_plan(plan);
+  assert(report?.outcome === 'ready' && plan.required && plan.baseCommit === report.baseCommit,
+    'The spike plan must use the ready assessment and its exact base commit');
 }
 
 export function checkSpikeRoute(outcome, plan) {

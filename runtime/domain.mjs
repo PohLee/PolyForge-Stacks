@@ -24,6 +24,8 @@ import {
   checkCompatibilityProof,
   checkModernizeBasis,
   checkSpikeRoute,
+  checkSpikeReadinessRoute,
+  checkPreparedSpike,
   checkSpikeReturn,
   mergeEvidenceComplete,
   assertCurrentPull,
@@ -308,7 +310,7 @@ export function validateDomain({
     }
   }
   const hasIndependentReview = independentReview(contractRun);
-  if (graph.id === 'implementation' && graph.version === '0.1.12' && ['submit', 'recover'].includes(action)) {
+  if (graph.id === 'implementation' && ['0.1.12', '0.1.13'].includes(graph.version) && ['submit', 'recover'].includes(action)) {
     const decision = state.decisions?.findLast(d => d.nodeId === 'spike-result');
     const receiver = 'receive-' + decision?.outcome + '-return';
     const record = action === 'submit' ? payload.artifacts?.spike_return_receipt : state.artifacts?.spike_return_receipt;
@@ -442,6 +444,8 @@ export function validateDomain({
       for (const [kind, record] of entries)
         if (technicalValidators[kind]) run(() => technicalValidators[kind](record.value));
     }
+    if (graph.id === 'implementation' && graph.version === '0.1.13' && node.id === 'inspect-spike')
+      run(() => checkPreparedSpike(payload.artifacts?.spike_plan?.value, completedArtifact(state, 'assess-spike-readiness', 'spike_readiness')));
     if (compatibilityReview(contractRun)) {
       if (node.id === 'modernize')
         run(() => checkModernizeBasis(value(state, payload, 'modernize_report'), state.inputs?.pr_head?.headSha));
@@ -645,7 +649,7 @@ export function validateDomain({
           `${graph.id} requires a technical contract pin`,
         );
       if (['implementation', 'verification', 'code-delivery'].includes(graph.id)) {
-        const initialBaseline = graph.id === 'implementation' && ['0.1.11', '0.1.12'].includes(graph.version) &&
+        const initialBaseline = graph.id === 'implementation' && ['0.1.11', '0.1.12', '0.1.13'].includes(graph.version) &&
           state.initialContractBaseline?.source === 'initial-project-baseline';
         validateTechnicalInputs(graph.id, state.inputs ?? {}, { initialBaseline });
         if (initialBaseline && state.mode === 'assisted')
@@ -672,6 +676,8 @@ export function validateDomain({
     run(() => {
       requireThat(!Object.hasOwn(payload, 'artifacts'), 'Decision evidence must come from the checkpoint');
       const outcome = payload.outcome;
+      if (graph.id === 'implementation' && node.id === 'spike-readiness-route')
+        checkSpikeReadinessRoute(outcome, completedArtifact(state, 'assess-spike-readiness', 'spike_readiness'));
       if (graph.id === 'implementation' && node.id === 'spike-route')
         checkSpikeRoute(outcome, value(state, payload, 'spike_plan'));
       if (graph.id === 'implementation' && node.id === 'spike-result')

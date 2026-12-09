@@ -339,6 +339,32 @@ const receivedBuild = {
     ...spikeReturns.map(({ outcome }) => ({ from: 'receive-' + outcome + '-return', to: 'return-to-' + outcome }))]
 };
 
+const readinessBuild = {
+  ...receivedBuild, version: '0.1.13', start: 'assess-spike-readiness',
+  nodes: [
+    task('assess-spike-readiness', 'principal-engineer',
+      'Before writing a spike plan, read the pinned contract and inspect the base revision. Identify the material technical uncertainty and what the result would change. Use spike_readiness with outcome ready, skip or blocked, a concrete reason, baseCommit and evidenceRefs. Record required capabilities, who owns each, its shared trackingRef, required acceptance evidence and whether that evidence is present. Claim or link the existing work item per capability. Choose blocked when required evidence or a real prerequisite is missing. Honor a contract-required spike. Choose skip only when existing evidence or ordinary task tests resolve the risk.',
+      ['spike_readiness'], ['contract_pins', 'contract_merge_receipt'], {
+        review: { decisionType: 'spike-readiness-review', maxSelfReviews: 5, supervisorRole: 'cto-caio' }
+      }),
+    gate('spike-readiness-route', 'principal-engineer', ['ready', 'skip', 'blocked'], 'assess-spike-readiness', 'spike_readiness'),
+    end('spike-prerequisites-blocked'),
+    ...receivedBuild.nodes.map(node => {
+      if (node.id === 'inspect-spike') return { ...node, requiredInputs: [...node.requiredInputs, 'spike_readiness'],
+        purpose: 'Prepare the bounded experiment for the reviewed uncertainty. Set required to true and state a falsifiable hypothesis, threshold and budget. Set baseCommit to the assessed commit and recheck readiness if it changes.' };
+      if (node.id === 'spike-route') return { ...node, outcomes: ['required'] };
+      return node;
+    })
+  ],
+  edges: [
+    { from: 'assess-spike-readiness', to: 'spike-readiness-route' },
+    { from: 'spike-readiness-route', when: 'ready', to: 'inspect-spike' },
+    { from: 'spike-readiness-route', when: 'skip', to: 'plan-tickets' },
+    { from: 'spike-readiness-route', when: 'blocked', to: 'spike-prerequisites-blocked' },
+    ...receivedBuild.edges.filter(edge => !(edge.from === 'spike-route' && edge.when === 'skip'))
+  ]
+};
+
 const productDesignHandoff = withDesignHandoff(productMilestone, '0.1.7');
 const architectureDesignHandoff = withDesignHandoff(architectureMilestone, '0.1.8');
 function receiveEscalation(base, version, inputs, subject) {
@@ -354,7 +380,7 @@ export const targetTechnicalGraphs = [technicalDesign, build, verify, observe, b
   productDesignHandoff, architectureDesignHandoff, handoffBuild, receivedBuild,
   receiveEscalation(productDesignHandoff, '0.1.9', ['technical_specs'], 'the unreadable or incomplete specification'),
   receiveEscalation(architectureDesignHandoff, '0.1.10', ['technical_specs'], 'the authorized architecture specification'),
-  receiveEscalation(compatibilityVerify, '0.1.12', ['pr_head'], 'the pinned PR head')];
+  receiveEscalation(compatibilityVerify, '0.1.12', ['pr_head'], 'the pinned PR head'), readinessBuild];
 export const technicalDecisionRules = Object.entries({
   'technical-routing': [['principal-engineer', 'product-owner', 'cpo'], 'routing_evidence'],
   'architecture-improvement-authorization': [['cto-caio'], 'architecture_authorization'],
@@ -370,6 +396,7 @@ export const technicalDecisionRules = Object.entries({
     allowedKinds: agentMerge ? ['human', 'agent'] : [human ? 'human' : 'agent'],
     requiredEvidence: [evidence], requiresHuman: human && !agentMerge };
 })).concat(Object.entries({
+  'spike-readiness-review': ['cto-caio'],
   'spike-return-receipt-review': ['cto-caio', 'cpo'],
   'escalation-receipt-review': ['principal-engineer']
 }).flatMap(([type, allowedRoles]) => ['manual', 'assisted', 'autonomous'].map(mode => ({
