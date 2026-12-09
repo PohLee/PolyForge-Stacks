@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -13,7 +13,7 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 const json = value => JSON.stringify(value) + '\n';
 
 test('imports every reviewed product contract from the exact committed baseline', t => {
-  const project = mkdtempSync(join(tmpdir(), 'polyforge-baseline-'));
+  const project = realpathSync.native(mkdtempSync(join(tmpdir(), 'polyforge-baseline-')));
   t.after(() => rmSync(project, { recursive: true, force: true }));
   const git = (...args) => execFileSync('git', args, { cwd: project, encoding: 'utf8', windowsHide: true }).trim();
   const write = (relative, value) => {
