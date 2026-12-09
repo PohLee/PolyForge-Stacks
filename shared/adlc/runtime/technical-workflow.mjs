@@ -95,6 +95,16 @@ export const governanceScopes = Object.freeze(['graph', 'role', 'model-routing',
 const nonemptyList = values => Array.isArray(values) && values.length > 0 && values.every(nonempty);
 
 export const technicalValidators = {
+  spike_return_receipt: receipt => {
+    assert(receipt && [receipt.id, receipt.version, receipt.sourceRunId, receipt.sourceDecisionId,
+      receipt.ownerId, receipt.trackingRef, receipt.nextAction, receipt.resumeWhen].every(nonempty) &&
+      ['pe', 'product'].includes(receipt.outcome) && nonemptyList(receipt.evidenceRefs),
+    'Spike return needs an identified receiver, source decision, tracking reference, next action, resume condition and evidence');
+    assert(Array.isArray(receipt.dependencies) && receipt.dependencies.length > 0 &&
+      receipt.dependencies.every(d => d && [d.ref, d.owner, d.needed].every(nonempty)),
+    'Record each unresolved prerequisite or product decision with its tracking reference, owner and required evidence');
+    return receipt;
+  },
   tech_debt_items: payload => {
     assert(Array.isArray(payload?.items) && payload.items.every(item =>
       item?.type === 'tech-debt' && nonempty(item.id) && nonempty(item.title) && nonempty(item.sourceEventId)) &&
@@ -249,6 +259,13 @@ export function checkSpikeRoute(outcome, plan) {
   if (typeof plan?.required !== 'boolean') throw new Error('Decision route requires the current spike_plan');
   if (outcome !== (plan.required ? 'required' : 'skip'))
     throw new Error('Decision route must match validated technical evidence');
+}
+
+export function checkSpikeReturn(receipt, { runId, decisionId, outcome, nodeId, actorId }) {
+  technicalValidators.spike_return_receipt(receipt);
+  assert(receipt.sourceRunId === runId && receipt.sourceDecisionId === decisionId &&
+    receipt.outcome === outcome && nodeId === 'receive-' + outcome + '-return' && receipt.ownerId === actorId,
+  'Spike return must acknowledge the current spike-result decision, receiving node and submitting owner');
 }
 
 export function checkCompatibilityProof(manifest, modernize) {

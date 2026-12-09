@@ -564,7 +564,8 @@ export function targetEntryVersion(pack, graphId, input) {
   if (graphId === 'code-delivery' && input?.implementation_merge_request) version = '0.1.1';
   if (graphId === 'requirements-baseline') version = '0.1.4';
   if (graphId === 'technical-design' && input?.contract_pins) version = input.architecture_authorization ? '0.1.8' : '0.1.7';
-  if (graphId === 'implementation' && input?.contract_merge_receipt) version = '0.1.11';
+  if (graphId === 'implementation' && input?.contract_merge_receipt)
+    version = pack.graphs.some(graph => graph.id === graphId && graph.version === '0.1.12') ? '0.1.12' : '0.1.11';
   if (graphId === 'verification' && input?.pr_head) version = '0.1.11';
   return pack.graphs.some(graph => graph.id === graphId && graph.version === version) ? version : undefined;
 }

@@ -99,15 +99,15 @@ test('imports every reviewed product contract from the exact committed baseline'
   const admitted = start(inputs, 'implementation');
   assert.equal(admitted.status, 0, admitted.stderr);
   const checkpoint = JSON.parse(admitted.stdout);
-  assert.equal(checkpoint.graphVersion, '0.1.11');
+  assert.equal(checkpoint.graphVersion, '0.1.12');
   assert.deepEqual(checkpoint.active, ['inspect-spike']);
   assert.equal(checkpoint.initialContractBaseline.digest, initial_contract_baseline.digest);
 
   const opts = { project, runId: 'implementation' };
-  const transition = (command, data) => {
+  const transition = (command, data, runId = opts.runId) => {
     const file = join(project, '.git', command + '.json');
     writeFileSync(file, json(data));
-    const runTransition = () => invoke(command, '--run', opts.runId, '--data', file);
+    const runTransition = () => invoke(command, '--run', runId, '--data', file);
     let result = runTransition();
     assert.equal(result.status, 0, result.stderr);
     const pending = JSON.parse(result.stdout);
@@ -134,6 +134,54 @@ test('imports every reviewed product contract from the exact committed baseline'
   const next = invoke('next', '--run', opts.runId);
   assert.equal(next.status, 0, next.stderr);
   assert.match(JSON.parse(next.stdout).instructions[0].purpose, /Assign each ticket to a local developer/);
+
+  for (const [outcome, role] of [['pe', 'principal-engineer'], ['product', 'product-owner']]) {
+    const runId = 'return-' + outcome;
+    const source = { project, runId };
+    const step = (command, data) => transition(command, data, runId);
+    assert.equal(start(inputs, runId).status, 0);
+    let routed;
+    for (const [task, kind, value, gate, route] of [
+      ['inspect-spike', 'spike_plan', { required: true, hypothesis: 'Can read the base', threshold: 'Read succeeds', budgetMinutes: 15 }, 'spike-route', 'required'],
+      ['run-spike', 'spike_conclusion', { outcome }, 'spike-result', outcome],
+    ]) {
+      const artifacts = { [kind]: { version: '1', value } };
+      step('submit', { nodeId: task, actor: 'author', session: 'author', artifacts, selfReviews: selfReviewRounds(source, task, artifacts) });
+      step('review', { nodeId: task, session: 'supervisor', isolationEvidence: 'Independent assessment',
+        outcome: 'approve', rationale: 'Reviewed the candidate', evidence: supervisorEvidence(source, task) });
+      routed = step('decide', { nodeId: gate, actor: 'fixture-pe', session: 'decision', outcome: route,
+        rationale: 'Matches the reviewed result', evidence: ['routing_evidence'], supportingEvidence: { routing_evidence: { ref: task + '/' + kind } } });
+    }
+    const receiver = 'receive-' + outcome + '-return';
+    assert.deepEqual(routed.active, [receiver]);
+    assert.deepEqual(routed.ends, []);
+    const instruction = JSON.parse(invoke('next', '--run', runId).stdout).instructions[0];
+    assert.equal(instruction.role, role);
+    const receipt = { id: 'receipt-' + runId, version: '1', sourceRunId: runId, sourceDecisionId: routed.decisions.at(-1).id, outcome,
+      ownerId: 'receiver', trackingRef: 'work/' + runId, nextAction: 'Obtain the reviewed base', resumeWhen: 'Verified schema is available',
+      dependencies: [{ ref: 'work/shared-schema', owner: 'schema-owner', needed: 'Reviewed base DDL' }], evidenceRefs: [runId + '/run-spike/spike_conclusion'] };
+    const submit = value => {
+      const artifacts = { spike_return_receipt: { version: '1', value } };
+      return { nodeId: receiver, actor: 'receiver', session: 'receipt', artifacts, selfReviews: selfReviewRounds(source, receiver, artifacts) };
+    };
+    for (const replacement of [{ sourceDecisionId: 'stale' }, { ownerId: 'someone-else' }, { dependencies: [] }]) {
+      const file = join(project, '.git', 'invalid-receipt.json');
+      writeFileSync(file, json(submit({ ...receipt, ...replacement })));
+      assert.notEqual(invoke('submit', '--run', runId, '--data', file).status, 0);
+    }
+    env.T3CODE_THREAD_ID = 'fixture-receiver';
+    env.CODEX_THREAD_ID = 'fixture-receiver-execution';
+    step('submit', submit(receipt));
+    env.T3CODE_THREAD_ID = 'fixture-independent-supervisor';
+    env.CODEX_THREAD_ID = 'fixture-independent-supervisor-execution';
+    const done = step('review', { nodeId: receiver, actor: 'receipt-supervisor', session: 'receipt-review',
+      isolationEvidence: 'Separate reviewer', outcome: 'approve', rationale: 'Owner and follow-up evidence match the decision.',
+      evidence: supervisorEvidence(source, receiver) });
+    assert.deepEqual(done.ends, [{ nodeId: 'return-to-' + outcome, output: 'return_to_' + outcome }]);
+    assert.deepEqual(JSON.parse(invoke('hook', '--run', runId).stdout).spikeReturn, done.spikeReturn);
+    assert.equal(done.spikeReturn.trackingRef, receipt.trackingRef);
+    assert.deepEqual(JSON.parse(invoke('recover', '--run', runId).stdout).artifacts.spike_return_receipt.value, receipt);
+  }
 
   // Exercise a second, independently authorized run against the same reviewed fixture.
   const operator = mkdtempSync(join(tmpdir(), 'polyforge-test-operator-'));

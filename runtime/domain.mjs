@@ -24,6 +24,7 @@ import {
   checkCompatibilityProof,
   checkModernizeBasis,
   checkSpikeRoute,
+  checkSpikeReturn,
   mergeEvidenceComplete,
   assertCurrentPull,
 } from '../shared/adlc/runtime/technical-workflow.mjs';
@@ -296,6 +297,15 @@ export function validateDomain({
   const creative = isCreative(definition, graph);
   const contractRun = projectContractRun(graph, state, { creative });
   const hasIndependentReview = independentReview(contractRun);
+  if (graph.id === 'implementation' && graph.version === '0.1.12' && ['submit', 'recover'].includes(action)) {
+    const decision = state.decisions?.findLast(d => d.nodeId === 'spike-result');
+    const receiver = 'receive-' + decision?.outcome + '-return';
+    const record = action === 'submit' ? payload.artifacts?.spike_return_receipt : state.artifacts?.spike_return_receipt;
+    if (record || (action === 'recover' && state.completed?.[receiver]))
+      run(() => checkSpikeReturn(record?.value, { runId: state.runId, decisionId: decision?.id,
+        outcome: decision?.outcome, nodeId: action === 'submit' ? node.id : record?.nodeId,
+        actorId: action === 'submit' ? payload.actor : record?.actor }));
+  }
   const readCompleted = (_run, nodeId, kind) => completedArtifact(state, nodeId, kind);
   const snapshot = { runs: Object.assign(Object.create(null), { [contractRun.id]: contractRun }), decisions: [] };
   for (const source of approvalSources) {
@@ -624,7 +634,7 @@ export function validateDomain({
           `${graph.id} requires a technical contract pin`,
         );
       if (['implementation', 'verification', 'code-delivery'].includes(graph.id)) {
-        const initialBaseline = graph.id === 'implementation' && graph.version === '0.1.11' &&
+        const initialBaseline = graph.id === 'implementation' && ['0.1.11', '0.1.12'].includes(graph.version) &&
           state.initialContractBaseline?.source === 'initial-project-baseline';
         validateTechnicalInputs(graph.id, state.inputs ?? {}, { initialBaseline });
         if (initialBaseline && state.mode === 'assisted')

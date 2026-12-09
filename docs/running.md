@@ -18,7 +18,7 @@ To start local implementation from an initial baseline that includes reviewed te
 
 ```sh
 polyforge import-baseline --commit FULL_COMMIT --contract PRC-687256771405 --for implementation > implementation-input.json
-polyforge start --stack adlc --graph implementation --version 0.1.11 --mode manual --inputs implementation-input.json --run implementation-example
+polyforge start --stack adlc --graph implementation --version 0.1.12 --mode manual --inputs implementation-input.json --run implementation-example
 polyforge next --run implementation-example
 ```
 
@@ -27,8 +27,8 @@ The runtime checks the selected contract against the current committed index, an
 For a new signed assisted implementation, the operator must grant the starter the `assisted` mode in the project-bound authority configuration. Use the same verified implementation input. The evidence attestor checks the current pins and the owner's review of the initial baseline and signs the start with claims `{"currentContracts":true,"initialBaselineReviewed":true}`. The signature binds the exact run ID, mode, definition and inputs. The local Git checks still run.
 
 ```sh
-polyforge sign-start --stack adlc --graph implementation --version 0.1.11 --mode assisted --run implementation-example --inputs implementation-input.json --data baseline-claims.json --key observer.pem --key-id observer > start-attestation.json
-polyforge start --stack adlc --graph implementation --version 0.1.11 --mode assisted --run implementation-example --inputs implementation-input.json --attestation start-attestation.json
+polyforge sign-start --stack adlc --graph implementation --version 0.1.12 --mode assisted --run implementation-example --inputs implementation-input.json --data baseline-claims.json --key observer.pem --key-id observer > start-attestation.json
+polyforge start --stack adlc --graph implementation --version 0.1.12 --mode assisted --run implementation-example --inputs implementation-input.json --attestation start-attestation.json
 ```
 
 In assisted mode the CTO reviews the spike plan and the Principal Engineer reviews the resulting report. Each signs the exact candidate from an independent execution using the existing `sign-decision` and `review` commands. The Principal Engineer then routes the reviewed result to ticket planning, engineering follow-up or product follow-up. Decisions reserved for a human still require the authorized human signer. Mode selection happens at start.
@@ -70,6 +70,8 @@ The local operator controls the host, checkout and trust file. Set `POLYFORGE_AU
 For example, an owner can generate an Ed25519 key in a private directory with `openssl genpkey -algorithm Ed25519 -out owner.pem` and export its public part with `openssl pkey -in owner.pem -pubout`. Keep private keys and signing sessions away from agents. The owner must inspect the checkpoint, decision, inputs and evidence in a trusted environment before signing. Never let an untrusted checkout supply the signing executable. Agent keys use kind `agent` and the specific permitted roles. The runtime checks signatures against the selected trust file. Anyone able to replace the executable, trust configuration or stored checkpoints can subvert local checks. Use OS isolation and a trusted supervisor where that boundary matters. Local state cannot authenticate a Paperclip action.
 
 ## Execution loop
+
+For new implementation runs, follow the receiving task when a spike returns to engineering or product. Present the recorded owner, tracking item and resume condition once the receiver's acknowledgement is reviewed. See the [workflow handoff review](workflow-handoffs.md) for the receiving steps and other workflow boundaries.
 
 For an independent supervisor review the coordinator runs `polyforge review-brief --run ID --node NODE`. It returns the pinned candidate references, attempt, checkpoint revision and supervisor role. Give the first-pass reviewer this brief, the requirements and a separate technical extract containing observed results, failures and skips. Supply the exact version and source for each extract. Inspect the extract before dispatch: capture scripts and raw command logs can embed author self-reviews or earlier `next` output. A filename filter alone cannot isolate the review. With an older pinned release the coordinator can extract these same references from its review packet.
 
