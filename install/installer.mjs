@@ -9,7 +9,8 @@ import { isRunId } from '../runtime/run-id.mjs';
 import { hasPaperclipAssignment } from '../runtime/harness-context.mjs';
 import { projectPath, sameProjectPath } from '../runtime/project-path.mjs';
 import { hookConfigPaths, hookConfigWrites, hookLauncher, openCodePlugin, openCodeSource } from './hook-registration.mjs';
-import { readPendingConfirmation, recordConfirmation } from './harness-hook.mjs';
+import { currentConfirmations, readPendingConfirmation, recordConfirmation } from './harness-hook.mjs';
+import { checkedMode, initialRouting, routingFile, savedMode } from './project-routing.mjs';
 
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const relativePath = (root, p) => path.relative(root, p).split(path.sep).join('/');
@@ -60,6 +61,7 @@ function allowedFile(p) {
         '.agents/skills/polyforge/SKILL.md',
         '.agents/polyforge/index.md',
         '.agents/polyforge/project.json',
+        routingFile,
         '.agents/polyforge/stack.lock.json',
         '.polyforge/local/.gitignore',
         hookLauncher,
@@ -108,6 +110,8 @@ function validateState(state, root, scope) {
     assertFile(p);
     if (scope === 'project' && path.relative(root, p).toLowerCase() === 'agents.md')
       throw Error('AGENTS.md ownership must be limited to the marked block');
+    if (scope === 'project' && relativePath(root, p).toLowerCase() === routingFile)
+      throw Error('Project routing must remain project-owned');
     if (!/^[a-f0-9]{64}$/.test(h)) throw Error('Invalid managed hash');
   }
   if (state.nativeHooks !== undefined && (!Array.isArray(state.nativeHooks) ||
@@ -139,7 +143,7 @@ const projectDirectoryNames = [
   'knowledge/contracts',
   '.agents/polyforge/overrides',
 ];
-const skill = `---\nname: polyforge\ndescription: Route software delivery requests through PolyForge, including planning, implementation, PRD orchestration and issue fixes.\n---\n\n# PolyForge\n\nRead .agents/polyforge/stack.lock.json and index.md in the project; if unbound, read ~/.polyforge/global.lock.json and resolve its release under ~/.polyforge/releases/. A project lock takes precedence over the global default; never add unselected stacks. If a Paperclip assignment is present, perform only the assigned node and do not start a duplicate workflow. If the source is unclear, stop.\n\nFor software delivery requests, including plan, implement, execute, orchestrate and fix, read the pinned release docs/automatic-routing.md and route the request before doing delivery work. Follow its steps and the release docs/running.md. A global installation needs an explicit project binding before project workflow commands: run the installed global release's bin/polyforge.mjs init --scope global --bind --project <directory>. For init or update, ask in chat for missing scope, stack and harness choices, then pass explicit flags to the CLI. For init, install, update, doctor and rollback, use the PolyForge CLI in the installed release, as described by the index. Pass user choices as separate arguments, not shell text. For every workflow command run node <release>/bin/polyforge.mjs from the project directory; the dispatcher resolves the run's pinned release. For an upgrade use the CLI from the exact release package supplied by the operator. When next specifies harnessAgentRole, execute the assigned decision or independent review within the harness permissions and submit the actual actor and session. For a personal human proposal, present the outcome and evidence in chat. Wait until the user explicitly accepts or declines the exact proposal after seeing it, then run the corresponding confirm or decline command with its code. Reuse that reply if the same proposal is still pending. For an older pinned run use the updated dispatcher to record the reply. Retry the original submission after acceptance. Ask for clarification if the choice or proposal is ambiguous. Preserve knowledge and existing approvals. Missing credentials or verifiable evidence must stop the affected workflow.\n`;
+const skill = `---\nname: polyforge\ndescription: Route software delivery requests through PolyForge, including planning, implementation, PRD orchestration and issue fixes.\n---\n\n# PolyForge\n\nRead .agents/polyforge/stack.lock.json and index.md in the project; if unbound, read ~/.polyforge/global.lock.json and resolve its release under ~/.polyforge/releases/. A project lock takes precedence over the global default; never add unselected stacks. If a Paperclip assignment is present, perform only the assigned node and do not start a duplicate workflow. If the source is unclear, stop.\n\nFor software delivery requests, including plan, implement, execute, orchestrate and fix, read the pinned release docs/automatic-routing.md and route the request before doing delivery work. Follow its steps and the release docs/running.md. A global installation needs an explicit project binding before project workflow commands: run the installed global release's bin/polyforge.mjs init --scope global --bind --project <directory>. For init or update, ask in chat for missing scope, stack and harness choices, then pass explicit flags to the CLI. For a new project or global binding, inspect init --dry-run. When routing includes a recommendation, show its guidance and ask once for the default mode, then pass --default-mode. Keep an existing project choice. For init, install, update, doctor and rollback, use the PolyForge CLI in the installed release, as described by the index. Pass user choices as separate arguments, not shell text. For every workflow command run node <release>/bin/polyforge.mjs from the project directory; the dispatcher resolves the run's pinned release. For an upgrade use the CLI from the exact release package supplied by the operator. When next specifies harnessAgentRole, execute the assigned decision or independent review within the harness permissions and submit the actual actor and session. For independent review, the coordinator supplies review-brief and separate technical evidence to a fresh reviewer. Keep full checkpoint output, raw mixed logs and author self-review out of the first pass. After a fresh review, verify the candidate and attempt and arrange submission of the new review under its actual authority. Report the resulting proposal code and outcome. Use confirmations to present pending personal proposals together with each code, outcome and evidence. Record only the specific choices the user makes. For a personal human proposal, present the outcome and evidence in chat. Wait until the user explicitly accepts or declines the exact proposal after seeing it, then run the corresponding confirm or decline command with its code. Reuse that reply if the same proposal is still pending. For an older pinned run use the updated dispatcher to record the reply. Retry the original submission after acceptance. Ask for clarification if the choice or proposal is ambiguous. Preserve knowledge and existing approvals. Missing credentials or verifiable evidence must stop the affected workflow.\n`;
 const markerStart = '<!-- polyforge:start -->',
   markerEnd = '<!-- polyforge:end -->';
 const legacyAgentInstruction = 'For PolyForge workflows read `.agents/polyforge/index.md` and the `polyforge` skill. Paperclip assignments execute only their assigned node; do not start a duplicate workflow.';
@@ -460,7 +464,7 @@ function checkManaged(old, root) {
   }
 }
 function usage() {
-  return `Usage: polyforge init|install --scope project|global --stacks adlc,adlc-creative [--harnesses codex,claude,opencode,copilot,gemini] [--project PATH] [--bind] [--hooks]\n       polyforge update --scope project|global [--check|--dry-run|--rollback] [--project PATH] [--hooks|--no-hooks]\n       polyforge doctor|recover --scope project|global [--project PATH]\n       polyforge import-baseline --commit COMMIT [--contract ID] [--for implementation] [--root PATH] [--project PATH]\n       polyforge confirm|decline <code> [--project PATH]\nProject installs can enable native lifecycle hooks. Global installs require at least one harness.\n`;
+  return `Usage: polyforge init|install --scope project|global --stacks adlc,adlc-creative [--harnesses codex,claude,opencode,copilot,gemini] [--project PATH] [--bind] [--hooks] [--default-mode manual|assisted|autonomous]\n       polyforge update --scope project|global [--check|--dry-run|--rollback] [--project PATH] [--hooks|--no-hooks]\n       polyforge doctor|recover --scope project|global [--project PATH]\n       polyforge import-baseline --commit COMMIT [--contract ID] [--for implementation] [--root PATH] [--project PATH]\n       polyforge confirmations [--project PATH]\n       polyforge confirm|decline <code> [--project PATH]\nProject installs can enable native lifecycle hooks. Global installs require at least one harness.\n`;
 }
 function planProjectBinding(project, home, stacks, bundle) {
   const previousContext = context;
@@ -601,6 +605,21 @@ function recordPersonalReply([verdict, code, ...args]) {
   console.log(`Recorded ${verdict} for ${pending.runId}. Retry the same review or decision.`);
 }
 
+function showConfirmationRoutes(project, hook) {
+  if (hook.action !== 'inspect' || !hook.routes?.some(route => ['review', 'wait-human'].includes(route.action))) return hook;
+  const warnings = [];
+  const current = currentConfirmations(project, hook.runId, warning => warnings.push(warning));
+  if (warnings.length) hook.confirmationWarnings = warnings;
+  for (const route of hook.routes) {
+    if (!['review', 'wait-human'].includes(route.action)) continue;
+    const proposals = current.filter(item => item.revision === hook.revision && item.proposal.nodeId === route.nodeId);
+    if (!proposals.length) continue;
+    route.action = proposals.some(item => item.status === 'confirmed') ? 'retry-submission' : 'wait-human';
+    route.confirmations = proposals.map(({ code, status, proposal }) => ({ code, outcome: proposal.outcome, status }));
+  }
+  return hook;
+}
+
 function legacyConfirmationCodes(project, installation) {
   const recorded = installation?.legacyConfirmationCodes ?? [];
   if (!project || !installation || installation.projectConfirmationReceipts) return recorded;
@@ -619,6 +638,13 @@ function legacyConfirmationCodes(project, installation) {
 
 export async function main(args) {
   if (['confirm', 'decline'].includes(args[0])) return recordPersonalReply(args);
+  if (args[0] === 'confirmations') {
+    if (args.length !== 1 && !(args.length === 3 && args[1] === '--project' && args[2]))
+      throw Error('Usage: polyforge confirmations [--project DIR]');
+    if (hasPaperclipAssignment()) throw Error('Continue in the assigned Paperclip task.');
+    console.log(json(currentConfirmations(resolveProject(args[2]))));
+    return;
+  }
   if (args[0] === 'hook' && hasPaperclipAssignment()) {
     console.log(json({ action: 'host', dispatch: false }));
     return;
@@ -628,6 +654,7 @@ export async function main(args) {
     return;
   }
   const runtimeCommands = [
+    'review-brief',
     'import-baseline',
     'sign-start',
     'start',
@@ -701,6 +728,12 @@ export async function main(args) {
       }
     }
     verifyRelease(root, hashes);
+    if (['start', 'sign-start'].includes(command) && !args.includes('--mode')) {
+      const file = path.join(project, routingFile);
+      noSymlinkParents(file, true);
+      const mode = savedMode(file);
+      if (mode) args = [...args, '--mode', mode];
+    }
     const entry = command === 'handoff' ? 'handoff.mjs' : 'cli.mjs';
     const forwarded = command === 'handoff' ? args.slice(1) : [...args];
     for (let j = 0; j < forwarded.length - 1; j++) {
@@ -711,9 +744,12 @@ export async function main(args) {
     if (!forwarded.includes('--project') && runtimeProject !== project) forwarded.push('--project', runtimeProject);
     const result = spawnSync(process.execPath, [path.join(root, 'runtime', entry), ...forwarded], {
       cwd: project,
-      stdio: 'inherit',
+      stdio: command === 'hook' ? ['inherit', 'pipe', 'inherit'] : 'inherit',
+      encoding: 'utf8',
     });
     if (result.error) throw result.error;
+    if (command === 'hook' && result.status === 0)
+      console.log(json(showConfirmationRoutes(project, JSON.parse(result.stdout))));
     process.exitCode = result.status ?? 1;
     return;
   }
@@ -724,6 +760,11 @@ export async function main(args) {
   }
   if (!['init', 'install', 'update', 'doctor', 'recover'].includes(command))
     throw Error(`Unknown command ${command}\n${usage()}`);
+  if (out['default-mode']) {
+    if (!['init', 'install'].includes(command) || (out.scope === 'global' && !out.bind))
+      throw Error('--default-mode is for initial project setup or a new global binding');
+    checkedMode(out['default-mode']);
+  }
   if (['init', 'install'].includes(command) && out.scope === 'global' && out.bind && !out.stacks) {
     const globalLock = path.join(os.homedir(), '.polyforge', 'global.lock.json');
     noSymlinkParents(globalLock, true);
@@ -742,6 +783,7 @@ export async function main(args) {
     interactive = true;
   }
   if (out.bind && out.scope !== 'global') throw Error('--bind requires --scope global');
+  if (out['default-mode'] && out.scope === 'global' && !out.bind) throw Error('--default-mode requires a project');
   if (!['project', 'global'].includes(out.scope))
     throw Error(`Specify --scope project or --scope global.\n${usage()}`);
   if ((out.hooks || out['no-hooks']) && out.scope !== 'project') throw Error('Native hooks require --scope project');
@@ -898,7 +940,22 @@ export async function main(args) {
     retains: 'Knowledge, active runs, old releases and user files',
     discovery: 'Entries written; client discovery not verified',
   };
+  let routingWrite;
   const binding = out.bind ? planProjectBinding(project, home, stacks, b) : null;
+  if (project && ['install', 'init'].includes(command)) {
+    const file = path.join(project, routingFile);
+    if (!old || binding) {
+      noSymlinkParents(file, true);
+      const { write, ...routing } = await initialRouting(project, stacks, out['default-mode'], out.check || out['dry-run']);
+      plan.routing = routing;
+      if (binding && write) binding.files.push(write);
+      else routingWrite = write;
+    } else if (out['default-mode']) {
+      noSymlinkParents(file, true);
+      if (savedMode(file) !== out['default-mode'])
+        throw Error('Project already initialized. Edit routing.json to change the default for new runs.');
+    }
+  }
   if (out.check || out['dry-run']) {
     console.log(json(plan));
     return;
@@ -931,7 +988,7 @@ export async function main(args) {
   }
   release(base, b);
   const managed = out.scope === 'global' ? { ...(old?.managed || {}) } : {},
-    writes = [],
+    writes = routingWrite ? [routingWrite] : [],
     links = [];
   const linkMode = out['link-mode'] || old?.linkMode || 'symlink';
   if (!['symlink', 'copy'].includes(linkMode)) throw Error('Use --link-mode symlink or copy');

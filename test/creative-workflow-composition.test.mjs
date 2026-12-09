@@ -15,7 +15,7 @@ const sample = {
 };
 
 test('Creative exposes its versioned composition contract', async () => {
-  assert.equal(pack.version, '1.0.0');
+  assert.equal(pack.version, '1.0.1');
   assert.deepEqual(compatibilityIssues(pack), []);
   const { ['workflow-composition']: _cap, ...withoutComposition } = CORE_RUNTIME.capabilities;
   assert.match(compatibilityIssues(pack, null, { runtime: { ...CORE_RUNTIME, capabilities: withoutComposition } }).join(' '), /workflow-composition/);

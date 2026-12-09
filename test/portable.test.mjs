@@ -51,7 +51,7 @@ test('optional memory queries use the connected project and fall back for uncove
 });
 
 test('both projections match the reviewed definitions without importing Core', () => {
-  assert.deepEqual(packs.map(p => [p.id,p.version]), [['adlc','1.0.0'],['creative-team','1.0.0']]);
+  assert.deepEqual(packs.map(p => [p.id,p.version]), [['adlc','1.0.2'],['creative-team','1.0.1']]);
   verify(JSON.parse(JSON.stringify(packs)),files,approved);
   assert.match(files.get(path), /Stop|stop/);
   assert.match(files.get(path), /On "hold" → \*\*admission-held/);
@@ -150,4 +150,26 @@ test('D3 prefers vendors, checks canonical identities, and preserves separate ac
   assert.equal(selectReviewTeam([[models[0],{...models[1],agentId:'0'}]],()=>true),null);
   assert.equal(independentModels([models[0],{...models[0],model:'alias',effort:'high'}]),false);
   assert.equal(independentModels([models[0],{...models[1],identity:undefined}]),false);
+});
+test('every shipped graph reaches its handoff terminals and routes each decision outcome', () => {
+  for (const pack of packs) for (const graph of pack.graphs) {
+    const tag = pack.id + '/' + graph.id + '@' + graph.version;
+    const reached = new Set([graph.start]);
+    for (const id of reached) {
+      const node = graph.nodes.find(n => n.id === id);
+      const edges = graph.edges.filter(edge => edge.from === id);
+      if (node.type === 'end') {
+        assert.ok(node.output, tag + '/' + id);
+        assert.equal(edges.length, 0, tag + '/' + id);
+      }
+      for (const edge of edges) reached.add(edge.to);
+      if (node.reworkTarget) reached.add(node.reworkTarget);
+      for (const outcome of node.outcomes ?? []) {
+        const routed = edges.some(edge => edge.when === undefined || [edge.when].flat().includes(outcome));
+        const rework = node.reworkTarget && outcome === (node.reworkOutcome ?? 'rework');
+        assert.ok(routed || rework || outcome === 'human', tag + '/' + id + '/' + outcome);
+      }
+    }
+    assert.deepEqual([...reached].sort(), graph.nodes.map(node => node.id).sort(), tag);
+  }
 });

@@ -8,7 +8,7 @@ import { graphs } from '../../graphs/catalog.mjs';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..','..');
 import { skillCatalog } from '../../skills/catalog.mjs';
 test('all proposal roles have five role docs and valid reporting parents',async()=>{
- assert.equal(roleCatalog.length,14); const ids=new Set(roleCatalog.map(r=>r.id));
+ assert.equal(roleCatalog.length,15); const ids=new Set(roleCatalog.map(r=>r.id));
  for(const r of roleCatalog){assert.ok(r.name&&r.supervisor);assert.ok(r.reportsToRole===null||ids.has(r.reportsToRole));for(const f of ['soul','role','goal','instruction','decision_model']) assert.ok((await readFile(join(root,'roles',r.id,`${f}.md`),'utf8')).length>30);}
 });
 test('the role catalog lists the decisions declared in each role document', async () => {

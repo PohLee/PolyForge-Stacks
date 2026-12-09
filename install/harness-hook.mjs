@@ -114,12 +114,13 @@ function context() {
   const warning = skippedWarning(scan.skipped);
   if (timedOut) return warning + timeoutHint;
   if (!runs.length) return warning.trimEnd();
-  if (runs.length > 1) return warning + 'Multiple local PolyForge runs are active. Select a run explicitly before dispatch.';
-  const [{ runId, action, revision, routes = [], ends }] = runs;
+  if (runs.length > 1) return warning + 'Multiple local PolyForge runs are active. Use polyforge confirmations to inspect pending personal proposals. Select a run explicitly before dispatch.';
+  const [{ runId, action, revision, routes = [], ends, spikeReturn, reviewHandoff, confirmationWarnings }] = runs;
   const hint = `PolyForge route: ${action}. Local run ${runId}. ` +
     `Use the run only for work the user authorized. Refresh with polyforge hook --run ${runId} ` +
     `and read polyforge next --run ${runId} before dispatch.`;
-  const summary = { runId, revision, routes, ends };
+  const summary = { runId, revision, routes, ends, ...(spikeReturn && { spikeReturn }), ...(reviewHandoff && { reviewHandoff }) };
+  if (confirmationWarnings?.length) summary.confirmationWarnings = confirmationWarnings;
   if (routes.length && routes.every((route) => route.action === 'dispatch')) {
     let next;
     try {
@@ -137,23 +138,73 @@ function context() {
 const harness = process.argv[2];
 
 // This module also runs as a standalone project hook. Keep its dependencies built in.
-export function readPendingConfirmation(project, code) {
+function lookupConfirmation(project, code, { listing = false, runId = process.env.POLYFORGE_RUN_ID } = {}) {
   if (!/^[0-9a-f]{20}$/.test(code)) throw new Error('Invalid confirmation code');
   const bytes = readRun(path.join(project, '.polyforge/local/confirmations', code + '.pending'));
   if (bytes === null) return null;
   const proposal = JSON.parse(bytes);
   const digest = createHash('sha256').update(bytes).digest('hex');
   if (digest.slice(0, 20) !== code || typeof proposal.runId !== 'string' ||
-      !runPattern.test(proposal.runId) || path.relative(project, proposal.project) !== '' ||
-      (process.env.POLYFORGE_RUN_ID && process.env.POLYFORGE_RUN_ID !== proposal.runId))
+      !runPattern.test(proposal.runId) || path.relative(project, proposal.project) !== '')
     throw new Error('Confirmation does not match this project or run');
+  if (runId && runId !== proposal.runId) {
+    if (listing) return null;
+    throw new Error('Confirmation does not match this project or run');
+  }
   const state = JSON.parse(readRun(path.join(project, '.polyforge/local/runs', proposal.runId + '.json')));
   const message = JSON.parse(proposal.message);
   if (!state || state.approvalMode !== 'harness' || state.handoff || state.runId !== proposal.runId ||
       state.project !== proposal.project ||
-      createHash('sha256').update(JSON.stringify(state)).digest('hex') !== message.checkpoint)
+      createHash('sha256').update(JSON.stringify(state)).digest('hex') !== message.checkpoint) {
+    if (listing) return null;
     throw new Error('Proposal is stale. Request the current review or decision.');
-  return { digest, state, runId: proposal.runId };
+  }
+  return { digest, state, runId: proposal.runId, message };
+}
+
+export function readPendingConfirmation(project, code) {
+  return lookupConfirmation(project, code);
+}
+
+// Only fixed receipt diagnostics are safe to include in harness context. Parser and
+// filesystem errors can contain proposal contents or local paths.
+class ConfirmationReceiptError extends Error {}
+
+export function currentConfirmations(project, runId = process.env.POLYFORGE_RUN_ID, onReceiptWarning) {
+  if (process.env.POLYFORGE_RUN_ID && process.env.POLYFORGE_RUN_ID !== runId) return [];
+  let names;
+  try {
+    names = readdirSync(path.join(project, '.polyforge/local/confirmations'));
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
+  const results = [];
+  for (const name of names.sort()) {
+    if (!/^[0-9a-f]{20}\.pending$/.test(name)) continue;
+    const code = name.slice(0, 20);
+    let pending;
+    try {
+      pending = lookupConfirmation(project, code, { listing: true, runId });
+      if (!pending) continue;
+      const verdict = readConfirmation(pending.state, pending.digest);
+      if (verdict === 'decline') continue;
+      if (verdict !== null && verdict !== 'confirm') throw new ConfirmationReceiptError('Invalid confirmation receipt. Run recover, then request a fresh proposal.');
+      results.push({ runId: pending.runId, revision: pending.state.revision, code,
+        status: verdict === 'confirm' ? 'confirmed' : 'awaiting-confirmation', proposal: pending.message });
+    } catch (error) {
+      if (!pending) {
+        console.error('PolyForge skipped unreadable or invalid confirmation ' + code + '.');
+        continue;
+      }
+      const reason = error instanceof ConfirmationReceiptError ? error.message
+        : 'Could not read the confirmation receipt. Check the receipt store and its read permissions.';
+      const warning = 'PolyForge skipped confirmation ' + code + ' for run ' + pending.runId + '. ' + reason;
+      console.error(warning);
+      onReceiptWarning?.(warning);
+    }
+  }
+  return results;
 }
 
 // The checkpoint selects the store understood by its pinned runtime.
@@ -161,7 +212,7 @@ const legacyReceiptDirectory = () => path.join(userInfo().homedir, '.polyforge/c
 
 export function confirmationReceiptDirectory(state) {
   if (state.confirmationStore === 'project') return path.join(state.project, '.polyforge/local/confirmations/receipts');
-  if (state.confirmationStore !== undefined) throw new Error('Unknown confirmation receipt store');
+  if (state.confirmationStore !== undefined) throw new ConfirmationReceiptError('Unknown confirmation receipt store');
   return legacyReceiptDirectory();
 }
 
@@ -180,14 +231,14 @@ export function readConfirmation(state, digest, { recorded = false } = {}) {
     if (!isPermissionError(error)) throw error;
     const lock = JSON.parse(readRun(path.join(state.project, '.agents/polyforge/stack.lock.json')));
     if (lock?.harnessConfirmations && !lock.projectConfirmationReceipts)
-      throw new Error('The active legacy hook uses the home confirmation store. Grant read access to check this proposal.');
+      throw new ConfirmationReceiptError('The active legacy hook uses the home confirmation store. Grant read access to check this proposal.');
     const code = digest.slice(0, 20);
     if ((!recorded || current === null) && lock?.legacyConfirmationCodes?.includes(code))
-      throw new Error('This proposal may have a legacy receipt. Grant read access to the home confirmation store.');
+      throw new ConfirmationReceiptError('This proposal may have a legacy receipt. Grant read access to the home confirmation store.');
     return current;
   }
   if (current !== null && legacy !== null && current !== legacy)
-    throw new Error('Conflicting confirmation receipts. Run recover, then request a fresh proposal before proceeding.');
+    throw new ConfirmationReceiptError('Conflicting confirmation receipts. Run recover, then request a fresh proposal before proceeding.');
   return current ?? legacy;
 }
 

@@ -260,7 +260,7 @@ Keep private keys away from agents. Inspect checkpoints, inputs, and evidence be
 
 ### 2. Run Workflows from Your Coding Harness
 
-After project installation, the project instruction routes software delivery tasks through the PolyForge skill when the harness loads and follows `AGENTS.md`. You can also invoke `$polyforge` (Codex) or `/polyforge` (supported command-oriented harnesses), for example `plan a password reset feature`, `implement PRD 42`, `orchestrate the remaining PRD`, or `fix GitHub issue 123`. The agent checks existing work, chooses an installed workflow and starts it when its inputs and authority are available. See [automatic routing](docs/automatic-routing.md) for routing and blockers. The local default is `manual`; to change it, create `.agents/polyforge/routing.json` with `{"defaultMode":"assisted"}` or `{"defaultMode":"autonomous"}` and grant that mode in the local authority file. An explicit user-selected mode takes precedence. This is agent-driven and depends on harness instruction discovery; use `--hooks` to enable native hooks on an existing project.
+After project installation, the project instruction routes software delivery tasks through the PolyForge skill when the harness loads and follows `AGENTS.md`. You can also invoke `$polyforge` (Codex) or `/polyforge` (supported command-oriented harnesses), for example `plan a password reset feature`, `implement PRD 42`, `orchestrate the remaining PRD`, or `fix GitHub issue 123`. The agent checks existing work, chooses an installed workflow and starts it when its inputs and authority are available. See [automatic routing](docs/automatic-routing.md) for routing and blockers. Choose the default for new runs during project initialization, or pass `--default-mode` in a script. The installer recommends assisted mode when the project has the corresponding signing configuration and records the choice in `.agents/polyforge/routing.json`. Older projects without that file use manual routing. An explicit user-selected mode takes precedence. This is agent-driven and depends on harness instruction discovery; use `--hooks` to enable native hooks on an existing project.
 1. Open the initialized repository in your harness and invoke `/polyforge` (Claude Code, OpenCode, Gemini CLI) or `$polyforge` (Codex).
 2. Read `.agents/polyforge/index.md` and the selected stack guide (`dist/portable/<stack>/README.md` inside the pinned release).
 3. Assign a generic agent or sub-agent to each authorized step using the virtual role instruction and method files returned by the dispatcher.
@@ -326,6 +326,7 @@ polyforge status --run example
 | `sign-decision` | Sign a gate decision or supervisor review payload with an operator key |
 | `child-start` / `child-collect` | Launch and collect pinned child workflows for composed graphs |
 | `hook --run <id>` | Return a read-only lifecycle instruction (`inspect`, `held`, etc.) without dispatching work |
+| `review-brief --run <id> --node <id>` | Return candidate references for a fresh independent review |
 | `recover --run <id>` | Re-verify recorded approvals, role authority, and pinned definitions after an interruption |
 
 See [execution and operator setup](docs/running.md), [portable domain checks](docs/domain.md), and executable payload fixtures in [test/journeys.test.mjs](test/journeys.test.mjs).

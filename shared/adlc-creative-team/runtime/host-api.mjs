@@ -7,9 +7,10 @@ import { compositionGraphs } from '../graphs/composition-catalog.mjs';
 import { inspectLogoSvg } from '../adapters/brand-tools/svg.mjs';
 import { buildBrandContextSnapshot } from '../adapters/brand-tools/context.mjs';
 import { renderGalleryHtml, validateConceptSet, validateSelection, validateStaticImage } from '../adapters/concept-gallery/index.mjs';
+import { checkReviewHandoff } from '../contracts/review-handoff.mjs';
 import { assertCreativeArtifact, assertMinorEvaluation, validateCreativeArtifact } from '../contracts/validate.mjs';
 import { assertAssuranceConsistency, assertAssuranceStartRefs, sameAssuranceRefs } from '../contracts/assurance.mjs';
-import { validateContractPins } from '../contracts/contract-pins.mjs';
+import { requiresVisualContractPins, validateContractPins } from '../contracts/contract-pins.mjs';
 import { acceptanceReview, createArtifactLineage } from './artifact-lineage.mjs';
 import { packVersion } from '../version.mjs';
 import { currentAttemptPayload } from './current-candidate.mjs';
@@ -30,7 +31,6 @@ const assuranceSourceReviewers = run => ({
   behavior: run.nodeStates['behavior-review']?.attempts?.at(-1)?.actor?.executionId,
 });
 const automatedVisual = graph => graph.id === designPublication.graphId && designPublication.versions.includes(graph.version);
-const pinnedVisual = graph => graph.id === designPublication.graphId && !['0.1.0', '0.1.1'].includes(graph.version);
 
 function automationMode(mode, project = {}) {
   const normalize = value => value === 'full-auto' ? 'autonomous' : value;
@@ -148,7 +148,7 @@ function checkAdoptionAuthority(actor) {
 }
 
 function checkDesignPublication(run, request, decisions) {
-  if (pinnedVisual(run.graph) && stableJson(request.contract_pins) !== stableJson(run.input.contract_pins)) {
+  if (requiresVisualContractPins(run.graph) && stableJson(request.contract_pins) !== stableJson(run.input.contract_pins)) {
     throw new Error('Design publication contract_pins must match the run input exactly');
   }
   const lineage = createArtifactLineage(run);
@@ -555,7 +555,7 @@ export function createCreativeHostApi({engine,artifactRootForRun,hasImageProvide
   async function validateArtifact(run,artifact,payload,actor) {
         if(!payload) throw new Error(`Payload required for ${artifact.kind}`);
         if(payload.id!==artifact.id||payload.version!==artifact.version) throw new Error(`Artifact envelope identity differs from ${artifact.kind} payload`);
-        assertCreativeArtifact(/^concept_image_\d\d$/.test(artifact.kind)?'concept_candidate':artifact.kind,payload,{ requireContractPins: pinnedVisual(run.graph) });
+        assertCreativeArtifact(/^concept_image_\d\d$/.test(artifact.kind)?'concept_candidate':artifact.kind,payload,{ requireContractPins: requiresVisualContractPins(run.graph) });
         if(['visual_review_findings','behavior_review_findings','design_review'].includes(artifact.kind)) await verifyAssuranceCoverageRefs(run,[payload],actor);
         if(/^concept_image_\d\d$/.test(artifact.kind)) await verifyImage(run,artifact.kind,payload);
         if(artifact.kind==='concept_set') {
@@ -599,6 +599,7 @@ export function createCreativeHostApi({engine,artifactRootForRun,hasImageProvide
   async function validateNodePayloads(run,node,actor,artifacts,payloads) {
       const nodeId=node.id;
       const enrichedPayloads={...payloads};
+      if (payloads.review_handoff_receipt) checkReviewHandoff(run, nodeId, payloads.review_handoff_receipt, actor.id);
       if(node.independentOf?.length&&!actor.executionId) throw new Error('Independent review requires a trusted execution identity');
       for(const artifact of artifacts) {
         const payload=enrichedPayloads[artifact.kind];
@@ -696,7 +697,7 @@ export function createCreativeHostApi({engine,artifactRootForRun,hasImageProvide
 
   async function validateStartInput(run,{actor=null,enrich=false}={}) {
     const input=run.input??{},graphId=run.graph?.id;
-    if (pinnedVisual(run.graph) && validateContractPins(input.contract_pins).filter(pin => pin.section === 'product').length !== 1) {
+    if (requiresVisualContractPins(run.graph) && validateContractPins(input.contract_pins).filter(pin => pin.section === 'product').length !== 1) {
       throw new Error('G3 requires exactly one product contract pin');
     }
     if(input.creative_brief) assertCreativeArtifact('creative_brief',input.creative_brief);
@@ -845,7 +846,8 @@ export function createCreativeHostApi({engine,artifactRootForRun,hasImageProvide
           }
           if(!payload) continue;
           try {
-            assertCreativeArtifact(/^concept_image_\d\d$/.test(kind)?'concept_candidate':kind,payload,{ requireContractPins: pinnedVisual(run.graph) });
+            assertCreativeArtifact(/^concept_image_\d\d$/.test(kind)?'concept_candidate':kind,payload,{ requireContractPins: requiresVisualContractPins(run.graph) });
+            if (kind === 'review_handoff_receipt') checkReviewHandoff(run, node.id, payload, attempt.actor.id);
             if (current && state.output?.creativeArtifacts?.[kind]) validatedSubjectRefs.push({id:refId(payload),version:payload.version,kind});
           } catch(error) { addIssue('artifact-schema-invalid',`nodeStates.${node.id}.attempts.current.output.creativeArtifacts.${kind}`,String(error.message??error),'Repair the payload and submit a new artifact version.'); }
           const publication = publicationGate(run, kind);

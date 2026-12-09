@@ -18,11 +18,20 @@ To start local implementation from an initial baseline that includes reviewed te
 
 ```sh
 polyforge import-baseline --commit FULL_COMMIT --contract PRC-687256771405 --for implementation > implementation-input.json
-polyforge start --stack adlc --graph implementation --version 0.1.11 --mode manual --inputs implementation-input.json --run implementation-example
+polyforge start --stack adlc --graph implementation --version 0.1.12 --mode manual --inputs implementation-input.json --run implementation-example
 polyforge next --run implementation-example
 ```
 
 The runtime checks the selected contract against the current committed index, ancestry, lock and checkout before dispatch and when continuing the run. Follow the local instructions returned by `next` for ticket assignment and independent review. Keep changes to the reviewed contract in a separate revision and start from the applicable formal publication when it supersedes the baseline. Formal publication, hosted implementation, PR verification and delivery retain their authorized receipt and attestation requirements.
+
+For a new signed assisted implementation, the operator must grant the starter the `assisted` mode in the project-bound authority configuration. Use the same verified implementation input. The evidence attestor checks the current pins and the owner's review of the initial baseline and signs the start with claims `{"currentContracts":true,"initialBaselineReviewed":true}`. The signature binds the exact run ID, mode, definition and inputs. The local Git checks still run.
+
+```sh
+polyforge sign-start --stack adlc --graph implementation --version 0.1.12 --mode assisted --run implementation-example --inputs implementation-input.json --data baseline-claims.json --key observer.pem --key-id observer > start-attestation.json
+polyforge start --stack adlc --graph implementation --version 0.1.12 --mode assisted --run implementation-example --inputs implementation-input.json --attestation start-attestation.json
+```
+
+In assisted mode the CTO reviews the spike plan and the Principal Engineer reviews the resulting report. Each signs the exact candidate from an independent execution using the existing `sign-decision` and `review` commands. The Principal Engineer then routes the reviewed result to ticket planning, engineering follow-up or product follow-up. Decisions reserved for a human still require the authorized human signer. Product spike returns need a CPO agent signer in signed assisted mode. In every mode the assigned supervisor can accept a handoff receipt and close the source run. This acknowledges ownership of the follow-up item. A new experiment or change of scope requires separate authorization. Mode selection happens at start.
 
 ## Personal harness confirmation
 
@@ -31,6 +40,10 @@ For a single-user manual run, leave `POLYFORGE_AUTHORITY` unset. The local opera
 When `next` reports `harnessAgentRole`, perform the decision as the node's assigned role, or the review as its supervisor role. Supply the actual execution's `actor` and `session` and omit `authority`. The runtime records the reported identity, assigned role and checkpoint. Independent reviews require a separate actor, session and evidence. When both calls carry a Codex or T3 thread identity, the runtime also rejects a review from the author's thread. Personal mode trusts the harness to report the execution accurately. All tool calls use the harness's existing file, network and approval settings.
 
 When the response says `awaiting-confirmation`, show the run, revision, outcome and evidence. The user can accept or decline in ordinary chat after seeing the specific proposal and its evidence. Reuse that explicit reply if the same proposal is still pending. If several proposals or revisions could match, clarify which one the user means.
+
+Run `polyforge confirmations` to collect the exact outstanding proposals across local runs, including runs pinned to earlier releases. Each entry includes the proposal code, run, revision, evidence and outcome. Present related proposals together. A single reply can identify several displayed proposals and the choice for each. Record each choice by its own code. A later revision or new report needs its own decision. Declined or stale proposals drop out of the list. A confirmed proposal stays visible until its checkpoint changes.
+
+When `polyforge hook --run ID` shows `wait-human` with confirmation codes, the proposal is ready for the owner. When it shows `retry-submission`, retry the original review or decision matching a confirmed code. Use the saved submission and preserve its reviewer identity and evidence. The list and hook are read-only.
 
 The harness records that choice by executing the matching `terminal.confirm` or `terminal.decline` argument list from `terminal.directory`. These commands work non-interactively. A native prompt hook can also record a reply that includes the proposal code. Repeating the same verdict is idempotent while the proposal is current. After acceptance, retry the original submission. A decline ends that proposal. Changed inputs or checkpoints require a fresh choice.
 
@@ -57,6 +70,14 @@ The local operator controls the host, checkout and trust file. Set `POLYFORGE_AU
 For example, an owner can generate an Ed25519 key in a private directory with `openssl genpkey -algorithm Ed25519 -out owner.pem` and export its public part with `openssl pkey -in owner.pem -pubout`. Keep private keys and signing sessions away from agents. The owner must inspect the checkpoint, decision, inputs and evidence in a trusted environment before signing. Never let an untrusted checkout supply the signing executable. Agent keys use kind `agent` and the specific permitted roles. The runtime checks signatures against the selected trust file. Anyone able to replace the executable, trust configuration or stored checkpoints can subvert local checks. Use OS isolation and a trusted supervisor where that boundary matters. Local state cannot authenticate a Paperclip action.
 
 ## Execution loop
+
+For new implementation runs, follow the receiving task when a spike returns to engineering or product. Present the recorded owner, tracking item and resume condition once the receiver's acknowledgement is reviewed. See the [workflow handoff review](workflow-handoffs.md) for the receiving steps and other workflow boundaries.
+
+For an independent supervisor review the coordinator runs `polyforge review-brief --run ID --node NODE`. It returns the pinned candidate references, attempt, checkpoint revision and supervisor role. Give the first-pass reviewer this brief, the requirements and a separate technical extract containing observed results, failures and skips. Supply the exact version and source for each extract. Inspect the extract before dispatch: capture scripts and raw command logs can embed author self-reviews or earlier `next` output. A filename filter alone cannot isolate the review. With an older pinned release the coordinator can extract these same references from its review packet.
+
+The reviewer saves initial findings and a proposed disposition in a fresh session before opening author guidance, self-review or a complete checkpoint. If the extract is missing, request it. If the reviewer saw the author's assessment too early, record the incident and assign a fresh reviewer to the same pending candidate. A sequencing error alone calls for a fresh review of the evidence. Reserve task rework for a defect in the candidate. Separate an observed prerequisite stop from a successful experiment.
+
+Close the handoff after the reviewer writes the final report. The coordinator checks that the revision, attempt and candidate references still match, and arranges submission of the exact new review via `polyforge review` under the applicable authority. In personal manual mode, present the new proposal code, evidence and outcome to the owner. A saved report is advisory until it is submitted. If an earlier proposal for the same checkpoint is still pending, identify which code belongs to each recommendation. The owner can then choose the intended one. Signing, confirming or retrying the old proposal would apply its original outcome.
 
 1. Follow [automatic routing](automatic-routing.md) to identify the source, existing work, graph and mode. Stay in an existing Paperclip assignment or matching active run. Resolve project overrides only when they preserve the pinned rules.
 2. Read the selected installed workflow's inputs, stop conditions and required capabilities. Ask for missing information. Never fabricate approvals or evidence.
