@@ -297,7 +297,7 @@ async function readyG3(project, systemScope = 'out-of-system', options = {}) {
     state.audit.push({ kind: 'contract.merged', projectId: 'project', ...contract_pins[0], mergeCommitSha: contract_pins[0].commit });
     await engine.store.write(state, state.revision);
     run = await api.startRun({ ...start, input: { ...start.input, contract_pins } });
-    assert.equal(run.graph.version, '0.1.3');
+    assert.equal(run.graph.version, '0.1.4');
   } else {
     run = await api.startRun({ ...start, graphVersion: '0.1.1' });
   }
@@ -307,6 +307,81 @@ async function readyG3(project, systemScope = 'out-of-system', options = {}) {
   });
   return { api, engine, runId: run.id, nodeId: 'g3', manifest, audit };
 }
+
+test('changed G3 behavior stays open until the project PM acknowledges the routed audit', async () => {
+  const { api, engine, runId, nodeId, audit } = await readyG3({ automationMode: 'manual' }, 'in-system',
+    { useDefault: true, auditChanged: true });
+  const routed = await api.decideNode({ runId, nodeId, actor: owner, outcome: 'return-to-g2', reason: 'The BDD needs revision' });
+  const [receiver] = await engine.getReadyNodes(runId);
+  assert.equal(receiver.role, 'product-manager');
+  assert.equal(receiver.id, 'receive-g2-return');
+  const pm = { kind: 'agent', roles: [receiver.role], id: 'project-pm', executionId: 'product-seat' };
+  const receipt = { id: 'g2-item', version: '1', sourceRunId: runId, sourceDecisionId: routed.decision.id,
+    sourceRevision: audit.version, ownerId: pm.id, trackingRef: 'product/42', nextAction: 'Revise BDD-25',
+    resumeWhen: 'G2 approves the updated behavior', evidenceRefs: ['BDD-25', 'audit/1'] };
+  const submit = (changes = {}, actor = pm) => api.submitNode({ runId, nodeId: receiver.id, actor,
+    artifacts: [{ kind: 'review_handoff_receipt', id: receipt.id, version: receipt.version }],
+    payloads: { review_handoff_receipt: { ...receipt, ...changes } } });
+  await assert.rejects(submit({ sourceDecisionId: 'obsolete' }), /current decision/);
+  await assert.rejects(submit({ sourceRevision: 'obsolete' }), /current decision/);
+  await assert.rejects(submit({ ownerId: 'another-owner' }), /assigned receiving task/);
+  await assert.rejects(submit({ trackingRef: '' }), /tracking item/);
+  await submit();
+  const [end] = await engine.getReadyNodes(runId);
+  assert.equal(end.output, 'return_to_g2');
+  await api.submitNode({ runId, nodeId: end.id, actor: owner });
+  const done = await engine.getRun(runId);
+  assert.deepEqual(done.nodeStates[receiver.id].output.creativeArtifacts.review_handoff_receipt, receipt);
+});
+
+test('a routed engineering escalation requires a CTO receipt and an independent PE review before its terminal', async () => {
+  const { GraphEngine, runValidationDigest } = await loadCore();
+  const engine = new GraphEngine({ availableCapabilities: { 'shadow-review-execution': '1.0.0' } });
+  await engine.registerPack(pack);
+  const api = createAdlcHostApi({ engine, runValidationDigest, resolveActor: ({ claimedActor }) => claimedActor });
+  const headSha = 'a'.repeat(40);
+  const versioned = { id: 'baseline', version: '1' };
+  const input = { projectId:'handoff-test', versioned_requirement: versioned, architecture_authorization: versioned, verification_scope: versioned,
+    pr_head: { id: 'pr', version: headSha, headSha }, contract_pins: ['technical','product'].map(section => ({ section, contractId: 'C1', commit: headSha })) };
+  const registry = await engine.store.read();
+  for (const pin of input.contract_pins) registry.audit.push({kind:'contract.merged', projectId:input.projectId, ...pin, mergeCommitSha:pin.commit});
+  await engine.store.write(registry, registry.revision);
+  for (const [graphId, graphVersion, gate, producer, kind, receiver, end] of [
+    ['technical-design', '0.1.9', 'egm-route', 'comprehension-review', 'implementation_egm', 'receive-technical-escalation', 'technical-review-escalation'],
+    ['technical-design', '0.1.10', 'egm-route', 'comprehension-review', 'implementation_egm', 'receive-technical-escalation', 'technical-review-escalation'],
+    ['verification', '0.1.12', 'review-route', 'review-head', 'pr_reviews', 'receive-review-escalation', 'review-escalation']
+  ]) {
+    const run = await engine.startRun({ packId: pack.id, packVersion: pack.version, graphId, graphVersion, input, actor: owner, mode: 'manual' });
+    // Start at the recorded escalation. The preceding review loops have their own coverage.
+    await completePrelude(engine, run, { ...(graphId === 'technical-design' && {
+      'draft-technical-design': completedArtifact('adlcProductMethods', 'technical_specs', {id:'spec',version:'8'}) }),
+      [producer]: completedArtifact('adlcProductMethods', kind, {id:'report', version:'8'}),
+      [gate]: { outcome: 'escalate' } });
+    const snapshot = await engine.store.read();
+    snapshot.runs[run.id].nodeStates[gate].attempts.at(-1).decisionId = 'escalated';
+    await engine.store.write(snapshot, snapshot.revision);
+    const ready = async nodeId => (await engine.getReadyNodes(run.id)).some(n => n.id === nodeId);
+    assert.equal(run.status, 'running');
+    assert.ok(await ready(receiver), graphId + '@' + graphVersion);
+    assert.equal(await ready(end), false);
+    const work = await engine.recordWorkDecision({ runId:run.id, nodeId:receiver, actor:agent, category:'process',
+      question:'Where will the escalated work continue?', options:[{id:'item',label:'Tracked follow-up'}], outcome:'item',
+      reason:'The open findings require a tracked revision', ruleRef:'node:' + receiver, behaviorImpact:'none',
+      evidence:[{kind:'requirement', summary:'Pinned contract', sourceRef:{kind:'run_input',key:'contract_pins'}}] });
+    const receipt = { id:'item', version:'1', sourceRunId:run.id, sourceDecisionId:'escalated', sourceRevision:'8',
+      ownerId:agent.id, trackingRef:'engineering/42', nextAction:'Resolve findings', resumeWhen:'Revised candidate ready', evidenceRefs:['report/8'] };
+    await api.submitNode({ runId:run.id, nodeId:receiver, actor:agent, decisionIds:[work.id],
+      artifacts:[{kind:'review_handoff_receipt',id:'item',version:'1'}], payloads:{review_handoff_receipt:receipt} });
+    assert.equal(await ready(end), false);
+    await engine.recordSelfReview({runId:run.id,nodeId:receiver,actor:agent,artifactVersion:'1',findings:[]});
+    const evidence = ['artifact_version','review_findings','self_review_history'].map(kind => ({kind,subjectRefs:[{artifactId:'item',version:'1'}]}));
+    await engine.reviewWork({ runId:run.id, nodeId:receiver, actor:{id:'pe',roles:['principal-engineer'],kind:'agent',executionId:'review-seat'},
+      outcome:'accept',reason:'The follow-up is owned and linked to the review',evidence });
+    assert.ok(await ready(end));
+    await api.submitNode({runId:run.id,nodeId:end,actor:owner});
+    assert.equal((await engine.getRun(run.id)).nodeStates[end].status,'completed');
+  }
+});
 
 test('real assisted G3 approval requires current audit evidence and checks the project ceiling', async () => {
   const project = { automationMode: 'assisted' };
@@ -527,7 +602,7 @@ const graphDigest = graph => createHash('sha256').update(JSON.stringify(graph)).
 test('G3 0.1.2 requires contract pins and keeps the 0.1.1 graph immutable', () => {
   assert.equal(graphDigest(graph('g3-visual-contract', '0.1.1', creativePack)),
     '646f62dc32c8edf0ab9826f882fadd5d5e6049cf1f7843038307c1ba51bf1ab2');
-  assert.deepEqual(designPublication.versions, ['0.1.1', '0.1.2', '0.1.3']);
+  assert.deepEqual(designPublication.versions, ['0.1.1', '0.1.2', '0.1.3', '0.1.4']);
   const g3 = graph('g3-visual-contract', '0.1.2', creativePack);
   assert.deepEqual(g3.requiredRunInputs, ['contract_pins']);
   assert.ok(g3.nodes.filter(node => node.type === 'task').every(node => node.requiredInputs.includes('contract_pins')));
@@ -536,7 +611,7 @@ test('G3 0.1.2 requires contract pins and keeps the 0.1.1 graph immutable', () =
 });
 
 test('technical publication text is corrected in both new versions and legacy graphs retain their updated reviewed definitions', () => {
-  assert.deepEqual(mergeProducers.find(row => row.section === 'technical').versions, ['0.1.1', '0.1.2', '0.1.3', '0.1.4', '0.1.5', '0.1.6', '0.1.7', '0.1.8']);
+  assert.deepEqual(mergeProducers.find(row => row.section === 'technical').versions, ['0.1.1', '0.1.2', '0.1.3', '0.1.4', '0.1.5', '0.1.6', '0.1.7', '0.1.8', '0.1.9', '0.1.10']);
   const purpose = 'Open a separate technical contract PR citing contract_pins. Emit a technical_publication_request with section technical, runId, pullNumber, G4 decisionId, approved manifest { id, revisionId } and contract_pins. Core verifies the publication and reports its status. A human or GitHub auto-merge merges the PR.';
   for (const [before, after, digest] of [
     ['0.1.1', '0.1.3', 'bf749d5116ab0c0f75b7f651c00629ea6f2ea09223f49c54f5ff88a27f8e2aa8'],

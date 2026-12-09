@@ -2,6 +2,7 @@ import { validateAdmissionPlan, checkAdmissionRoute } from '../admission.mjs';
 import { createHash } from 'node:crypto';
 import { pack } from '../index.mjs';
 import { blocksAcceptance, checkAttemptGuardrails, checkGuardrails, checkPrincipleProposal, principleIdsFrom, requiresGuardrails } from './engineering-principles.mjs';
+import { checkReviewHandoff } from '../../adlc-creative-team/contracts/review-handoff.mjs';
 import { mergeProducers, currentAttemptPayload } from '../merge-producers.mjs';
 import { currentNodePayload } from '../../adlc-creative-team/runtime/current-candidate.mjs';
 import {
@@ -122,7 +123,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     checkSpikeReturn(receipt, { runId: run.id, decisionId: gate?.attempts?.at(-1)?.decisionId,
       outcome: gate?.outcome, nodeId, actorId });
   }
-  const designHandoff = run => run.graph.id === 'technical-design' && ['0.1.7', '0.1.8'].includes(run.graph.version);
+  const designHandoff = run => run.graph.id === 'technical-design' && ['0.1.7', '0.1.8', '0.1.9', '0.1.10'].includes(run.graph.version);
   const improvement = run => run.graph.id === 'architecture-improvement' && run.graph.version === '0.1.0';
   const retrospective = run => run.graph.id === 'retro-correct' && ['0.1.0', '0.1.1'].includes(run.graph.version);
   const pinnedTechnicalRun = run => automatedMerge(run) || architectureDesign(run) ||
@@ -308,6 +309,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
         throw new Error('Publication contract_pins must match the G2 publication baseline');
       }
     }
+    if (payloads.review_handoff_receipt) checkReviewHandoff(run, nodeId, payloads.review_handoff_receipt, actor.id);
     if (!technicalRun(run)) return;
     const { contract_pins: pins, pr_head: pr } = run.input;
     const read = (node, kind) => latestPayload(run, node, kind);
@@ -576,6 +578,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
         }
         try {
           validateArtifact(kind,payload);
+          if (kind === 'review_handoff_receipt') checkReviewHandoff(run, node.id, payload, attempt.actor.id);
           if (kind === 'spike_return_receipt') checkReceivedSpike(run, node.id, payload, attempt.actor.id);
           if (designHandoff(run) && kind === 'technical_specs') checkDesignBasis(payload.specs);
           if (designHandoff(run) && kind === 'implementation_egm') {

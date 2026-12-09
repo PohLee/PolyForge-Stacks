@@ -1,3 +1,4 @@
+import { validateReviewHandoff } from '../../adlc-creative-team/contracts/review-handoff.mjs';
 import { validateContractPins } from '../../adlc-creative-team/contracts/contract-pins.mjs';
 import { isGitObjectId as sha } from '../../adlc-creative-team/contracts/git-object-id.mjs';
 import { retrospectiveSources } from '../target-technical-graphs.mjs';
@@ -95,6 +96,7 @@ export const governanceScopes = Object.freeze(['graph', 'role', 'model-routing',
 const nonemptyList = values => Array.isArray(values) && values.length > 0 && values.every(nonempty);
 
 export const technicalValidators = {
+  review_handoff_receipt: validateReviewHandoff,
   spike_return_receipt: receipt => {
     assert(receipt && [receipt.id, receipt.version, receipt.sourceRunId, receipt.sourceDecisionId,
       receipt.ownerId, receipt.trackingRef, receipt.nextAction, receipt.resumeWhen].every(nonempty) &&

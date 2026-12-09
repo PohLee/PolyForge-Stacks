@@ -1,3 +1,4 @@
+import { withReviewHandoff } from '../contracts/review-handoff.mjs';
 import { designPublication } from './design-publication.mjs';
 
 export { designPublication };
@@ -65,9 +66,13 @@ const pinnedVisual = {
 };
 
 // Unversioned starts select the first matching graph.
-const publicationMilestone = { ...pinnedVisual, version: automatedVisualVersion,
+const publicationMilestone = { ...pinnedVisual, version: '0.1.3',
   nodes: pinnedVisual.nodes.map(node => node.id === designPublication.nodeId ? { ...node, deliveryMilestone: true } : node) };
-adlcHandoffGraphs.splice(1, 0, publicationMilestone, pinnedVisual);
+const g2Handoff = withReviewHandoff(publicationMilestone, automatedVisualVersion, {
+  purpose: 'Claim the G2 product follow-up for the behavior change. Record the approved contract, affected BDD scenarios, next action, durable tracking item and condition for a fresh G2 decision. Submit review_handoff_receipt with your actor ID, this run, the exact G3 decision and visual audit revision. See workflow-handoffs.',
+  requiredInputs: ['visual_manifest', 'approved_product_contract']
+});
+adlcHandoffGraphs.splice(1, 0, g2Handoff, publicationMilestone, pinnedVisual);
 adlcHandoffGraphs.push(legacyVisual);
 
 export const graphs = [

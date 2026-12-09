@@ -6,7 +6,8 @@ export const designPublication = Object.freeze({ ...{
   "versions": [
     "0.1.1",
     "0.1.2",
-    "0.1.3"
+    "0.1.3",
+    "0.1.4"
   ],
   "nodeId": "publish-design",
   "gateNodeId": "g3",
@@ -15,4 +16,4 @@ export const designPublication = Object.freeze({ ...{
   "section": "design",
   "auditKind": "visual_audit",
   "auditNodeId": "design-audit"
-}, versions: Object.freeze(["0.1.1","0.1.2","0.1.3"]) });
+}, versions: Object.freeze(["0.1.1","0.1.2","0.1.3","0.1.4"]) });

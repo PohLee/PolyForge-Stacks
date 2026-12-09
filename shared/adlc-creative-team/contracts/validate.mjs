@@ -1,3 +1,4 @@
+import { validateReviewHandoff } from './review-handoff.mjs';
 import { validateConceptSet } from '../adapters/concept-gallery/index.mjs';
 import { validateInterviewArtifact } from '../adapters/interview/index.mjs';
 import { validateContractPins } from './contract-pins.mjs';
@@ -11,6 +12,7 @@ const required = {
   interaction_design:['id','version','intentRef','states','scenarioRefs'],
   visual_manifest:['id','version','productContractRef','interactionRef','designBaselineRef','assets','tokens','components','systemScope'],
   design_publication_request:['id','version'],
+  review_handoff_receipt:['id','version','sourceRunId','sourceDecisionId','sourceRevision','ownerId','trackingRef','nextAction','resumeWhen','evidenceRefs'],
   visual_audit:['id','version','manifestRef','findings'],
   context_inventory:['summary','sources'], clarification_record:['questions','knownAnswers'], creative_brief:['objective','audience'],
   product_design_research:['id','version','briefRef','sources','needs','constraints','unknowns'],
@@ -123,6 +125,10 @@ export function validateCreativeArtifact(kind, payload, { requireContractPins = 
   const keys = required[kind];
   if (!keys) return { valid:false,errors:[`unknown creative artifact kind: ${kind}`] };
   const errors=[];
+  if (kind==='review_handoff_receipt') {
+    try { validateReviewHandoff(payload); return { valid:true, errors:[] }; }
+    catch (error) { return { valid:false, errors:[error.message] }; }
+  }
   if (kind==='design_publication_request' && !validateDesignPublicationRequest(payload)) {
     errors.push('Design publication needs section design, runId, decisionId, manifest and audit revisions, and a positive pullNumber');
   }

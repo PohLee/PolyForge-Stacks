@@ -27,7 +27,8 @@ import { projectPath, sameProjectPath } from './project-path.mjs';
 import { verifyFrozenRedTests } from './frozen-red-tests.mjs';
 import { verifyInitialImplementationBaseline } from './initial-contract-baseline.mjs';
 import { projectContractRun, validateDomain } from './domain.mjs';
-import { targetEntryVersion } from '../shared/adlc/product-method-contracts.mjs';
+import { reviewHandoffs } from '../shared/adlc-creative-team/contracts/review-handoff.mjs';
+import { previousContractedEntry, targetEntryVersion } from '../shared/adlc/product-method-contracts.mjs';
 import { reviewPacket, validateSelfReviews, validateSupervisorEvidence } from './review-evidence.mjs';
 
 const defaultRelease = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -301,8 +302,8 @@ export function start({
   if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) fail('Inputs must be an object');
   const { definition, digest } = loadDefinition(releaseRoot, stack);
   const target = targetEntryVersion(definition, graphId, inputs);
-  const priorImplementation = graphId === 'implementation' && target === '0.1.12' && graphVersion === '0.1.11';
-  if (graphVersion && target && graphVersion !== target && !priorImplementation)
+  const priorEntry = previousContractedEntry[graphId]?.[target];
+  if (graphVersion && target && graphVersion !== target && graphVersion !== priorEntry)
     fail('Explicit graph version conflicts with the contracted entry version for these inputs');
   const graph = graphFor(definition, graphId, graphVersion || target);
   const usesInitialBaseline = Object.hasOwn(inputs, 'initial_contract_baseline');
@@ -403,6 +404,10 @@ export function start({
   });
 }
 export function portableReviewSummary(state) {
+  const route = reviewHandoffs[state?.graphId];
+  const record = state?.artifacts?.review_handoff_receipt;
+  if (record && record.nodeId === route?.receiver && state.ends.some(end => end.nodeId === route.terminal))
+    return { reviewHandoff: record.value };
   if (state?.packId !== 'adlc') return {};
   if (state.graphId === 'implementation' && state.graphVersion === '0.1.12') {
     const receipt = state.artifacts.spike_return_receipt?.value;
@@ -513,7 +518,8 @@ export function hook(opts) {
   if (action === 'inspect') checkInitialImplementationBaseline(s);
   const routes = action === 'inspect' ? s.instructions.map((node) => nextRoute(s, node)) : [];
   return { action, dispatch: false, runId: s.runId, revision: s.revision, active: s.active, ends: s.ends, routes,
-    ...(action === 'ended' && s.spikeReturn && { spikeReturn: s.spikeReturn }) };
+    ...(action === 'ended' && s.spikeReturn && { spikeReturn: s.spikeReturn }),
+    ...(action === 'ended' && s.reviewHandoff && { reviewHandoff: s.reviewHandoff }) };
 }
 
 const nextTaskAttempt = (state, nodeId) => (state.attempts[nodeId] ?? 0) + 1;

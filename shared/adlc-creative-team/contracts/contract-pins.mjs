@@ -11,3 +11,6 @@ export function validateContractPins(pins) {
   assert(new Set(keys).size === keys.length, 'Duplicate contract pin');
   return pins;
 }
+
+export const requiresVisualContractPins = graph => graph.id === 'g3-visual-contract' &&
+  ['0.1.2', '0.1.3', '0.1.4'].includes(graph.version);
