@@ -52,6 +52,59 @@ function personalDecision(t, previousPackage) {
   return { project, cli, env, invoke, installed, write, proposal, run, receiptPath };
 }
 
+test('init recommends a project-bound assisted grant and saves one editable choice for new runs', t => {
+  const project = freshTemp('polyforge-routing-');
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const env = { ...process.env };
+  delete env.POLYFORGE_AUTHORITY;
+  for (const key of ['POLYFORGE_RUN_ID', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_TASK_ID']) delete env[key];
+  const invoke = (...args) => spawnSync(process.execPath, [path.join(root, 'bin/polyforge.mjs'), ...args, '--project', project],
+    { cwd: project, encoding: 'utf8', env });
+  const ok = (...args) => {
+    const r = invoke(...args);
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const init = ['init', '--scope', 'project', '--stacks', 'adlc'];
+  const file = path.join(project, '.agents/polyforge/routing.json');
+  assert.equal(ok(...init, '--dry-run').routing.recommendedMode, 'manual');
+  env.POLYFORGE_AUTHORITY = path.join(project, 'fixture-authority.json');
+  const key = crypto.generateKeyPairSync('ed25519').publicKey.export({type: 'spki', format: 'pem'});
+  const config = { project, starter: { id: 'owner', roles: ['human-owner'], modes: ['assisted'] },
+    keys: [{ id: 'reviewer', kind: 'agent', roles: ['cto-caio', 'principal-engineer'], publicKey: key },
+      { id: 'observer', kind: 'attestor', roles: ['evidence-attestor'], publicKey: key }] };
+  const configure = c => fs.writeFileSync(env.POLYFORGE_AUTHORITY, JSON.stringify(c));
+  configure({ ...config, project: path.dirname(project) });
+  assert.equal(ok(...init, '--dry-run').routing.recommendedMode, 'manual');
+  configure({ ...config, keys: [] });
+  assert.equal(ok(...init, '--dry-run').routing.recommendedMode, 'manual');
+  configure(config);
+  assert.equal(ok(...init, '--dry-run').routing.recommendedMode, 'assisted');
+  assert.match(invoke(...init).stderr, /Select once/);
+  assert.equal(fs.existsSync(file), false);
+  ok(...init, '--default-mode', 'assisted');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), { defaultMode: 'assisted' });
+  fs.writeFileSync(path.join(project, 'request.json'), JSON.stringify({ source_request: { id: 'fixture', version: '1' } }));
+  const start = ['start', '--graph', 'request-triage', '--stack', 'adlc', '--inputs', 'request.json'];
+  assert.equal(ok(...start, '--run', 'first').mode, 'assisted');
+  const checkpoint = path.join(project, '.polyforge/local/runs/first.json');
+  const before = fs.readFileSync(checkpoint);
+  const custom = '{"defaultMode":"manual","projectNote":"keep formatting"}\n';
+  fs.writeFileSync(file, custom);
+  ok(...init);
+  ok('update', '--scope', 'project');
+  assert.equal(fs.readFileSync(file, 'utf8'), custom);
+  assert.equal(ok(...start, '--mode', 'assisted', '--run', 'explicit').mode, 'assisted');
+  delete env.POLYFORGE_AUTHORITY;
+  assert.equal(ok(...start, '--run', 'second').mode, 'manual');
+  assert.equal(ok('next', '--run', 'first').mode, 'assisted');
+  assert.deepEqual(fs.readFileSync(checkpoint), before);
+  fs.unlinkSync(file);
+  ok(...init);
+  ok('update', '--scope', 'project');
+  assert.equal(fs.existsSync(file), false);
+});
+
 test('a personal manual decision advances only after a matching harness reply', (t) => {
   const { project, cli, env, invoke, installed, write, proposal, run, receiptPath } = personalDecision(t);
   assert.deepEqual(installed.nativeHooks, ['codex']);
@@ -250,7 +303,7 @@ test('a project-scoped run honors a decline written by a legacy hook after rollb
 
 function fixture(version = 'one') {
   const dir = freshTemp('polyforge-install-');
-  const launcher = ['bin/polyforge.mjs', 'install/installer.mjs', 'install/hook-registration.mjs', 'install/harness-hook.mjs',
+  const launcher = ['bin/polyforge.mjs', 'install/installer.mjs', 'install/project-routing.mjs', 'install/hook-registration.mjs', 'install/harness-hook.mjs',
     'runtime/run-id.mjs', 'runtime/harness-context.mjs', 'runtime/project-path.mjs'];
   for (const f of launcher) {
     fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
@@ -578,11 +631,13 @@ test('global selection can bind a project and change owned harness links', () =>
     '--harnesses',
     'codex',
     '--bind',
+    '--default-mode', 'assisted',
     '--project',
     project,
   );
   assert.equal(r.status, 0, r.stderr);
   const projectLock = path.join(project, '.agents/polyforge/stack.lock.json');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(project, '.agents/polyforge/routing.json'))).defaultMode, 'assisted');
   let bound = JSON.parse(fs.readFileSync(projectLock));
   assert.equal(bound.scope, 'global');
   assert.ok(fs.lstatSync(path.join(home, '.agents/skills/polyforge')).isSymbolicLink());

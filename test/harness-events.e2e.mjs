@@ -152,18 +152,38 @@ test('Codex user messages confirm a keyless triage review and decision', async (
   await codexPrompt(t, f, 'Review the triage proposal.', { persist: true });
   const opts = submitAssessment(f);
   const nodeId = 'assess-request';
+  const brief = JSON.parse(f.polyforge('review-brief', '--run', opts.runId, '--node', nodeId));
+  assert.deepEqual(Object.keys(brief).sort(), ['attempt','candidateRefs','graphId','graphVersion','instruction',
+    'nodeId','revision','runId','supervisorRole'].sort());
+  assert.deepEqual(brief.candidateRefs.map(ref => ref.artifactId).sort(), ['brief', 'native-hook/assess-request/grill_record', 'report']);
+  assert.equal(brief.attempt, 1);
   f.write('review.json', { nodeId, session: 'independent-review', isolationEvidence: 'separate review session',
     outcome: 'approve', rationale: 'Checked the report against the request', evidence: supervisorEvidence(opts, nodeId) });
   f.write('decision.json', { nodeId: 'triage-disposition', outcome: 'needs-info', rationale: 'Missing reproduction',
     evidence: ['triage_report', 'source_request'] });
   for (const [command, file] of [['review', 'review.json'], ['decide', 'decision.json']]) {
     const submit = () => JSON.parse(f.polyforge(command, '--run', opts.runId, '--data', file));
+    let firstCode;
+    if (command === 'review') {
+      const initial = JSON.parse(readFileSync(path.join(f.project, file), 'utf8'));
+      f.write('first-review.json', { ...initial, session: 'first-reviewer', outcome: 'rework',
+        rationale: 'Self-review was visible before the initial findings were recorded.' });
+      const first = JSON.parse(f.polyforge(command, '--run', opts.runId, '--data', 'first-review.json'));
+      firstCode = first.confirm.split(' ').at(-1);
+      assert.equal(first.revision, brief.revision);
+    }
     const pending = submit();
     assert.equal(pending.status, 'awaiting-confirmation');
     const code = pending.confirm.split(' ').at(-1);
     const route = () => JSON.parse(f.polyforge('hook', '--run', opts.runId)).routes[0];
     assert.equal(route().action, 'wait-human');
-    assert.deepEqual(route().confirmations, [{ code, outcome: pending.proposal.outcome, status: 'awaiting-confirmation' }]);
+    const confirmations = route().confirmations;
+    assert.deepEqual(confirmations.find(item => item.code === code), { code, outcome: pending.proposal.outcome, status: 'awaiting-confirmation' });
+    if (firstCode) {
+      assert.equal(confirmations.length, 2);
+      assert.equal(confirmations.find(item => item.code === firstCode).outcome, 'rework');
+      assert.equal(pending.revision, brief.revision);
+    }
     const bytes = readFileSync(path.join(f.project, '.polyforge/local/confirmations', code + '.pending'));
     const digest = createHash('sha256').update(bytes).digest('hex');
     await codexPrompt(t, f, pending.confirm, { persist: true, resume: true });
@@ -174,5 +194,7 @@ test('Codex user messages confirm a keyless triage review and decision', async (
   const recovered = JSON.parse(f.polyforge('recover', '--run', opts.runId));
   assert.equal(recovered.ends[0].output, 'request_needs_info');
   assert.equal(recovered.reviews[0].authority.method, 'harness');
+  assert.equal(recovered.reviews.length, 1);
+  assert.equal(recovered.reviews[0].outcome, 'approve');
   assert.equal(recovered.decisions[0].authority.method, 'harness');
 });

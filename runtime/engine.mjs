@@ -454,6 +454,21 @@ export function next(opts) {
   return { ...state, projectMemory: readProjectMemory(state.project, feature) };
 }
 
+// A first-pass reviewer must not inherit the coordinator's checkpoint or author narrative.
+export function reviewBrief(opts, nodeId) {
+  guard();
+  const { state, graph } = readCheckpoint(opts);
+  const attempt = state.pendingReview?.[nodeId]?.attempt;
+  if (state.handoff || !state.active.includes(nodeId) || !attempt)
+    fail('Select an active node with a pending review');
+  checkInitialImplementationBaseline(state);
+  const node = graph.nodes.find(node => node.id === nodeId);
+  const { candidateRefs } = reviewPacket(state, nodeId, attempt);
+  return { runId: state.runId, revision: state.revision, graphId: graph.id, graphVersion: graph.version,
+    nodeId, attempt, supervisorRole: node.review.supervisorRole, candidateRefs,
+    instruction: 'Inspect the versioned candidate using separately prepared technical evidence. Save your initial findings and disposition before reading the author guide, self-review or full checkpoint. Ask the coordinator for a clean technical extract if it is missing.' };
+}
+
 function nextRoute(state, node) {
   const nodeId = node.id;
   if (state.pendingReview?.[nodeId]) return { nodeId, action: 'review', ...(node.harnessAgentRole && { role: node.harnessAgentRole }) };

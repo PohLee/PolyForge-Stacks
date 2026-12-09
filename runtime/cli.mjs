@@ -10,6 +10,7 @@ import {
   portableReviewSummary,
   submit,
   review,
+  reviewBrief,
   decide,
   recover,
   decisionSigningMessage,
@@ -23,6 +24,7 @@ const usage = `PolyForge portable runtime
   import-baseline --commit COMMIT [--contract ID] [--for implementation] [--root PATH] [--project DIR]
   start --stack ID --graph ID --mode manual|assisted|autonomous --inputs FILE [--version VERSION] [--project DIR] [--run ID]
   next|status|hook|recover --run ID [--project DIR]
+  review-brief --run ID --node ID [--project DIR]
   child-start|child-collect --run ID --node ID [--project DIR]
   sign-decision|sign-attestation --run ID --data FILE --key FILE --key-id ID
   sign-start --stack ID --mode MODE --run ID --graph ID --version VERSION --inputs FILE --data FILE --key FILE --key-id ID
@@ -107,6 +109,10 @@ try {
   } else if (['child-start', 'child-collect'].includes(command)) {
     if (!opts.run || !opts.node) throw new Error('--run and --node are required');
     result = (command === 'child-start' ? startChild : collectChild)(common, opts.node);
+  } else if (command === 'review-brief') {
+    if (!opts.run || !opts.node || Object.keys(opts).some(key => !['run', 'node', 'project'].includes(key)))
+      throw new Error('review-brief requires --run and --node and accepts --project');
+    result = reviewBrief(common, opts.node);
   } else if (['next', 'status', 'hook', 'recover'].includes(command)) {
     if (!opts.run) throw new Error('--run is required');
     if (command === 'hook' && Object.keys(opts).some((option) => !['run', 'project'].includes(option)))
