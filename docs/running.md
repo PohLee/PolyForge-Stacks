@@ -18,7 +18,7 @@ To start local implementation from an initial baseline that includes reviewed te
 
 ```sh
 polyforge import-baseline --commit FULL_COMMIT --contract PRC-687256771405 --for implementation > implementation-input.json
-polyforge start --stack adlc --graph implementation --version 0.1.12 --mode manual --inputs implementation-input.json --run implementation-example
+polyforge start --stack adlc --graph implementation --version 0.1.13 --mode manual --inputs implementation-input.json --run implementation-example
 polyforge next --run implementation-example
 ```
 
@@ -27,11 +27,21 @@ The runtime checks the selected contract against the current committed index, an
 For a new signed assisted implementation, the operator must grant the starter the `assisted` mode in the project-bound authority configuration. Use the same verified implementation input. The evidence attestor checks the current pins and the owner's review of the initial baseline and signs the start with claims `{"currentContracts":true,"initialBaselineReviewed":true}`. The signature binds the exact run ID, mode, definition and inputs. The local Git checks still run.
 
 ```sh
-polyforge sign-start --stack adlc --graph implementation --version 0.1.12 --mode assisted --run implementation-example --inputs implementation-input.json --data baseline-claims.json --key observer.pem --key-id observer > start-attestation.json
-polyforge start --stack adlc --graph implementation --version 0.1.12 --mode assisted --run implementation-example --inputs implementation-input.json --attestation start-attestation.json
+polyforge sign-start --stack adlc --graph implementation --version 0.1.13 --mode assisted --run implementation-example --inputs implementation-input.json --data baseline-claims.json --key observer.pem --key-id observer > start-attestation.json
+polyforge start --stack adlc --graph implementation --version 0.1.13 --mode assisted --run implementation-example --inputs implementation-input.json --attestation start-attestation.json
 ```
 
 In assisted mode the CTO reviews the spike plan and the Principal Engineer reviews the resulting report. Each signs the exact candidate from an independent execution using the existing `sign-decision` and `review` commands. The Principal Engineer then routes the reviewed result to ticket planning, engineering follow-up or product follow-up. Decisions reserved for a human still require the authorized human signer. Product spike returns need a CPO agent signer in signed assisted mode. In every mode the assigned supervisor can accept a handoff receipt and close the source run. This acknowledges ownership of the follow-up item. A new experiment or change of scope requires separate authorization. Mode selection happens at start.
+
+## Decide whether a spike is needed
+
+Implementation 0.1.13 starts with a short PE readiness assessment and independent CTO review. Use a spike when a material technical uncertainty can change the implementation decision and a bounded experiment can resolve it. State the decision, competing outcomes, falsifiable hypothesis and threshold. Use the current spec and repository evidence to decide. Honor any experiment required by the approved contract. Work with a known design and behavior that ordinary implementation tests can verify goes directly to ticket planning. Missing services, fixtures, a product decision or permissions are prerequisites to resolve.
+
+Read the pinned product and technical contracts and inspect the actual base commit and relevant integration evidence. Submit `spike_readiness` with `id`, `version`, `outcome`, `baseCommit`, `reason`, `evidenceRefs` and `prerequisites`. Each prerequisite records `capabilityId`, `owner`, `trackingRef`, `acceptance` and `status` (`missing` or `verified`). Verified rows require `evidenceRefs`. Keep one durable project work item per capability and cite its same tracking reference in every dependent contract. For a Paperclip work plan, give the capability one work-item ID and reference it with `dependsOn` from each consumer. Record the artifacts and successful terminal required by the capability work item.
+
+- `ready` prepares the detailed spike plan, which carries the same `baseCommit`, then follows the existing review and experiment gates.
+- `skip` goes to ticket planning using the evidence already available.
+- `blocked` records the dependencies and closes with `spike_prerequisites_blocked` before allocating experiment work. Once the real capability passes its acceptance check, assess the current base again in a newly authorized run.
 
 ## Personal harness confirmation
 

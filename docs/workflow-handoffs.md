@@ -1,6 +1,6 @@
 # Workflow handoff review
 
-The ADLC 1.0.2 and Creative 1.0.1 catalogs contain 75 graph versions across 45 workflow families. The review followed incoming edges to all 267 terminal nodes (178 ADLC and 89 Creative), including branches for rework, escalation, holds and failed experiments. It also checked both composed workflows' pinned children. These are graph coverage counts. A terminal output alone cannot establish that an external team received work.
+The ADLC 1.0.3 and Creative 1.0.1 catalogs contain 76 graph versions across 45 workflow families. The review followed incoming edges to all 275 terminal nodes (186 ADLC and 89 Creative), including branches for rework, escalation, holds and failed experiments. It also checked both composed workflows' pinned children. These are graph coverage counts. A terminal output alone cannot establish that an external team received work.
 
 ## Handoffs by workflow family
 

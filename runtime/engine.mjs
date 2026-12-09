@@ -302,17 +302,19 @@ export function start({
   if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) fail('Inputs must be an object');
   const { definition, digest } = loadDefinition(releaseRoot, stack);
   const target = targetEntryVersion(definition, graphId, inputs);
-  const priorEntry = previousContractedEntry[graphId]?.[target];
-  if (graphVersion && target && graphVersion !== target && graphVersion !== priorEntry)
-    fail('Explicit graph version conflicts with the contracted entry version for these inputs');
+  if (graphVersion && target) {
+    let compatible = target;
+    while (compatible && compatible !== graphVersion) compatible = previousContractedEntry[graphId]?.[compatible];
+    if (!compatible) fail('Explicit graph version conflicts with the contracted entry version for these inputs');
+  }
   const graph = graphFor(definition, graphId, graphVersion || target);
   const usesInitialBaseline = Object.hasOwn(inputs, 'initial_contract_baseline');
   if (usesInitialBaseline) {
     const personal = mode === 'manual' && approvalMode === 'harness' && !attestation;
     const assisted = mode === 'assisted' && approvalMode === 'signed';
-    if (definition.id !== 'adlc' || graph.id !== 'implementation' || !['0.1.11', '0.1.12'].includes(graph.version) ||
+    if (definition.id !== 'adlc' || graph.id !== 'implementation' || !['0.1.11', '0.1.12', '0.1.13'].includes(graph.version) ||
         childOf || !(personal || assisted))
-      fail('Reviewed initial baselines require local implementation@0.1.11 or 0.1.12 in personal manual or signed assisted mode');
+      fail('Reviewed initial baselines require local implementation@0.1.11, 0.1.12 or 0.1.13 in personal manual or signed assisted mode');
   }
   const state = {
     schemaVersion: 1,
@@ -409,7 +411,10 @@ export function portableReviewSummary(state) {
   if (record && record.nodeId === route?.receiver && state.ends.some(end => end.nodeId === route.terminal))
     return { reviewHandoff: record.value };
   if (state?.packId !== 'adlc') return {};
-  if (state.graphId === 'implementation' && state.graphVersion === '0.1.12') {
+  if (state.graphId === 'implementation' && state.graphVersion === '0.1.13' &&
+      state.ends.some(end => end.output === 'spike_prerequisites_blocked'))
+    return { spikeReadiness: state.artifacts.spike_readiness.value };
+  if (state.graphId === 'implementation' && ['0.1.12', '0.1.13'].includes(state.graphVersion)) {
     const receipt = state.artifacts.spike_return_receipt?.value;
     if (receipt && state.ends.some(end => end.output === 'return_to_' + receipt.outcome)) {
       const { sourceDecisionId, outcome, ownerId, trackingRef, nextAction, resumeWhen, dependencies, evidenceRefs } = receipt;
@@ -518,6 +523,7 @@ export function hook(opts) {
   if (action === 'inspect') checkInitialImplementationBaseline(s);
   const routes = action === 'inspect' ? s.instructions.map((node) => nextRoute(s, node)) : [];
   return { action, dispatch: false, runId: s.runId, revision: s.revision, active: s.active, ends: s.ends, routes,
+    ...(action === 'ended' && s.spikeReadiness && { spikeReadiness: s.spikeReadiness }),
     ...(action === 'ended' && s.spikeReturn && { spikeReturn: s.spikeReturn }),
     ...(action === 'ended' && s.reviewHandoff && { reviewHandoff: s.reviewHandoff }) };
 }

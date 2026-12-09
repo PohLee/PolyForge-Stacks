@@ -115,11 +115,12 @@ function context() {
   if (timedOut) return warning + timeoutHint;
   if (!runs.length) return warning.trimEnd();
   if (runs.length > 1) return warning + 'Multiple local PolyForge runs are active. Use polyforge confirmations to inspect pending personal proposals. Select a run explicitly before dispatch.';
-  const [{ runId, action, revision, routes = [], ends, spikeReturn, reviewHandoff, confirmationWarnings }] = runs;
+  const [{ runId, action, revision, routes = [], ends, spikeReturn, spikeReadiness, reviewHandoff, confirmationWarnings }] = runs;
   const hint = `PolyForge route: ${action}. Local run ${runId}. ` +
     `Use the run only for work the user authorized. Refresh with polyforge hook --run ${runId} ` +
     `and read polyforge next --run ${runId} before dispatch.`;
   const summary = { runId, revision, routes, ends, ...(spikeReturn && { spikeReturn }), ...(reviewHandoff && { reviewHandoff }) };
+  if (spikeReadiness) summary.spikeReadiness = spikeReadiness;
   if (confirmationWarnings?.length) summary.confirmationWarnings = confirmationWarnings;
   if (routes.length && routes.every((route) => route.action === 'dispatch')) {
     let next;

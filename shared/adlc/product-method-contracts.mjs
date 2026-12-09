@@ -559,7 +559,7 @@ export function resolveSeatOrder(layers) {
 // Each new contracted entry accepts its immediate predecessor when explicitly pinned.
 export const previousContractedEntry = {
   'technical-design': { '0.1.9': '0.1.7', '0.1.10': '0.1.8' },
-  implementation: { '0.1.12': '0.1.11' },
+  implementation: { '0.1.13': '0.1.12', '0.1.12': '0.1.11' },
   verification: { '0.1.12': '0.1.11' }
 };
 
@@ -572,11 +572,13 @@ export function targetEntryVersion(pack, graphId, input) {
   if (graphId === 'requirements-baseline') version = '0.1.4';
   if (graphId === 'technical-design' && input?.contract_pins) version = input.architecture_authorization ? '0.1.10' : '0.1.9';
   if (graphId === 'implementation' && input?.contract_merge_receipt)
-    version = '0.1.12';
+    version = '0.1.13';
   if (graphId === 'verification' && input?.pr_head) version = '0.1.12';
-  if (!pack.graphs.some(graph => graph.id === graphId && graph.version === version))
+  while (version) {
+    if (pack.graphs.some(graph => graph.id === graphId && graph.version === version)) return version;
     version = previousContractedEntry[graphId]?.[version];
-  return pack.graphs.some(graph => graph.id === graphId && graph.version === version) ? version : undefined;
+  }
+  return undefined;
 }
 
 export function checkSeatConstraints(assignments, declaration) {
