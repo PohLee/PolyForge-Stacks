@@ -203,6 +203,11 @@ test('WP3.2 host allows the receipt only after Core records the matching technic
   await assert.rejects(api.startRun({ ...args, input: { ...args.input,
     contract_merge_receipt: { ...contract_merge_receipt, source: 'initial-project-baseline' } } }),
     /verified local implementation/);
+  await assert.rejects(api.startRun({ ...args, input: { ...args.input, local_contract_revision: { commit } } }),
+    /verified local implementation/);
+  await assert.rejects(api.startRun({ ...args, input: { ...args.input,
+    contract_merge_receipt: { ...contract_merge_receipt, source: 'local-contract-revision' } } }),
+    /verified local implementation/);
 });
 
 test('target Graphs require their contract pin sections', () => {
