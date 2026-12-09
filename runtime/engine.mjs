@@ -305,9 +305,12 @@ export function start({
     fail('Explicit graph version conflicts with the contracted entry version for these inputs');
   const graph = graphFor(definition, graphId, graphVersion || target);
   const usesInitialBaseline = Object.hasOwn(inputs, 'initial_contract_baseline');
-  if (usesInitialBaseline && (definition.id !== 'adlc' || graph.id !== 'implementation' || graph.version !== '0.1.11' ||
-      mode !== 'manual' || approvalMode !== 'harness' || attestation || childOf)) {
-    fail('Reviewed initial baselines require local manual implementation@0.1.11 in personal mode');
+  if (usesInitialBaseline) {
+    const personal = mode === 'manual' && approvalMode === 'harness' && !attestation;
+    const assisted = mode === 'assisted' && approvalMode === 'signed';
+    if (definition.id !== 'adlc' || graph.id !== 'implementation' || graph.version !== '0.1.11' ||
+        childOf || !(personal || assisted))
+      fail('Reviewed initial baselines require local implementation@0.1.11 in personal manual or signed assisted mode');
   }
   const state = {
     schemaVersion: 1,

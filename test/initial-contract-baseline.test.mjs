@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -84,9 +84,10 @@ test('imports every reviewed product contract from the exact committed baseline'
   const { initial_contract_baseline, ...publicationInputs } = inputs;
   const { source: _source, ...formalReceipt } = inputs.contract_merge_receipt;
   assert.match(start({ ...publicationInputs, contract_merge_receipt: formalReceipt }, 'normal-publication').stderr, /locally attested/);
-  assert.match(start(publicationInputs, 'stripped-provenance').stderr, /verified local manual implementation/);
-  assert.match(start(inputs, 'wrong-workflow', 'technical-design').stderr, /local manual implementation/);
-  assert.match(start(inputs, 'assisted', 'implementation', 'assisted').stderr, /local manual implementation/);
+  assert.match(start(publicationInputs, 'stripped-provenance').stderr, /verified local implementation/);
+  assert.match(start(inputs, 'wrong-workflow', 'technical-design').stderr, /local implementation/);
+  assert.match(start(inputs, 'assisted', 'implementation', 'assisted').stderr, /POLYFORGE_AUTHORITY/);
+  assert.match(start(inputs, 'autonomous', 'implementation', 'autonomous').stderr, /personal manual or signed assisted/);
   const forged = { ...inputs, initial_contract_baseline: { ...initial_contract_baseline, digest: '0'.repeat(64) } };
   assert.match(start(forged, 'forged').stderr, /do not match the reviewed baseline/);
   assert(!existsSync(join(project, '.polyforge/local/runs/forged.json')));
@@ -133,6 +134,66 @@ test('imports every reviewed product contract from the exact committed baseline'
   const next = invoke('next', '--run', opts.runId);
   assert.equal(next.status, 0, next.stderr);
   assert.match(JSON.parse(next.stdout).instructions[0].purpose, /Assign each ticket to a local developer/);
+
+  // Exercise a second, independently authorized run against the same reviewed fixture.
+  const operator = mkdtempSync(join(tmpdir(), 'polyforge-test-operator-'));
+  t.after(() => rmSync(operator, { recursive: true, force: true }));
+  const keys = [['observer', 'attestor', 'evidence-attestor'], ['cto', 'agent', 'cto-caio'],
+    ['pe', 'agent', 'principal-engineer']].map(([id, kind, role]) => {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    writeFileSync(join(operator, id), privateKey.export({ format: 'pem', type: 'pkcs8' }));
+    return { id, kind, roles: [role], publicKey: publicKey.export({ format: 'pem', type: 'spki' }) };
+  });
+  env.POLYFORGE_AUTHORITY = join(operator, 'authority.json');
+  writeFileSync(env.POLYFORGE_AUTHORITY, json({ project, starter: { id: 'operator', roles: ['human-owner'], modes: ['assisted'] }, keys }));
+  const signedRun = { project, runId: 'assisted' };
+  const common = ['--run', signedRun.runId];
+  const args = ['--stack', 'adlc', '--graph', 'implementation', '--version', '0.1.11', '--mode', 'assisted',
+    '--inputs', join(project, '.git', 'assisted.json'), ...common];
+  const data = join(operator, 'proposal.json');
+  const success = (...command) => {
+    const result = invoke(...command);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const attest = claims => {
+    writeFileSync(data, json(claims));
+    const proof = success('sign-start', ...args, '--data', data, '--key', join(operator, 'observer'), '--key-id', 'observer');
+    writeFileSync(data, json(proof));
+  };
+  assert.match(invoke('start', ...args).stderr, /attested current contracts and a reviewed initial baseline/);
+  attest({ currentContracts: true, publicationVerified: true });
+  assert.match(invoke('start', ...args, '--attestation', data).stderr, /reviewed initial baseline/);
+  attest({ currentContracts: true, initialBaselineReviewed: true });
+  assert.equal(success('start', ...args, '--attestation', data).mode, 'assisted');
+  const signed = (command, payload) => {
+    writeFileSync(data, json(payload));
+    const authority = success('sign-decision', ...common, '--data', data,
+      '--key', join(operator, payload.actor), '--key-id', payload.actor);
+    writeFileSync(data, json({ ...payload, authority }));
+    return success(command, ...common, '--data', data);
+  };
+  for (const [task, kind, value, author, reviewer, gate, outcome] of [
+    ['inspect-spike', 'spike_plan', { required: true, hypothesis: 'Stable ordering', threshold: 'All fixtures agree', budgetMinutes: 15 },
+      'pe', 'cto', 'spike-route', 'required'],
+    ['run-spike', 'spike_conclusion', { outcome: 'pass', evidence: ['fixture comparison'] }, 'developer', 'pe', 'spike-result', 'pass'],
+  ]) {
+    const artifacts = { [kind]: { version: '1', value } };
+    writeFileSync(data, json({ nodeId: task, actor: author, session: task, artifacts,
+      selfReviews: selfReviewRounds(signedRun, task, artifacts) }));
+    success('submit', ...common, '--data', data);
+    const review = { nodeId: task, actor: reviewer, session: 'review-' + task, isolationEvidence: 'Separate reviewer session',
+      outcome: 'approve', rationale: 'Compared the exact artifact with the agreed threshold.', evidence: supervisorEvidence(signedRun, task) };
+    writeFileSync(data, json(review));
+    assert.match(invoke('review', ...common, '--data', data).stderr, /supervisor signature/);
+    assert.deepEqual(signed('review', review).active, [gate]);
+    const routed = signed('decide', { nodeId: gate, actor: 'pe', session: 'route-' + task, outcome,
+      rationale: 'Matches the reviewed artifact.', evidence: ['routing_evidence'],
+      supportingEvidence: { routing_evidence: { ref: task + '/' + kind } } });
+    assert.deepEqual(routed.active, [gate === 'spike-route' ? 'run-spike' : 'plan-tickets']);
+  }
+  assert.equal(success('recover', ...common).reviews.length, 2);
+  delete env.POLYFORGE_AUTHORITY;
 
   write(firstFolder + '/' + spec, '# Uncommitted change\n');
   assert.match(start(inputs, 'dirty').stderr, /baseline drift/);

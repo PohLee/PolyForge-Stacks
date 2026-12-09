@@ -161,10 +161,14 @@ test('Codex user messages confirm a keyless triage review and decision', async (
     const pending = submit();
     assert.equal(pending.status, 'awaiting-confirmation');
     const code = pending.confirm.split(' ').at(-1);
+    const route = () => JSON.parse(f.polyforge('hook', '--run', opts.runId)).routes[0];
+    assert.equal(route().action, 'wait-human');
+    assert.deepEqual(route().confirmations, [{ code, outcome: pending.proposal.outcome, status: 'awaiting-confirmation' }]);
     const bytes = readFileSync(path.join(f.project, '.polyforge/local/confirmations', code + '.pending'));
     const digest = createHash('sha256').update(bytes).digest('hex');
     await codexPrompt(t, f, pending.confirm, { persist: true, resume: true });
     assert.equal(readFileSync(path.join(f.project, '.polyforge/local/confirmations/receipts', digest), 'utf8'), 'confirm');
+    assert.equal(route().action, 'retry-submission');
     assert.ok(submit().revision > pending.revision);
   }
   const recovered = JSON.parse(f.polyforge('recover', '--run', opts.runId));

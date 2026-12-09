@@ -24,6 +24,15 @@ polyforge next --run implementation-example
 
 The runtime checks the selected contract against the current committed index, ancestry, lock and checkout before dispatch and when continuing the run. Follow the local instructions returned by `next` for ticket assignment and independent review. Keep changes to the reviewed contract in a separate revision and start from the applicable formal publication when it supersedes the baseline. Formal publication, hosted implementation, PR verification and delivery retain their authorized receipt and attestation requirements.
 
+For a new signed assisted implementation, the operator must grant the starter the `assisted` mode in the project-bound authority configuration. Use the same verified implementation input. The evidence attestor checks the current pins and the owner's review of the initial baseline and signs the start with claims `{"currentContracts":true,"initialBaselineReviewed":true}`. The signature binds the exact run ID, mode, definition and inputs. The local Git checks still run.
+
+```sh
+polyforge sign-start --stack adlc --graph implementation --version 0.1.11 --mode assisted --run implementation-example --inputs implementation-input.json --data baseline-claims.json --key observer.pem --key-id observer > start-attestation.json
+polyforge start --stack adlc --graph implementation --version 0.1.11 --mode assisted --run implementation-example --inputs implementation-input.json --attestation start-attestation.json
+```
+
+In assisted mode the CTO reviews the spike plan and the Principal Engineer reviews the resulting report. Each signs the exact candidate from an independent execution using the existing `sign-decision` and `review` commands. The Principal Engineer then routes the reviewed result to ticket planning, engineering follow-up or product follow-up. Decisions reserved for a human still require the authorized human signer. Mode selection happens at start.
+
 ## Personal harness confirmation
 
 For a single-user manual run, leave `POLYFORGE_AUTHORITY` unset. The local operator has the `human-owner` role. Every governed submission includes the rationale and evidence. For a human decision, omit `actor` and `authority`. Keep the independent review session where required.
@@ -31,6 +40,10 @@ For a single-user manual run, leave `POLYFORGE_AUTHORITY` unset. The local opera
 When `next` reports `harnessAgentRole`, perform the decision as the node's assigned role, or the review as its supervisor role. Supply the actual execution's `actor` and `session` and omit `authority`. The runtime records the reported identity, assigned role and checkpoint. Independent reviews require a separate actor, session and evidence. When both calls carry a Codex or T3 thread identity, the runtime also rejects a review from the author's thread. Personal mode trusts the harness to report the execution accurately. All tool calls use the harness's existing file, network and approval settings.
 
 When the response says `awaiting-confirmation`, show the run, revision, outcome and evidence. The user can accept or decline in ordinary chat after seeing the specific proposal and its evidence. Reuse that explicit reply if the same proposal is still pending. If several proposals or revisions could match, clarify which one the user means.
+
+Run `polyforge confirmations` to collect the exact outstanding proposals across local runs, including runs pinned to earlier releases. Each entry includes the proposal code, run, revision, evidence and outcome. Present related proposals together. A single reply can identify several displayed proposals and the choice for each. Record each choice by its own code. A later revision or new report needs its own decision. Declined or stale proposals drop out of the list. A confirmed proposal stays visible until its checkpoint changes.
+
+When `polyforge hook --run ID` shows `wait-human` with confirmation codes, the proposal is ready for the owner. When it shows `retry-submission`, retry the original review or decision matching a confirmed code. Use the saved submission and preserve its reviewer identity and evidence. The list and hook are read-only.
 
 The harness records that choice by executing the matching `terminal.confirm` or `terminal.decline` argument list from `terminal.directory`. These commands work non-interactively. A native prompt hook can also record a reply that includes the proposal code. Repeating the same verdict is idempotent while the proposal is current. After acceptance, retry the original submission. A decline ends that proposal. Changed inputs or checkpoints require a fresh choice.
 

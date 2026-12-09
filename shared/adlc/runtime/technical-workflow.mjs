@@ -36,7 +36,7 @@ const requiredPinSections = {
 export function validateTechnicalInputs(graphId, input, { initialBaseline = false } = {}) {
   if (!initialBaseline && (Object.hasOwn(input ?? {}, 'initial_contract_baseline') ||
       input?.contract_merge_receipt?.source === 'initial-project-baseline')) {
-    throw new Error('Initial baseline bindings require verified local manual implementation');
+    throw new Error('Initial baseline bindings require verified local implementation');
   }
   const pins = validateContractPins(input?.contract_pins);
   for (const section of requiredPinSections[graphId] ?? []) {

@@ -627,10 +627,12 @@ export function validateDomain({
         const initialBaseline = graph.id === 'implementation' && graph.version === '0.1.11' &&
           state.initialContractBaseline?.source === 'initial-project-baseline';
         validateTechnicalInputs(graph.id, state.inputs ?? {}, { initialBaseline });
-        requireThat(
-          initialBaseline || attested(payload, 'currentContracts', 'publicationVerified'),
-          'Start requires locally attested current contracts and publication receipt',
-        );
+        if (initialBaseline && state.mode === 'assisted')
+          requireThat(attested(payload, 'currentContracts', 'initialBaselineReviewed'),
+            'Assisted start requires attested current contracts and a reviewed initial baseline');
+        else if (!initialBaseline)
+          requireThat(attested(payload, 'currentContracts', 'publicationVerified'),
+            'Start requires locally attested current contracts and publication receipt');
       }
     });
   if (action === 'decide' && graph.id === 'design-assurance' && node.id === 'assurance-disposition')

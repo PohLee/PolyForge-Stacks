@@ -63,6 +63,12 @@ test('a personal manual decision advances only after a matching harness reply', 
   const pending = decide();
   assert.equal(pending.status, 'awaiting-confirmation');
   assert.equal(pending.proposal.subjects.creative_brief.version, '1');
+  const code = pending.confirm.split(' ').at(-1);
+  const current = () => cli('confirmations');
+  assert.deepEqual(current(), [{ runId: 'personal', revision: pending.revision, code,
+    status: 'awaiting-confirmation', proposal: pending.proposal }]);
+  const route = () => cli('hook', ...run).routes[0];
+  assert.deepEqual(route().confirmations, [{ code, outcome: proposal.outcome, status: 'awaiting-confirmation' }]);
   const reply = (prompt, fields = {}, environment = env) => {
     const result = invoke([hookFile, 'codex'], {
       input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: session, prompt, ...fields }), env: environment,
@@ -88,10 +94,12 @@ test('a personal manual decision advances only after a matching harness reply', 
   assert.deepEqual(decide(), pending);
   assert.equal(cli('status', ...run).revision, pending.revision);
   cli('recover', ...run);
+  assert.deepEqual(current(), []);
   assert.match(reply(pending.confirm).stderr, /stale/);
   const updated = decide();
   assert.notEqual(updated.confirm, pending.confirm);
   assert.equal(reply(updated.decline).status, 0);
+  assert.deepEqual(current(), []);
   assert.throws(decide, /declined/);
   write('decision.json', { ...proposal, rationale: 'Owner checked the revised brief' });
   const final = decide();
@@ -105,10 +113,13 @@ test('a personal manual decision advances only after a matching harness reply', 
   write('decision.json', { ...proposal, rationale: 'Owner checked the revised brief' });
   assert.deepEqual(decide(), final);
   assert.equal(reply(final.confirm).status, 0);
+  assert.equal(route().action, 'retry-submission');
+  assert.equal(current().find(item => item.code === final.confirm.split(' ').at(-1)).status, 'confirmed');
   write('decision.json', { ...proposal, rationale: 'Different rationale' });
   assert.equal(decide().status, 'awaiting-confirmation');
   write('decision.json', { ...proposal, rationale: 'Owner checked the revised brief' });
   const completed = decide();
+  assert.deepEqual(current(), []);
   assert.equal(completed.ends[0].nodeId, 'no-design-work');
   assert.equal(completed.decisions[0].authority.method, 'harness');
   assert.equal(completed.decisions[0].subjectsSigned, false);

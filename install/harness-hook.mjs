@@ -114,7 +114,7 @@ function context() {
   const warning = skippedWarning(scan.skipped);
   if (timedOut) return warning + timeoutHint;
   if (!runs.length) return warning.trimEnd();
-  if (runs.length > 1) return warning + 'Multiple local PolyForge runs are active. Select a run explicitly before dispatch.';
+  if (runs.length > 1) return warning + 'Multiple local PolyForge runs are active. Use polyforge confirmations to inspect pending personal proposals. Select a run explicitly before dispatch.';
   const [{ runId, action, revision, routes = [], ends }] = runs;
   const hint = `PolyForge route: ${action}. Local run ${runId}. ` +
     `Use the run only for work the user authorized. Refresh with polyforge hook --run ${runId} ` +
@@ -137,23 +137,56 @@ function context() {
 const harness = process.argv[2];
 
 // This module also runs as a standalone project hook. Keep its dependencies built in.
-export function readPendingConfirmation(project, code) {
+function lookupConfirmation(project, code, { listing = false, runId = process.env.POLYFORGE_RUN_ID } = {}) {
   if (!/^[0-9a-f]{20}$/.test(code)) throw new Error('Invalid confirmation code');
   const bytes = readRun(path.join(project, '.polyforge/local/confirmations', code + '.pending'));
   if (bytes === null) return null;
   const proposal = JSON.parse(bytes);
   const digest = createHash('sha256').update(bytes).digest('hex');
   if (digest.slice(0, 20) !== code || typeof proposal.runId !== 'string' ||
-      !runPattern.test(proposal.runId) || path.relative(project, proposal.project) !== '' ||
-      (process.env.POLYFORGE_RUN_ID && process.env.POLYFORGE_RUN_ID !== proposal.runId))
+      !runPattern.test(proposal.runId) || path.relative(project, proposal.project) !== '')
     throw new Error('Confirmation does not match this project or run');
+  if (runId && runId !== proposal.runId) {
+    if (listing) return null;
+    throw new Error('Confirmation does not match this project or run');
+  }
   const state = JSON.parse(readRun(path.join(project, '.polyforge/local/runs', proposal.runId + '.json')));
   const message = JSON.parse(proposal.message);
   if (!state || state.approvalMode !== 'harness' || state.handoff || state.runId !== proposal.runId ||
       state.project !== proposal.project ||
-      createHash('sha256').update(JSON.stringify(state)).digest('hex') !== message.checkpoint)
+      createHash('sha256').update(JSON.stringify(state)).digest('hex') !== message.checkpoint) {
+    if (listing) return null;
     throw new Error('Proposal is stale. Request the current review or decision.');
-  return { digest, state, runId: proposal.runId };
+  }
+  return { digest, state, runId: proposal.runId, message };
+}
+
+export function readPendingConfirmation(project, code) {
+  return lookupConfirmation(project, code);
+}
+
+export function currentConfirmations(project, runId = process.env.POLYFORGE_RUN_ID) {
+  if (process.env.POLYFORGE_RUN_ID && process.env.POLYFORGE_RUN_ID !== runId) return [];
+  let names;
+  try {
+    names = readdirSync(path.join(project, '.polyforge/local/confirmations'));
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
+  const results = [];
+  for (const name of names.sort()) {
+    if (!/^[0-9a-f]{20}\.pending$/.test(name)) continue;
+    const code = name.slice(0, 20);
+    const pending = lookupConfirmation(project, code, { listing: true, runId });
+    if (!pending) continue;
+    const verdict = readConfirmation(pending.state, pending.digest);
+    if (verdict === 'decline') continue;
+    if (verdict !== null && verdict !== 'confirm') throw new Error('Invalid confirmation receipt');
+    results.push({ runId: pending.runId, revision: pending.state.revision, code,
+      status: verdict === 'confirm' ? 'confirmed' : 'awaiting-confirmation', proposal: pending.message });
+  }
+  return results;
 }
 
 // The checkpoint selects the store understood by its pinned runtime.
