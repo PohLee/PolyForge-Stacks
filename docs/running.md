@@ -33,6 +33,42 @@ polyforge start --stack adlc --graph implementation --version 0.1.13 --mode assi
 
 In assisted mode the CTO reviews the spike plan and the Principal Engineer reviews the resulting report. Each signs the exact candidate from an independent execution using the existing `sign-decision` and `review` commands. The Principal Engineer then routes the reviewed result to ticket planning, engineering follow-up or product follow-up. Decisions reserved for a human still require the authorized human signer. Product spike returns need a CPO agent signer in signed assisted mode. In every mode the assigned supervisor can accept a handoff receipt and close the source run. This acknowledges ownership of the follow-up item. A new experiment or change of scope requires separate authorization. Mode selection happens at start.
 
+## Import a local owner-approved contract revision
+
+Use this route for one existing active contract in a portable project. Keep the initial baseline manifest and the contract's ID, index location and backlog identity. Start from the currently approved contract commit. The first local revision names the initial baseline commit in `supersedes`. Later revisions name the previous approved local revision commit. Leave the prior `approval.json` in the candidate tree until the owner replaces it.
+
+Commit the revised contract files, the independent review evidence, and `<root>/local-revisions/<contract-id>/revision.json`. Use this manifest shape:
+
+```json
+{
+  "kind": "local-contract-revision",
+  "id": "platform-local-revisions",
+  "revisionId": "s07-r3",
+  "contractId": "PRC-268774637858",
+  "baselineCommit": "<exact initial baseline commit>",
+  "supersedes": "<exact prior approved contract commit>",
+  "summary": "Clarify S07 response and deadline handling",
+  "sources": [{ "path": "knowledge/contracts/local-revisions/PRC-268774637858/review.md", "sha256": "<sha256 of the review blob>" }]
+}
+```
+
+Reuse the local revision series `id` on later revisions and choose a distinct `revisionId` for each. Set the existing `contract.lock.json`'s `supersedes` to the same predecessor. Set `approvalManifest` to the revision manifest's `id`, `revisionId` and SHA-256 `digest`. List every contract document with its section, path and digest. Compute digests from exact committed Git bytes.
+
+The operator sets `POLYFORGE_CONTRACT_AUTHORITY` to an absolute, protected JSON file outside the checkout. Its `project` is the absolute project path. Its `keys` lists authorized Ed25519 public keys with `id`, `kind: "human"`, `roles: ["human-owner"]` and `publicKey` in PEM format. An existing `POLYFORGE_AUTHORITY` file can supply the same keys when the dedicated variable is unset. The dedicated variable lets owner signatures coexist with personal manual runs. Owners sign in their own trusted session after checking the exact candidate and review evidence.
+
+```sh
+polyforge sign-contract-revision --commit CANDIDATE_SHA --contract PRC-268774637858 --key OWNER_KEY --key-id OWNER_KEY_ID > approval.json
+```
+
+Commit the returned signature as `<root>/local-revisions/<contract-id>/approval.json` and integrate the reviewed files. Keep the signing key outside project and agent access. In a checkout containing the approved commit, import the revision and start a new run:
+
+```sh
+polyforge import-contract-revision --commit APPROVED_SHA --contract PRC-268774637858 > implementation-input.json
+polyforge start --stack adlc --graph implementation --version 0.1.13 --mode manual --inputs implementation-input.json
+```
+
+For signed assisted mode, use the same input with a signed start that attests `currentContracts` and `localRevisionReviewed`. Owner approval of the revision and authorization to start implementation are distinct. The runtime verifies the signed Git lineage and current files on start and continuation. An unrelated contract keeps its original baseline pins. A run on the revised contract needs a new start when its pinned revision is superseded. Hosted publication continues to use the Paperclip event and its own approval rules.
+
 ## Decide whether a spike is needed
 
 Implementation 0.1.13 starts with a short PE readiness assessment and independent CTO review. Use a spike when a material technical uncertainty can change the implementation decision and a bounded experiment can resolve it. State the decision, competing outcomes, falsifiable hypothesis and threshold. Use the current spec and repository evidence to decide. Honor any experiment required by the approved contract. Work with a known design and behavior that ordinary implementation tests can verify goes directly to ticket planning. Missing services, fixtures, a product decision or permissions are prerequisites to resolve.
