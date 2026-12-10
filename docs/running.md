@@ -228,3 +228,51 @@ with the assigned independent reviewer.
   proposal and checkpoint under the run lock and applies the saved disposition.
   Repeating an applied code returns its receipt. Decline uses the normal
   `polyforge decline CODE` path.
+
+## Experiment with functional evidence across a contract revision
+
+Use the standalone `scripts/revision-evidence-experiment.mjs` from the
+Stacks package or checkout, running it in the project Git repository. Start
+with two independently admitted runs and their Graph observation ledgers.
+The target ledger must be fresh. Set the plan's `baseCommit` to its exact
+baseline. Pass the output of Graph's `ticket-ledger show --run ID
+--revision-input` for each ledger and the bytes from its `extract` command for the source
+green event. Keep exports outside the working tree. The experiment only reads
+Git and the supplied exports.
+
+Add a repository-relative `reuseScope` path to the reviewed ticket **before**
+collecting source evidence. Commit this JSON file with the measured code:
+
+```json
+{
+  "kind": "functional", "ticketId": "T1", "contractId": "PRC-000000000001",
+  "acceptanceCheck": "Refund rounds to the currency precision",
+  "evidenceName": "refund.log",
+  "contractFiles": ["knowledge/contracts/2026/12/orders/product/refund.md"],
+  "implementationFiles": ["src/refund.mjs"], "testFiles": ["test/refund.test.mjs"],
+  "environmentFiles": ["ci/runner-image.lock", "package-lock.json"]
+}
+```
+
+```sh
+node "$STACKS/scripts/revision-evidence-experiment.mjs" \
+  --source old-ledger.json --target new-ledger.json --ticket T1 \
+  --lock knowledge/contracts/2026/12/orders/contract.lock.json \
+  --head FULL_TARGET_COMMIT --evidence refund.log
+```
+
+The pilot handles an independent ticket across one direct revision of the
+same contract. It checks exact pins, ancestry, both locks and document
+digests, the original evidence bytes and the recorded green, independent
+review and merge. The green and merge must cite the same tested commit.
+The criterion, ticket, declared scope, code, tests and environment files must
+match. Changes to out-of-scope documents in that contract and bound local
+revision metadata can qualify. Any unclassified repository change or missing
+proof yields `rerun`. Evaluate the JSON `status` explicitly.
+
+A `candidate-for-independent-review` report identifies the original evidence
+by event, digest and tested head. Give the reviewer the report, original
+bytes, new contract diff and measured environment. They must verify the
+source ledger's provenance, that the listed scope covers the criterion and
+that external conditions still match. Record a fresh disposition in the new
+run. The report carries no approval, completion, or capacity certification.
