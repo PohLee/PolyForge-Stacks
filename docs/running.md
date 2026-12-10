@@ -55,7 +55,7 @@ Run `polyforge confirmations` to collect the exact outstanding proposals across 
 
 When `polyforge hook --run ID` shows `wait-human` with confirmation codes, the proposal is ready for the owner. When it shows `retry-submission`, retry the original review or decision matching a confirmed code. Use the saved submission and preserve its reviewer identity and evidence. The list and hook are read-only.
 
-The harness records that choice by executing the matching `terminal.confirm` or `terminal.decline` argument list from `terminal.directory`. These commands work non-interactively. A native prompt hook can also record a reply that includes the proposal code. Repeating the same verdict is idempotent while the proposal is current. After acceptance, retry the original submission. A decline ends that proposal. Changed inputs or checkpoints require a fresh choice.
+The harness records that choice by executing the matching `terminal.confirm` or `terminal.decline` argument list from `terminal.directory`. These commands work non-interactively. A native prompt hook can also record a reply that includes the proposal code. Repeating the same verdict is idempotent while the proposal is current. After a receipt-only confirmation, retry the original submission. A replay-enabled proposal offers confirm-apply to complete the disposition in the same step. A decline ends that proposal. Changed inputs or checkpoints require a fresh choice.
 
 For an older pending personal proposal, the harness uses the updated dispatcher's `confirm <code> --project .` or `decline <code> --project .` from the original project. The pinned runtime consumes the same receipt on retry.
 
@@ -188,3 +188,43 @@ environment. A plan without capacity requirements declares an empty array.
    upper limits. Otherwise it yields `fail`. The last attempt for each criterion
    must pass on the integrated PR head. Independent review still evaluates the
    underlying evidence and its provenance.
+## Shared project readiness and local handoffs
+
+For a new implementation pilot, copy the `projectReadiness` output from the
+Graph project's `scripts/project-readiness.mjs` preflight into the start input.
+Add `implementationPrerequisites`, an array of catalog IDs required by the
+whole run. Use an empty array when dependencies vary by ticket. Both the
+catalog and its underlying schema, deferral or capability evidence are bound
+to a Git commit. The local runtime verifies those files during admission and
+recovery. Hosted assessment requires the Graph repository inspection service
+and uses its configured project repository. Approval of the assessment stays
+with the assigned independent reviewer.
+
+* Assess against the catalog's `baseCommit`. Preserve the owner and tracking
+  reference for each run-wide prerequisite. A missing or deferred run-wide
+  prerequisite routes to the blocked outcome.
+* In the ticket plan set `baseCommit` and `catalogPath` from the inventory.
+  List each ticket's required IDs in `requires` and its unresolved IDs in
+  `blockedPrerequisites`. Use empty arrays for independent work. Record held
+  tickets and their transitive dependents in the ledger's blocked group.
+  A revised baseline belongs to a new run.
+* `polyforge status-brief --run ID` displays current routes and the responsible
+  role, confirmation codes where applicable, and outstanding shared blockers
+  on a blocked exit. Add `--target origin/main` for target-side drift against
+  the recorded base and relevant ticket or schema paths. An unavailable base
+  is reported explicitly. For ticket-level drift use the Graph ledger's
+  `brief --run ID --target REF` against the same reviewed plan.
+* For first-pass independent review use `polyforge review-brief --run ID
+  --node NODE --extract measurements`. Artifacts may provide a `measurements`
+  object containing nonnegative integer `expectedSamples`, `observedSamples`,
+  `testsPassed`, `testsFailed`, `testsSkipped` and `durationMs`. Only those
+  typed facts are projected from the current attempt. Missing observations
+  stay absent. Reviewers still inspect candidate references and corroborate
+  the measurements.
+* To enable single-step owner confirmation for a **new personal manual run**,
+  add `"confirmationReplay":true` at start. Present the exact proposal and
+  evidence. After the owner's explicit acceptance, run the offered
+  `polyforge confirm-apply --run ID --code CODE`. It revalidates the original
+  proposal and checkpoint under the run lock and applies the saved disposition.
+  Repeating an applied code returns its receipt. Decline uses the normal
+  `polyforge decline CODE` path.

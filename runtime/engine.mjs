@@ -21,8 +21,10 @@ import { checkSeat } from './seats.mjs';
 import { triageSummary, defectCaseReview } from '../shared/adlc/review-summaries.mjs';
 import { isRunId } from './run-id.mjs';
 import { readProjectMemory } from './project-memory.mjs';
+import { statusDrift } from './status-drift.mjs';
 import { hasPaperclipAssignment } from './harness-context.mjs';
 import { confirmation, localOwner } from './harness-confirmation.mjs';
+import { readPendingConfirmation, recordConfirmation, readConfirmation } from '../install/harness-hook.mjs';
 import { projectPath, sameProjectPath } from './project-path.mjs';
 import { verifyFrozenRedTests } from './frozen-red-tests.mjs';
 import { verifyInitialImplementationBaseline } from './initial-contract-baseline.mjs';
@@ -190,8 +192,11 @@ function mutation(opts, action, fn, proposal) {
         proposal.authority = { method: 'harness', digest: receipt.digest };
       }
     }
+    if (opts.confirmDigest && (!c.state.confirmationReplay || receipt?.digest !== opts.confirmDigest))
+      fail('The checkpoint or proposal changed. Request the current proposal.');
     const result = fn(c, proposal, localActor);
     // Validate the whole transition before presenting it. Only persist it after consent.
+    if (opts.confirmDigest) recordConfirmation({ state: c.state, digest: receipt.digest }, 'confirm');
     if (receipt && !receipt.accepted()) return receipt.request(opts.replyContext);
     save(opts.project, c.state);
     return result ?? c.state;
@@ -347,6 +352,7 @@ export function start({
       fail('Harness confirmation requires manual mode without a configured operator authority');
     state.approvalMode = 'harness';
     state.confirmationStore = 'project';
+    if (inputs.confirmationReplay === true) state.confirmationReplay = true;
   }
   if (allowed) {
     const grant = state.approvalMode === 'harness' ? { ...localOwner, modes: ['manual'] } : trust(project).starter;
@@ -463,8 +469,13 @@ export function status(opts) {
         'build-tickets': 'Bind ticketPlan and record functional evidence for each ledger entry. Capacity may remain pending.',
         'integrate-candidate': 'Bind ticketPlan and capacityResults to the integrated head. See Preregister ticket acceptance in docs/running.md.'
       }[n.id];
-      return { ...n, ...(localPurpose && { purpose: localPurpose }),
-        ...(acceptanceGuidance && { purpose: (localPurpose || n.purpose) + ' ' + acceptanceGuidance }), fields, rules,
+      const readinessGuidance = c.state.inputs?.projectReadiness && {
+        'assess-spike-readiness': 'Check the run-wide IDs in implementationPrerequisites against the pinned project inventory and reuse their owner and tracking reference.',
+        'plan-tickets': 'Cite baseCommit and catalogPath. Cross-check requires and blockedPrerequisites on each ticket against the reviewed capability and DDL inventory.',
+        'build-tickets': 'Record tickets held by shared prerequisites and their dependents as blocked. Independent tickets can proceed.'
+      }[n.id];
+      const purpose = [localPurpose || n.purpose, acceptanceGuidance, readinessGuidance].filter(Boolean).join(' ');
+      return { ...n, ...(purpose && { purpose }), fields, rules,
         ...(role && { harnessAgentRole: role }), reviewPacket: packet, methods: c.definition.workflowMethods?.[c.graph.id] || [] };
     }),
   };
@@ -479,7 +490,7 @@ export function next(opts) {
 }
 
 // A first-pass reviewer must not inherit the coordinator's checkpoint or author narrative.
-export function reviewBrief(opts, nodeId) {
+export function reviewBrief(opts, nodeId, { observations = false } = {}) {
   guard();
   const { state, graph } = readCheckpoint(opts);
   const attempt = state.pendingReview?.[nodeId]?.attempt;
@@ -488,9 +499,21 @@ export function reviewBrief(opts, nodeId) {
   checkInitialImplementationBaseline(state);
   const node = graph.nodes.find(node => node.id === nodeId);
   const { candidateRefs } = reviewPacket(state, nodeId, attempt);
+  const measurements = [];
+  if (observations) for (const record of state.artifactHistory.filter(row => row.nodeId === nodeId && row.attempt === attempt)) {
+    const facts = {};
+    // Only typed numeric facts can enter the optional blind extract.
+    for (const key of ['expectedSamples', 'observedSamples', 'testsPassed', 'testsFailed', 'testsSkipped', 'durationMs']) {
+      const value = record.value?.measurements?.[key];
+      if (Number.isSafeInteger(value) && value >= 0) facts[key] = value;
+    }
+    if (Object.keys(facts).length) measurements.push({ kind: record.name, version: record.version, facts });
+  }
   return { runId: state.runId, revision: state.revision, graphId: graph.id, graphVersion: graph.version,
-    nodeId, attempt, supervisorRole: node.review.supervisorRole, candidateRefs,
-    instruction: 'Inspect the versioned candidate using separately prepared technical evidence. Save your initial findings and disposition before reading the author guide, self-review or full checkpoint. Ask the coordinator for a clean technical extract if it is missing.' };
+    nodeId, attempt, supervisorRole: node.review.supervisorRole, candidateRefs, ...(observations && { measurements }),
+    instruction: observations
+      ? 'Verify the reported measurements against the pinned candidate. Treat omitted facts as unknown. Record independent findings before reading author commentary.'
+      : 'Inspect the versioned candidate using separately prepared technical evidence. Save your initial findings and disposition before reading the author guide, self-review or full checkpoint. Ask the coordinator for a clean technical extract if it is missing.' };
 }
 
 function nextRoute(state, node) {
@@ -516,7 +539,7 @@ function nextRoute(state, node) {
 }
 
 // A passive integration point. It never submits work or resumes a gate.
-export function hook(opts) {
+export function hook(opts, { brief = false, target } = {}) {
   if (hasPaperclipAssignment()) return { action: 'host', dispatch: false };
   const s = status(opts);
   const action = s.handoff
@@ -526,8 +549,23 @@ export function hook(opts) {
       : !s.active.length
         ? 'ended'
         : 'inspect';
-  if (action === 'inspect') checkInitialImplementationBaseline(s);
-  const routes = action === 'inspect' ? s.instructions.map((node) => nextRoute(s, node)) : [];
+  let baselineError;
+  if (action === 'inspect') {
+    try { checkInitialImplementationBaseline(s); }
+    catch (error) { if (!brief) throw error; baselineError = error.message; }
+  }
+  const routes = action === 'inspect' ? s.instructions.map(node => {
+    const route = nextRoute(s, node);
+    if (brief) route.owner = route.action === 'wait-human' ? 'human-owner' :
+      route.action === 'review' ? (node.harnessAgentRole || (s.approvalMode === 'harness' && node.review?.decisionType ?
+        'human-owner' : node.review?.supervisorRole)) : node.role;
+    return route;
+  }) : [];
+  if (brief) return { runId: s.runId, graphId: s.graphId, version: s.graphVersion, revision: s.revision,
+    action: baselineError ? 'wait-baseline' : action, routes: baselineError ? [] : routes, ...(baselineError && { reason: baselineError }),
+    ...(target && { drift: statusDrift(s, target) }),
+    ends: s.ends.map(e => e.output), ...(s.spikeReadiness?.outcome === 'blocked' && { blockers: s.spikeReadiness.prerequisites
+      .filter(r => r.status === 'missing').map(({ capabilityId, owner, trackingRef }) => ({ capabilityId, owner, trackingRef })) }) };
   return { action, dispatch: false, runId: s.runId, revision: s.revision, active: s.active, ends: s.ends, routes,
     ...(action === 'ended' && s.spikeReadiness && { spikeReadiness: s.spikeReadiness }),
     ...(action === 'ended' && s.spikeReturn && { spikeReturn: s.spikeReturn }),
@@ -682,6 +720,26 @@ export function submit(opts, payload) {
     return c.state;
   });
 }
+export function confirmAndApply(opts, code) {
+  guard();
+  if (!/^[0-9a-f]{20}$/.test(code)) fail('Invalid confirmation code');
+  const { state, graph } = readCheckpoint(opts);
+  if (!state.confirmationReplay || state.approvalMode !== 'harness') fail('Start a new personal run with confirmationReplay enabled');
+  const prior = [...state.reviews, ...state.decisions].find(row =>
+    row.authority?.method === 'harness' && row.authority.digest.startsWith(code));
+  if (prior && readConfirmation(state, prior.authority.digest, { recorded: true }) === 'confirm')
+    return { runId: state.runId, revision: state.revision, code, applied: true };
+  const pending = readPendingConfirmation(state.project, code);
+  if (!pending || pending.runId !== state.runId) fail('No matching pending proposal in this run');
+  const proposal = {};
+  for (const key of ['nodeId', 'actor', 'session', 'outcome', 'rationale', 'evidence', 'supportingEvidence', 'attestation', 'isolationEvidence'])
+    if (Object.hasOwn(pending.message, key)) proposal[key] = pending.message[key];
+  const node = current({ state, graph }, proposal.nodeId);
+  const apply = node.type === 'decision' ? decide : review;
+  const result = apply({ ...opts, confirmDigest: pending.digest }, proposal);
+  return { runId: state.runId, revision: result.revision, code, applied: true };
+}
+
 export function review(opts, proposal) {
   return mutation(opts, 'review', (c, payload, owner) => {
     const n = current(c, payload.nodeId, 'task');

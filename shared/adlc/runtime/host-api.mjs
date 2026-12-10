@@ -2,6 +2,7 @@ import { validateAdmissionPlan, checkAdmissionRoute } from '../admission.mjs';
 import { createHash } from 'node:crypto';
 import { pack } from '../index.mjs';
 import { acceptanceArtifacts, checkPlanRevision, checkTicketAcceptance, ticketAcceptanceEnabled } from './ticket-acceptance.mjs';
+import { readinessArtifacts, readinessIndex, checkReadinessArtifact } from './project-readiness.mjs';
 import { blocksAcceptance, checkAttemptGuardrails, checkGuardrails, checkPrincipleProposal, principleIdsFrom, requiresGuardrails } from './engineering-principles.mjs';
 import { checkReviewHandoff } from '../../adlc-creative-team/contracts/review-handoff.mjs';
 import { mergeProducers, currentAttemptPayload } from '../merge-producers.mjs';
@@ -63,6 +64,10 @@ function latestPayload(run,nodeId,kind) {
 }
 
 function checkAcceptanceSubmission(run, nodeId, kind, payload) {
+  if (readinessArtifacts[nodeId] === kind) {
+    const index = readinessIndex(run.graph, run.input);
+    if (index) checkReadinessArtifact(run.input, index, kind, payload, latestPayload(run, 'plan-tickets', 'technical_tickets'));
+  }
   if (run.input?.ticketAcceptance === undefined || acceptanceArtifacts[nodeId] !== kind) return;
   ticketAcceptanceEnabled(run.graph, run.input.ticketAcceptance);
   checkTicketAcceptance(kind, payload, latestPayload(run, 'plan-tickets', 'technical_tickets'),
@@ -327,8 +332,13 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     const { contract_pins: pins, pr_head: pr } = run.input;
     const read = (node, kind) => latestPayload(run, node, kind);
     if (leadImplementation(run)) {
-      if (Object.hasOwn(acceptanceArtifacts, nodeId))
-        checkAcceptanceSubmission(run, nodeId, acceptanceArtifacts[nodeId], payloads[acceptanceArtifacts[nodeId]]);
+      if (nodeId === 'assess-spike-readiness' && run.input.projectReadiness !== undefined) {
+        readinessIndex(run.graph, run.input);
+        if (!services?.verifyReadinessInventory) throw new Error('Hosted project readiness requires a repository evidence reader');
+        await services.verifyReadinessInventory(run.input.projectReadiness);
+      }
+      if (Object.hasOwn(readinessArtifacts, nodeId))
+        checkAcceptanceSubmission(run, nodeId, readinessArtifacts[nodeId], payloads[readinessArtifacts[nodeId]]);
       if (run.graph.version === '0.1.13' && nodeId === 'inspect-spike')
         checkPreparedSpike(payloads.spike_plan, read('assess-spike-readiness', 'spike_readiness'));
       if (payloads.spike_return_receipt) checkReceivedSpike(run, nodeId, payloads.spike_return_receipt, actor.id);
@@ -572,6 +582,13 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     }
     try { ticketAcceptanceEnabled(run.graph, run.input?.ticketAcceptance); }
     catch (error) { addIssue('ticket-acceptance-invalid','input.ticketAcceptance',error.message,'Restore the original run inputs.'); }
+    try {
+      if (readinessIndex(run.graph, run.input) && run.nodeStates['assess-spike-readiness']?.attempts?.length) {
+        if (!services?.verifyReadinessInventory) throw new Error('Hosted project readiness requires a repository evidence reader');
+        await services.verifyReadinessInventory(run.input.projectReadiness);
+      }
+    }
+    catch (error) { addIssue('project-readiness-invalid','input.projectReadiness',error.message,'Restore the original project inventory.'); }
     for(const node of run.graph.nodes) {
       const state=run.nodeStates[node.id];
       if(!state) {
@@ -676,6 +693,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
         (request.graphVersion === undefined || item.version === request.graphVersion));
       if (!graph) throw new Error('Graph not found in pinned Pack');
       ticketAcceptanceEnabled(graph, args.input?.ticketAcceptance);
+      readinessIndex(graph, args.input);
       const target = { graph };
       if (automatedMerge(target)) request.mode = automationMode(args.mode, await projectConfig(args));
       if (pinnedTechnicalRun(target)) {

@@ -73,6 +73,22 @@ function readTree(git, commit) {
 
 const json = (path, blobs) => JSON.parse(validateContractDocument(path, blobs.get(path)));
 
+export function verifyReadinessInventory(project, snapshot) {
+  const git = (args, input) => execFileSync('git', ['--no-replace-objects', ...args], {
+    cwd: project, input, windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  if (!isGitObjectId(snapshot.baseCommit) ||
+      git(['rev-parse', '--verify', snapshot.baseCommit + '^{commit}']).toString().trim() !== snapshot.baseCommit)
+    throw new Error('Project readiness requires an exact commit');
+  const tree = readTree(git, snapshot.baseCommit);
+  const proofs = [snapshot.catalog, ...snapshot.entries.flatMap(entry => entry.evidence)];
+  const blobs = readBlobs(tree, new Set(proofs.map(proof => proof.path)), git);
+  for (const proof of proofs) if (digest(blobs.get(proof.path)) !== proof.sha256)
+    throw new Error('Project readiness evidence differs from Git: ' + proof.path);
+  if (!isDeepStrictEqual(JSON.parse(blobs.get(snapshot.catalog.path)).entries, snapshot.entries))
+    throw new Error('Project readiness differs from the committed catalog');
+}
+
 function readBaseline({ project, commit, root }) {
   validateContractPath(root);
   const git = (args, input) => execFileSync('git', ['--no-replace-objects', '--literal-pathspecs', ...args], {

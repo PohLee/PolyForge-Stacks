@@ -11,6 +11,7 @@ import {
   submit,
   review,
   reviewBrief,
+  confirmAndApply,
   decide,
   recover,
   decisionSigningMessage,
@@ -24,7 +25,9 @@ const usage = `PolyForge portable runtime
   import-baseline --commit COMMIT [--contract ID] [--for implementation] [--root PATH] [--project DIR]
   start --stack ID --graph ID --mode manual|assisted|autonomous --inputs FILE [--version VERSION] [--project DIR] [--run ID]
   next|status|hook|recover --run ID [--project DIR]
-  review-brief --run ID --node ID [--project DIR]
+  review-brief --run ID --node ID [--extract measurements] [--project DIR]
+  confirm-apply --run ID --code CODE [--project DIR]
+  status-brief --run ID [--target REF] [--project DIR]
   child-start|child-collect --run ID --node ID [--project DIR]
   sign-decision|sign-attestation --run ID --data FILE --key FILE --key-id ID
   sign-start --stack ID --mode MODE --run ID --graph ID --version VERSION --inputs FILE --data FILE --key FILE --key-id ID
@@ -110,9 +113,16 @@ try {
     if (!opts.run || !opts.node) throw new Error('--run and --node are required');
     result = (command === 'child-start' ? startChild : collectChild)(common, opts.node);
   } else if (command === 'review-brief') {
-    if (!opts.run || !opts.node || Object.keys(opts).some(key => !['run', 'node', 'project'].includes(key)))
+    if (!opts.run || !opts.node || (opts.extract !== undefined && opts.extract !== 'measurements') ||
+        Object.keys(opts).some(key => !['run', 'node', 'project', 'extract'].includes(key)))
       throw new Error('review-brief requires --run and --node and accepts --project');
-    result = reviewBrief(common, opts.node);
+    result = reviewBrief(common, opts.node, { observations: opts.extract === 'measurements' });
+  } else if (command === 'confirm-apply') {
+    if (!opts.run || !opts.code || Object.keys(opts).some(k => !['run','code','project'].includes(k))) throw new Error('Expected --run ID --code CODE');
+    result = confirmAndApply(common, opts.code);
+  } else if (command === 'status-brief') {
+    if (!opts.run || Object.keys(opts).some(k => !['run','project','target'].includes(k))) throw new Error('Expected --run ID [--target REF]');
+    result = hook(common, { brief: true, target: opts.target });
   } else if (['next', 'status', 'hook', 'recover'].includes(command)) {
     if (!opts.run) throw new Error('--run is required');
     if (command === 'hook' && Object.keys(opts).some((option) => !['run', 'project'].includes(option)))

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { validateDomain } from '../runtime/domain.mjs';
+import { readinessIndex, checkReadinessArtifact } from '../shared/adlc/runtime/project-readiness.mjs';
 import { pack } from '../shared/adlc/index.mjs';
 import { createAdlcHostApi } from '../shared/adlc/runtime/host-api.mjs';
 import { checkPlanRevision, checkTicketAcceptance, ticketAcceptanceEnabled } from '../shared/adlc/runtime/ticket-acceptance.mjs';
@@ -18,6 +19,27 @@ const ledger = { ticketPlan, done: [{ ticketId: 'T', functional: { outcome: 'pas
 const attempt = { headSha, evidenceRef: 'trace', environment: rule.environment, load: rule.load, samples: [6, 4, 5, 5], outcome: 'pass' };
 const report = (...attempts) => ({ ticketPlan, headSha, capacityResults: [{ ticketId: 'T', criterionId: 'lock', attempts }] });
 const check = value => checkTicketAcceptance('implementation_pr', value, plan, ledger);
+
+test('a shared dependency holds only its consumers, including downstream tickets', () => {
+  const catalog = { path: 'catalog.json', sha256: 'a'.repeat(64) };
+  const entry = { id: 'role.metadata', kind: 'ddl', owner: 'platform', trackingRef: 'schema/2',
+    status: 'deferred', evidence: [catalog] };
+  const inputs = { projectReadiness: { version: 1, baseCommit: headSha, catalog, entries: [entry] }, implementationPrerequisites: [] };
+  const index = readinessIndex(graph, inputs);
+  const tickets = { baseCommit: headSha, catalogPath: catalog.path, tickets: [
+    { id: 'B', blockedBy: ['A'], requires: [], blockedPrerequisites: [] },
+    { id: 'A', blockedBy: [], requires: [entry.id], blockedPrerequisites: [entry.id] },
+    { id: 'C', blockedBy: [], requires: [], blockedPrerequisites: [] }] };
+  checkReadinessArtifact(inputs,index,'technical_tickets',tickets);
+  const held = { blocked: [{ ticketId: 'A' },{ ticketId: 'B' }], done: [{ ticketId: 'C' }] };
+  checkReadinessArtifact(inputs,index,'completion_ledger',held,tickets);
+  assert.throws(() => checkReadinessArtifact(inputs,index,'completion_ledger',{ ...held, blocked: [held.blocked[0]] },tickets), /blocked: B/);
+  assert.throws(() => checkReadinessArtifact(inputs,index,'implementation_pr',{},tickets), /before integration/);
+  inputs.implementationPrerequisites.push(entry.id);
+  assert.throws(() => checkReadinessArtifact(inputs,index,'spike_readiness',{ baseCommit: headSha, outcome:'skip', prerequisites:[] }), /shared prerequisite/);
+  tickets.tickets[1].blockedPrerequisites = [];
+  assert.throws(() => checkReadinessArtifact(inputs,index,'technical_tickets',tickets), /deferred prerequisite/);
+});
 
 test('review can revise a proposed plan, while measured standards retain their history', () => {
   const changed = { ...plan, criteria: [{ ...rule, maximum: 25 }] };

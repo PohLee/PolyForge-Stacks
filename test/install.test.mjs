@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hash = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const freshTemp = (prefix) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
-function personalDecision(t, previousPackage) {
+function personalDecision(t, previousPackage, extraInputs = {}) {
   const project = freshTemp('polyforge-personal-');
   t.after(() => fs.rmSync(project, { recursive: true, force: true }));
   const env = { ...process.env };
@@ -28,7 +28,7 @@ function personalDecision(t, previousPackage) {
   }
   const installed = previousPackage ? cli('update', '--scope', 'project') :
     cli('init', '--scope', 'project', '--stacks', 'adlc-creative');
-  write('inputs.json', { scope: 'none', surfaceMode: 'none', explorationMode: 'none' });
+  write('inputs.json', { scope: 'none', surfaceMode: 'none', explorationMode: 'none', ...extraInputs });
   const run = ['--run', 'personal'];
   const started = cli('start', ...run, '--stack', 'adlc-creative', '--graph', 'creative-intake',
     '--mode', 'manual', '--inputs', 'inputs.json');
@@ -105,6 +105,29 @@ test('init recommends a project-bound assisted grant and saves one editable choi
   ok(...init);
   ok('update', '--scope', 'project');
   assert.equal(fs.existsSync(file), false);
+});
+
+test('explicit replay applies the exact owner proposal once through the pinned dispatcher', t => {
+  const { cli, run, write, project, proposal, invoke } = personalDecision(t, undefined, { confirmationReplay: true });
+  const request = () => cli('decide', ...run, '--data', 'decision.json');
+  const first = request().confirm.split(' ').at(-1);
+  write('decision.json', { ...proposal, rationale: 'Alternate disposition' });
+  const rejected = request().confirm.split(' ').at(-1);
+  const decline = invoke([path.join(root, 'bin/polyforge.mjs'), 'decline', rejected, '--project', project]);
+  assert.equal(decline.status, 0, decline.stderr);
+  assert.throws(() => cli('confirm-apply', ...run, '--code', rejected), /different verdict|declined/);
+  fs.unlinkSync(path.join(project, 'decision.json'));
+  const apply = () => cli('confirm-apply', ...run, '--code', first);
+  const brief = cli('status-brief', ...run);
+  assert.equal(brief.routes[0].owner, 'human-owner');
+  assert.equal(brief.inputs, undefined);
+  const accepted = apply();
+  assert.equal(accepted.applied, true);
+  assert.deepEqual(apply(), accepted);
+  const state = cli('recover', ...run);
+  assert.equal(state.decisions.length, 1);
+  assert.equal(state.decisions[0].rationale, proposal.rationale);
+  assert.throws(() => cli('confirm-apply', ...run, '--code', rejected), /stale/);
 });
 
 test('a personal manual decision advances only after a matching harness reply', (t) => {
