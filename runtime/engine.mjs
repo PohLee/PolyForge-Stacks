@@ -458,7 +458,13 @@ export function status(opts) {
       const role = (pending || n.type === 'decision') && harnessAgentRole(c.state, n, rules);
       const packet = pending && n.review?.decisionType ? reviewPacket(c.state, id, pending.attempt) : undefined;
       const localPurpose = c.state.initialContractBaseline && localImplementationPurpose[n.id];
-      return { ...n, ...(localPurpose && { purpose: localPurpose }), fields, rules,
+      const acceptanceGuidance = c.state.inputs?.ticketAcceptance && {
+        'plan-tickets': 'Assign the preregistered capacityCriteria IDs and review functional and capacity checks separately.',
+        'build-tickets': 'Bind ticketPlan and record functional evidence for each ledger entry. Capacity may remain pending.',
+        'integrate-candidate': 'Bind ticketPlan and capacityResults to the integrated head. See Preregister ticket acceptance in docs/running.md.'
+      }[n.id];
+      return { ...n, ...(localPurpose && { purpose: localPurpose }),
+        ...(acceptanceGuidance && { purpose: (localPurpose || n.purpose) + ' ' + acceptanceGuidance }), fields, rules,
         ...(role && { harnessAgentRole: role }), reviewPacket: packet, methods: c.definition.workflowMethods?.[c.graph.id] || [] };
     }),
   };

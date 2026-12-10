@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { acceptanceArtifacts, checkPlanRevision, checkTicketAcceptance, ticketAcceptanceEnabled } from '../shared/adlc/runtime/ticket-acceptance.mjs';
 import {
   readProductCouncil,
   checkCouncilManifest,
@@ -299,6 +300,23 @@ export function validateDomain({
   };
   const creative = isCreative(definition, graph);
   const contractRun = projectContractRun(graph, state, { creative });
+  if (state.inputs?.ticketAcceptance !== undefined) run(() => {
+    const policy = state.inputs.ticketAcceptance;
+    ticketAcceptanceEnabled(graph, policy);
+    const plan = completedArtifact(state, 'plan-tickets', 'technical_tickets');
+    const ledger = completedArtifact(state, 'build-tickets', 'completion_ledger');
+    for (const [producer, kind] of Object.entries(acceptanceArtifacts)) {
+      const current = state.artifacts?.[kind];
+      const submitting = action === 'submit' && node?.id === producer;
+      if (!submitting && !(action === 'recover' && (state.completed?.[producer] || current?.nodeId === producer))) continue;
+      const record = submitting ? payload.artifacts?.[kind]?.value : current?.nodeId === producer ? current.value : undefined;
+      checkTicketAcceptance(kind, record, plan, ledger);
+      if (kind === 'technical_tickets') {
+        const history = (id, name) => (state.artifactHistory ?? []).filter(r => r.nodeId === id && r.name === name).map(r => r.value);
+        checkPlanRevision(record, history('plan-tickets', kind), history('build-tickets', 'completion_ledger'));
+      }
+    }
+  });
   const handoff = reviewHandoffs[graph.id];
   if (handoff && ['submit', 'recover'].includes(action)) {
     const submitting = action === 'submit';

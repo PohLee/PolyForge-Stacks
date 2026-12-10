@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -173,6 +173,18 @@ test('imports every reviewed product contract from the exact committed baseline'
   const next = invoke('next', '--run', opts.runId);
   assert.equal(next.status, 0, next.stderr);
   assert.match(JSON.parse(next.stdout).instructions[0].purpose, /Assign each ticket to a local developer/);
+  assert.doesNotMatch(JSON.parse(next.stdout).instructions[0].purpose, /capacityCriteria/);
+  const checkpointPath = join(project, '.polyforge/local/runs/implementation.json');
+  const existing = readFileSync(checkpointPath);
+  const pilotInputs = { ...inputs, ticketAcceptance: { version: 1 } };
+  assert.match(start(pilotInputs, 'wrong-pilot-version', 'implementation', 'manual', '0.1.12').stderr, /requires implementation@0.1.13/);
+  const pilot = start(pilotInputs, 'acceptance-pilot');
+  assert.equal(pilot.status, 0, pilot.stderr);
+  readiness('acceptance-pilot', 'skip');
+  const pilotNext = invoke('next', '--run', 'acceptance-pilot');
+  assert.equal(pilotNext.status, 0, pilotNext.stderr);
+  assert.match(JSON.parse(pilotNext.stdout).instructions[0].purpose, /capacityCriteria/);
+  assert.deepEqual(readFileSync(checkpointPath), existing);
 
   for (const [outcome, role] of [['pe', 'principal-engineer'], ['product', 'product-owner']]) {
     const runId = 'return-' + outcome;

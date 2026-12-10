@@ -142,3 +142,49 @@ Run state lives in `.polyforge/local/runs`. Back it up privately. `recover --run
 For manual architecture-improvement, an independent human reviewer must be authorized as both `human-owner` and `principal-engineer` to review the CTO-authored prioritization. Recovery checks recorded supervisor signatures and current role authority. For reviews recorded with the portable evidence protocol, it also rechecks the candidate and self-review occurrence. The operator must verify separate architecture-improvement authorization for a backlog item against its source decision and project.
 
 The ADLC 1.0.0 role consolidation is a prelaunch candidate with a changed Pack digest. Use a fresh isolated store for this candidate. Do not replace an existing registered 1.0.0 Pack or reinterpret runs pinned to it. A real upgrade requires a separate Pack version and preservation of existing run pins.
+## Preregister ticket acceptance for a new implementation
+
+With a release supporting ticket acceptance, opt in before signing or starting
+a new `implementation@0.1.13` run by adding `"ticketAcceptance":{"version":1}`
+to its input. Runs that omit the field retain the existing acceptance path.
+During ticket planning the author sets `technical_tickets.criteria`, choosing
+the thresholds, timing boundaries and sample count for the contract and test
+environment. A plan without capacity requirements declares an empty array.
+
+```json
+{
+  "criteria": [
+    { "id": "lock-budget", "metric": "budget overrun", "unit": "ms",
+      "environment": "dedicated-db-2cpu", "load": "200 waiters",
+      "start": "request queued", "stop": "cancellation observed",
+      "samples": 200, "percentile": 99, "limit": 5, "maximum": 25 }
+  ]
+}
+```
+
+1. Keep each ticket's functional `acceptanceCheck` and add `capacityCriteria`,
+   an array of criterion IDs. Assign each criterion exactly once. Use an empty
+   array for tickets with functional checks only. The independent plan reviewer
+   checks feasibility, ownership and whether the runner can distinguish a
+   missing sample from a zero. Revisions require a new plan version and review.
+   After the build has reported against a plan, preserve that run and its
+   measurements. Record the reason and prior result when submitting revised
+   thresholds for independent review in a new run.
+2. At `build-tickets`, add `ticketPlan: {"id":"plan","version":"1"}` to the
+   completion ledger using the reviewed plan's actual ID and version. Add
+   `functional: {"outcome":"pass","evidenceRef":"tests/result"}` to each row.
+   Outcomes are `pass`, `fail` and `unverified`. Only a functional pass can
+   enter `done`. Capacity can remain pending while functionally complete tickets
+   advance to integration.
+3. At `integrate-candidate`, add the same `ticketPlan` reference and
+   `capacityResults` to the `implementation_pr` payload. Each result has
+   `ticketId`, `criterionId` and a chronological `attempts` array. Each attempt
+   carries its tested `headSha`, `environment`, `load`, raw numeric `samples`
+   in the criterion's unit, `evidenceRef` and `outcome`. Keep prior failed and
+   invalid attempts with their original evidence. Wrong environment, workload
+   or sample count yields `invalid`. Set `invalidReason` for collection failures
+   even if the count matches. A complete valid sample set yields `pass` when
+   both the nearest-rank percentile and observed maximum meet their respective
+   upper limits. Otherwise it yields `fail`. The last attempt for each criterion
+   must pass on the integrated PR head. Independent review still evaluates the
+   underlying evidence and its provenance.
