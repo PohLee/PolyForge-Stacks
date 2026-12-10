@@ -502,9 +502,13 @@ export function status(opts) {
         'plan-tickets': 'Cite baseCommit and catalogPath. Cross-check requires and blockedPrerequisites on each ticket against the reviewed capability and DDL inventory.',
         'build-tickets': 'Record tickets held by shared prerequisites and their dependents as blocked. Independent tickets can proceed.'
       }[n.id];
+      const selfReviewGuidance = c.state.inputs?.ticketAcceptance?.version === 2 && {
+        'plan-tickets': 'For high-risk tickets name the targeted regression in focusedCheck.',
+        'build-tickets': 'Check each ticket diff against its acceptanceCheck once. Reuse passing evidence in selfReviewRef and record selfReviewMs. For a planned risk or a corrected finding attach focusedResult on the green commit. See Ticket self-review pilot in docs/running.md.'
+      }[n.id];
       const waitingForStart = councilGraph(c.graph) && councilSeats.includes(id) && !councilStarted(c.state);
       const purpose = waitingForStart ? 'Wait for the operator to request PolyForge Juries ' + c.state.runId + ' in chat or run polyforge juries-start --run ' + c.state.runId :
-        [localPurpose || n.purpose, acceptanceGuidance, readinessGuidance].filter(Boolean).join(' ');
+        [localPurpose || n.purpose, acceptanceGuidance, readinessGuidance, selfReviewGuidance].filter(Boolean).join(' ');
       return { ...n, ...(purpose && { purpose }), fields, rules,
         ...(role && { harnessAgentRole: role }), reviewPacket: packet, methods: c.definition.workflowMethods?.[c.graph.id] || [] };
     }),

@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { isGitObjectId } from '../../adlc-creative-team/contracts/git-object-id.mjs';
 
 const text = value => typeof value === 'string' && value.trim().length > 0;
 const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
@@ -6,8 +7,10 @@ const requireFact = (condition, message) => { if (!condition) throw new Error(me
 
 export function ticketAcceptanceEnabled(graph, policy) {
   if (policy === undefined) return false;
-  requireFact(graph?.id === 'implementation' && ['0.1.13', '0.1.14'].includes(graph.version) &&
-    policy?.version === 1 && Object.keys(policy).length === 1, 'Ticket acceptance requires implementation@0.1.13 or 0.1.14 and the version 1 opt-in');
+  const supported = (policy?.version === 1 && ['0.1.13', '0.1.14'].includes(graph?.version)) ||
+    (policy?.version === 2 && graph?.version === '0.1.14');
+  requireFact(graph?.id === 'implementation' && supported && Object.keys(policy).length === 1,
+    'Ticket acceptance v1 requires implementation@0.1.13 or 0.1.14. The v2 ticket self-review pilot requires 0.1.14.');
   return true;
 }
 
@@ -23,13 +26,15 @@ function validateCriteria(criteria) {
   }
 }
 
-function assignments(plan) {
+function assignments(plan, policy) {
   requireFact(text(plan?.id) && text(plan.version) && Array.isArray(plan.tickets) && plan.tickets.length, 'Reviewed ticket plan required');
   validateCriteria(plan.criteria);
   const tickets = new Map();
   for (const ticket of plan.tickets) {
     requireFact(text(ticket.id) && text(ticket.acceptanceCheck) && Array.isArray(ticket.capacityCriteria),
       'Every ticket needs a functional acceptance check and capacityCriteria list');
+    if (policy?.version === 2 && ticket.focusedCheck !== undefined)
+      requireFact(text(ticket.focusedCheck), 'Name the focused check for the ticket risk');
     for (const id of ticket.capacityCriteria) {
       requireFact(!tickets.has(id), 'Assign each capacity criterion to one ticket');
       tickets.set(id, ticket.id);
@@ -70,14 +75,27 @@ export const acceptanceArtifacts = {
   'plan-tickets': 'technical_tickets', 'build-tickets': 'completion_ledger', 'integrate-candidate': 'implementation_pr'
 };
 
-export function checkTicketAcceptance(kind, record, plan, ledger) {
-  if (kind === 'technical_tickets') { assignments(record); return; }
+function checkTicketSelfReview(row, ticket) {
+  requireFact(text(row.selfReviewRef) && isGitObjectId(row.redCommit) && isGitObjectId(row.greenCommit) &&
+    row.redCommit !== row.greenCommit && text(row.worktree), 'Cite the ticket self-review, worktree and distinct red and green commits');
+  requireFact(row.selfReviewMs === null || (Number.isSafeInteger(row.selfReviewMs) && row.selfReviewMs >= 0),
+    'Record measured selfReviewMs or null when timing was unavailable');
+  if (!ticket?.focusedCheck && row.focusedResult === undefined) return;
+  const result = row.focusedResult;
+  requireFact(text(result?.check) && (!ticket?.focusedCheck || result.check === ticket.focusedCheck) &&
+    result.headSha === row.greenCommit && result.outcome === 'pass' && text(result.evidenceRef),
+    'Cite passing focused check evidence for the reviewed check on the ticket green commit');
+}
+
+export function checkTicketAcceptance(kind, record, plan, ledger, policy) {
+  if (kind === 'technical_tickets') { assignments(record, policy); return; }
   if (kind !== 'completion_ledger' && kind !== 'implementation_pr') return;
-  const tickets = assignments(plan);
+  const tickets = assignments(plan, policy);
   requireFact(record?.ticketPlan?.id === plan.id && record.ticketPlan.version === plan.version,
     'Assessment must reference the exact reviewed ticket plan');
   if (kind === 'completion_ledger') {
     const seen = new Set();
+    const planned = new Map(plan.tickets.map(ticket => [ticket.id, ticket]));
     for (const group of ['done', 'notDone', 'blocked', 'skipped', 'unverified']) {
       requireFact(Array.isArray(record[group]), 'Missing ledger group');
       for (const row of record[group]) {
@@ -85,13 +103,14 @@ export function checkTicketAcceptance(kind, record, plan, ledger) {
         requireFact(!seen.has(row.ticketId) && text(result?.evidenceRef) &&
           ['pass', 'fail', 'unverified'].includes(result.outcome) && (group !== 'done' || result.outcome === 'pass'),
         'Every ticket needs distinct functional evidence and done requires a pass');
+        if (policy?.version === 2 && group === 'done') checkTicketSelfReview(row, planned.get(row.ticketId));
         seen.add(row.ticketId);
       }
     }
     requireFact(seen.size === plan.tickets.length && plan.tickets.every(ticket => seen.has(ticket.id)), 'Ledger must cover the reviewed tickets');
     return;
   }
-  checkTicketAcceptance('completion_ledger', ledger, plan);
+  checkTicketAcceptance('completion_ledger', ledger, plan, undefined, policy);
   requireFact(ledger.done.length === plan.tickets.length, 'Integration requires functional acceptance for every planned ticket');
   const results = record.capacityResults;
   requireFact(Array.isArray(results) && results.length === tickets.size, 'Integration requires a capacity result for every preregistered criterion');

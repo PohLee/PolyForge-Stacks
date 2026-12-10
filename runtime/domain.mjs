@@ -331,7 +331,7 @@ export function validateDomain({
       const submitting = action === 'submit' && node?.id === producer;
       if (!submitting && !(action === 'recover' && (state.completed?.[producer] || current?.nodeId === producer))) continue;
       const record = submitting ? payload.artifacts?.[kind]?.value : current?.nodeId === producer ? current.value : undefined;
-      checkTicketAcceptance(kind, record, plan, ledger);
+      checkTicketAcceptance(kind, record, plan, ledger, policy);
       if (kind === 'technical_tickets') {
         const history = (id, name) => (state.artifactHistory ?? []).filter(r => r.nodeId === id && r.name === name).map(r => r.value);
         checkPlanRevision(record, history('plan-tickets', kind), history('build-tickets', 'completion_ledger'));

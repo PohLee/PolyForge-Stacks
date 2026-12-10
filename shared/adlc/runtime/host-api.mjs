@@ -74,7 +74,7 @@ function checkAcceptanceSubmission(run, nodeId, kind, payload) {
   if (run.input?.ticketAcceptance === undefined || acceptanceArtifacts[nodeId] !== kind) return;
   ticketAcceptanceEnabled(run.graph, run.input.ticketAcceptance);
   checkTicketAcceptance(kind, payload, latestPayload(run, 'plan-tickets', 'technical_tickets'),
-    latestPayload(run, 'build-tickets', 'completion_ledger'));
+    latestPayload(run, 'build-tickets', 'completion_ledger'), run.input.ticketAcceptance);
   if (kind === 'technical_tickets') {
     const history = (id, name) => (run.nodeStates[id]?.attempts ?? []).map(a => a.output?.adlcProductMethods?.[name]).filter(Boolean);
     checkPlanRevision(payload, history('plan-tickets', kind), history('build-tickets', 'completion_ledger'));
