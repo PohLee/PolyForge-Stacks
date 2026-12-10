@@ -121,6 +121,8 @@ function context() {
     `and read polyforge next --run ${runId} before dispatch.`;
   const summary = { runId, revision, routes, ends, ...(spikeReturn && { spikeReturn }), ...(reviewHandoff && { reviewHandoff }) };
   if (spikeReadiness) summary.spikeReadiness = spikeReadiness;
+  if (routes.some(route => route.subagent)) summary.dispatchInstruction =
+    'Launch a separate read-only child now for each council subagent route. Use its assigned identity and model. Pass only its subject, contract pins and instruction. Do not include the checkpoint or other opinions.';
   if (confirmationWarnings?.length) summary.confirmationWarnings = confirmationWarnings;
   if (routes.length && routes.every((route) => route.action === 'dispatch')) {
     let next;

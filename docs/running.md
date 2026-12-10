@@ -312,3 +312,11 @@ bytes, new contract diff and measured environment. They must verify the
 source ledger's provenance, that the listed scope covers the criterion and
 that external conditions still match. Record a fresh disposition in the new
 run. The report carries no approval, completion, or capacity certification.
+
+## Project PR code council
+
+For `implementation@0.1.14`, the integration task records the project PR and its commit. Completing the independent implementation review makes three code-review seats ready for that commit.
+
+Paperclip dispatches the three seats automatically. In a standalone agent harness, the hook reports `wait-council-start`. The operator chooses when to launch the council with `polyforge council-start --run ID`, including for assisted runs. The harness reads `polyforge hook --run ID` after that command and launches one fresh read-only child per seat. Repeating the start for the same reviewed candidate is idempotent. Configure the three eligible seat identities and their models in the run's trusted authority inventory before dispatch.
+
+The three children independently inspect the same PR diff and contract pins. The publication task records their findings and advisory scores in a single GitHub review on the project PR. In a standalone harness it runs `polyforge council-publish --run ID` with an authenticated GitHub CLI for the project's origin, then submits the returned receipt. Acceptance checks the report against the live PR commit. A changed head needs a newly reviewed candidate. Earlier pinned implementation workflows retain their original acceptance path.

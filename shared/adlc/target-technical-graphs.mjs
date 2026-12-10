@@ -3,6 +3,7 @@ import { engineeringGraphs } from './engineering-graphs.mjs';
 import { designAssuranceGraphs } from './design-assurance-graphs.mjs';
 import { architectureDeliveryGraphs } from './architecture-delivery-graphs.mjs';
 import { validateSeatDeclaration } from './product-method-contracts.mjs';
+import { councilSeats, opinionKind, publisher } from './runtime/code-council.mjs';
 
 const [implementation, verification] = engineeringGraphs;
 const [design] = designAssuranceGraphs;
@@ -366,6 +367,22 @@ const readinessBuild = {
 };
 
 const productDesignHandoff = withDesignHandoff(productMilestone, '0.1.7');
+const councilBuild = { ...readinessBuild, version: '0.1.14',
+  compatibility: { ...readinessBuild.compatibility, coreRange: '>=0.8.13 <0.9.0' },
+  nodes: [...readinessBuild.nodes.map(node => node.id === 'implementation-gate'
+    ? { ...node, requiredInputs: [...node.requiredInputs, 'code_council_publication'],
+      candidateNodes: [...node.candidateNodes, publisher], candidateKinds: [...node.candidateKinds, 'code_council_publication'] } : node),
+    ...councilSeats.map((id, i) => ({ id, type: 'task', decisionTraceRequired: true, role: ['cto-caio','qa-engineer','security-engineer'][i],
+      seat: technicalSeats.find(s => s.name === id), freshContextRequired: true, independentOf: ['build-tickets','integrate-candidate','independent-implementation-review'],
+      requiredInputs: ['implementation_pr','contract_pins'], produces: [opinionKind(id)],
+      purpose: 'Review the complete integrated PR diff in a fresh read-only child execution. Check the exact repository, pullNumber and headSha. Submit your own opinion with seat, repository, pullNumber, headSha, score (0-10), summary and findings (strings with locations). Record an empty array for no findings.' })),
+    { id: 'code-council-join', type: 'join', mode: 'all' },
+    { id: publisher, type: 'task', decisionTraceRequired: true, role: 'lead-engineer', requiredInputs: ['implementation_pr', 'contract_pins', ...councilSeats.map(opinionKind)],
+      produces: ['code_council_publication'], purpose: 'Publish all three authenticated opinions as one comment review on the exact project PR. Hosted: submit the code_council_publication envelope with id and version; the host writes the review and attaches its receipt. Portable: run polyforge council-publish --run ID and submit the returned receipt.' }],
+  edges: [...readinessBuild.edges.filter(edge => edge.from !== 'independent-implementation-review'),
+    ...councilSeats.flatMap(id => [{ from: 'independent-implementation-review', to: id }, { from: id, to: 'code-council-join' }]),
+    { from: 'code-council-join', to: publisher }, { from: publisher, to: 'implementation-gate' }]
+};
 const architectureDesignHandoff = withDesignHandoff(architectureMilestone, '0.1.8');
 function receiveEscalation(base, version, inputs, subject) {
   return withReviewHandoff(base, version, { requiredInputs: inputs, decisionTraceRequired: true,
@@ -380,7 +397,7 @@ export const targetTechnicalGraphs = [technicalDesign, build, verify, observe, b
   productDesignHandoff, architectureDesignHandoff, handoffBuild, receivedBuild,
   receiveEscalation(productDesignHandoff, '0.1.9', ['technical_specs'], 'the unreadable or incomplete specification'),
   receiveEscalation(architectureDesignHandoff, '0.1.10', ['technical_specs'], 'the authorized architecture specification'),
-  receiveEscalation(compatibilityVerify, '0.1.12', ['pr_head'], 'the pinned PR head'), readinessBuild];
+  receiveEscalation(compatibilityVerify, '0.1.12', ['pr_head'], 'the pinned PR head'), readinessBuild, councilBuild];
 export const technicalDecisionRules = Object.entries({
   'technical-routing': [['principal-engineer', 'product-owner', 'cpo'], 'routing_evidence'],
   'architecture-improvement-authorization': [['cto-caio'], 'architecture_authorization'],

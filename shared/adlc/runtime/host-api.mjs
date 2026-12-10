@@ -1,5 +1,7 @@
 import { validateAdmissionPlan, checkAdmissionRoute } from '../admission.mjs';
 import { createHash } from 'node:crypto';
+import { councilGraph as implementationCouncil, councilSeats, opinionKind, publisher, checkOpinion,
+  councilReport, checkReceipt, observedReceipt, publishCouncilReview, checkLivePull } from './code-council.mjs';
 import { pack } from '../index.mjs';
 import { acceptanceArtifacts, checkPlanRevision, checkTicketAcceptance, ticketAcceptanceEnabled } from './ticket-acceptance.mjs';
 import { readinessArtifacts, readinessIndex, checkReadinessArtifact } from './project-readiness.mjs';
@@ -31,6 +33,7 @@ import { assessW4ImplementationRisk, automationMode, canAgentApproveMerge, merge
 import { assessSmallChangeAdmission, inspectSmallChangeSubmission } from './small-change.mjs';
 
 const validators=Object.freeze({
+  ...Object.fromEntries([...councilSeats.map(opinionKind), 'code_council_publication'].map(kind => [kind, value => value])),
   ...technicalValidators,
   product_scope: payload => {
     if (typeof payload.requiresInteractionDesign !== 'boolean') throw new Error('Declare whether the scope requires interaction design');
@@ -105,6 +108,31 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
   };
   const councilGraph = run => run.graph.id === 'requirements-baseline' && run.graph.version === '0.1.4';
   const currentCouncil = run => readProductCouncil(run, (node, kind) => latestPayload(run, node, kind));
+  function implementationPull(run) {
+    return latestPayload(run, 'integrate-candidate', 'implementation_pr');
+  }
+  async function verifiedReviewer(run, nodeId, actor) {
+    const authorIds = ['integrate-candidate','build-tickets','independent-implementation-review']
+      .map(id => run.nodeStates[id]?.attempts.at(-1)?.actor?.id)
+      .concat((latestPayload(run, 'plan-tickets', 'technical_tickets')?.tickets ?? []).map(t => t.assignee));
+    const profile = await services?.getCouncilExecution?.({ nodeId, actor });
+    if (actor?.kind !== 'agent' || !actor.executionId || authorIds.includes(actor.id) || !profile?.model || !profile.vendor)
+      throw new Error('An independently dispatched code council execution is required');
+    return { agentId: actor.id, executionId: actor.executionId, ...profile };
+  }
+  function reviewedReport(run) {
+    return councilReport(run.id, implementationPull(run), councilSeats.map(id => {
+      const opinion = latestPayload(run, id, opinionKind(id));
+      return { opinion, reviewer: opinion?.reviewer };
+    }));
+  }
+  async function verifyPublished(run, receipt, live) {
+    const pr = implementationPull(run), report = reviewedReport(run);
+    checkReceipt(receipt, pr, report);
+    const request = await services.codeCouncilRequest(pr);
+    if (live) checkLivePull(await request('GET', ''), pr);
+    observedReceipt(await request('GET', '/reviews/' + receipt.reviewId), pr, report);
+  }
   async function checkProductSubmission(run, nodeId, payloads, actor) {
     if (!councilGraph(run)) return;
     if (payloads.product_spec_basis) {
@@ -133,7 +161,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
   }
   const automatedMerge = run => independentReview(run) || (run.graph.id === 'verification' && run.graph.version === automatedVerificationVersion);
   const architectureDesign = run => run.graph.id === 'technical-design' && architectureDesignVersions.includes(run.graph.version);
-  const leadImplementation = run => run.graph.id === 'implementation' && ['0.1.9', '0.1.10', '0.1.11', '0.1.12', '0.1.13'].includes(run.graph.version);
+  const leadImplementation = run => run.graph.id === 'implementation' && ['0.1.9', '0.1.10', '0.1.11', '0.1.12', '0.1.13', '0.1.14'].includes(run.graph.version);
   function checkReceivedSpike(run, nodeId, receipt, actorId) {
     const gate = run.nodeStates['spike-result'];
     if (gate?.status !== 'completed') throw new Error('Spike return requires a completed spike-result decision');
@@ -266,6 +294,8 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     }
   }
   async function validateTechnicalRoute(run, nodeId, outcome, actor, evidence = []) {
+    if (implementationCouncil(run.graph) && nodeId === 'implementation-gate' && outcome === 'accept')
+      await verifyPublished(run, latestPayload(run, publisher, 'code_council_publication'), true);
     checkGuardrailRoute(run, nodeId, outcome);
     if (!technicalRun(run)) return;
     if (outcome === 'human') return;
@@ -311,6 +341,11 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     }
   }
   async function validateTechnicalSubmission(run, nodeId, payloads, actor) {
+    if (implementationCouncil(run.graph) && councilSeats.includes(nodeId)) {
+      const kind = opinionKind(nodeId), opinion = payloads[kind];
+      checkOpinion(opinion, implementationPull(run), nodeId);
+      payloads[kind] = { ...opinion, reviewer: await verifiedReviewer(run, nodeId, actor) };
+    }
     const publication = mergeProducers.find(row => row.section === 'product' && row.nodeId === nodeId &&
       row.graphId === run.graph.id && row.versions.includes(run.graph.version));
     if (publication) {
@@ -339,10 +374,10 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       }
       if (Object.hasOwn(readinessArtifacts, nodeId))
         checkAcceptanceSubmission(run, nodeId, readinessArtifacts[nodeId], payloads[readinessArtifacts[nodeId]]);
-      if (run.graph.version === '0.1.13' && nodeId === 'inspect-spike')
+      if (['0.1.13', '0.1.14'].includes(run.graph.version) && nodeId === 'inspect-spike')
         checkPreparedSpike(payloads.spike_plan, read('assess-spike-readiness', 'spike_readiness'));
       if (payloads.spike_return_receipt) checkReceivedSpike(run, nodeId, payloads.spike_return_receipt, actor.id);
-      if (['0.1.11', '0.1.12', '0.1.13'].includes(run.graph.version) && payloads.implementation_pr) checkLeadHandoff(payloads.implementation_pr, actor.id);
+      if (['0.1.11', '0.1.12', '0.1.13', '0.1.14'].includes(run.graph.version) && payloads.implementation_pr) checkLeadHandoff(payloads.implementation_pr, actor.id);
       if (payloads.spike_conclusion) {
         const spike = read('inspect-spike', 'spike_plan'), result = payloads.spike_conclusion;
         if (!spike?.required || !result.executionId || !result.assignee) throw new Error('Spike requires an independent execution against the PE plan');
@@ -614,16 +649,22 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
         }
         try {
           validateArtifact(kind,payload);
+          if (implementationCouncil(run.graph) && councilSeats.includes(node.id)) {
+            checkOpinion(payload, implementationPull(run), node.id);
+            if (stableJson(await verifiedReviewer(run, node.id, attempt.actor)) !== stableJson(payload.reviewer))
+              throw new Error('Code council execution receipt differs');
+          }
+          if (implementationCouncil(run.graph) && node.id === publisher) await verifyPublished(run, payload, false);
           checkAcceptanceSubmission(run, node.id, kind, payload);
           if (kind === 'review_handoff_receipt') checkReviewHandoff(run, node.id, payload, attempt.actor.id);
-          if (run.graph.id === 'implementation' && run.graph.version === '0.1.13' && kind === 'spike_plan')
+          if (run.graph.id === 'implementation' && ['0.1.13', '0.1.14'].includes(run.graph.version) && kind === 'spike_plan')
             checkPreparedSpike(payload, latestPayload(run, 'assess-spike-readiness', 'spike_readiness'));
           if (kind === 'spike_return_receipt') checkReceivedSpike(run, node.id, payload, attempt.actor.id);
           if (designHandoff(run) && kind === 'technical_specs') checkDesignBasis(payload.specs);
           if (designHandoff(run) && kind === 'implementation_egm') {
             checkDesignReadback(payload, latestPayload(run, 'draft-technical-design', 'technical_specs').specs);
           }
-          if (leadImplementation(run) && ['0.1.11', '0.1.12', '0.1.13'].includes(run.graph.version) && kind === 'implementation_pr') checkLeadHandoff(payload, attempt.actor.id);
+          if (leadImplementation(run) && ['0.1.11', '0.1.12', '0.1.13', '0.1.14'].includes(run.graph.version) && kind === 'implementation_pr') checkLeadHandoff(payload, attempt.actor.id);
           if (run.graph.id === 'verification' && pinnedTechnicalRun(run)) checkVerificationEvidence(run, kind, payload, latestPayload);
           if (kind === 'retro_report' && retrospective(run)) checkRetroPrinciples(run, payload);
           validatedSubjectRefs.push({id:payload.id ?? payload.artifactId,version:payload.version,kind});
@@ -762,6 +803,15 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       const submissionReview = run.graph.hostAdmission?.reviewedNodeId === nodeId
         ? await inspectSmallChangeSubmission(run, artifacts, services?.inspectSmallChange)
         : undefined;
+      if (implementationCouncil(run.graph) && nodeId === publisher) {
+        if (run.nodeStates[nodeId]?.status !== 'pending' || actor.kind !== 'agent' || !actor.roles.includes(node.role) ||
+            run.nodeStates['code-council-join']?.status !== 'completed' ||
+            !(await engine.getReadyNodes(runId)).some(n => n.id === nodeId)) throw new Error('Council publication is not ready');
+        const pr = implementationPull(run), report = reviewedReport(run);
+        const receipt = await publishCouncilReview(pr, report, await services.codeCouncilRequest(pr));
+        productMethods.code_council_publication = { id: productMethods.code_council_publication.id,
+          version: productMethods.code_council_publication.version, ...receipt };
+      }
       return engine.submitNode({runId,nodeId,actor,output:{...output,adlcProductMethods:productMethods},artifacts,
         ...rest,expectedRunDigest,submissionReview});
     },

@@ -7,9 +7,9 @@ const proof = x => text(x?.path) && /^[0-9a-f]{64}$/.test(x.sha256);
 export function readinessIndex(graph, inputs) {
   const snapshot = inputs?.projectReadiness;
   if (snapshot === undefined && inputs?.implementationPrerequisites === undefined) return;
-  if (graph.id !== 'implementation' || graph.version !== '0.1.13' || snapshot?.version !== 1 ||
+  if (graph.id !== 'implementation' || !['0.1.13', '0.1.14'].includes(graph.version) || snapshot?.version !== 1 ||
       !isGitObjectId(snapshot.baseCommit) || !proof(snapshot.catalog) || !Array.isArray(snapshot.entries) ||
-      !refs(inputs.implementationPrerequisites)) throw new Error('Expected a pinned projectReadiness snapshot and explicit implementationPrerequisites on implementation@0.1.13');
+      !refs(inputs.implementationPrerequisites)) throw new Error('Expected a pinned projectReadiness snapshot and explicit implementationPrerequisites on implementation@0.1.13 or 0.1.14');
   const index = new Map();
   for (const entry of snapshot.entries) {
     if (!text(entry?.id) || index.has(entry.id) || !['ddl', 'capability'].includes(entry.kind) ||

@@ -98,5 +98,5 @@ const architectureReviewComposed = (version, packVersion) => ({
 
 export const workflowCompositionGraphs = [
   architectureWorkflow, codeDeliveryWorkflow,
-  architectureReviewComposed('1.0.13', '1.0.3')
+  architectureReviewComposed('1.0.13', '1.0.4')
 ];

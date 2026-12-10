@@ -13,6 +13,8 @@ import {
   review,
   reviewBrief,
   confirmAndApply,
+  startCouncil,
+  publishCouncil,
   decide,
   recover,
   decisionSigningMessage,
@@ -30,6 +32,7 @@ const usage = `PolyForge portable runtime
   next|status|hook|recover --run ID [--project DIR]
   review-brief --run ID --node ID [--extract measurements] [--project DIR]
   confirm-apply --run ID --code CODE [--project DIR]
+  council-start|council-publish --run ID [--project DIR]
   status-brief --run ID [--target REF] [--project DIR]
   child-start|child-collect --run ID --node ID [--project DIR]
   sign-decision|sign-attestation --run ID --data FILE --key FILE --key-id ID
@@ -132,6 +135,9 @@ try {
   } else if (command === 'confirm-apply') {
     if (!opts.run || !opts.code || Object.keys(opts).some(k => !['run','code','project'].includes(k))) throw new Error('Expected --run ID --code CODE');
     result = confirmAndApply(common, opts.code);
+  } else if (['council-start','council-publish'].includes(command)) {
+    if (!opts.run || Object.keys(opts).some(k => !['run','project'].includes(k))) throw new Error('Expected --run ID');
+    result = command === 'council-start' ? startCouncil(common) : await publishCouncil(common);
   } else if (command === 'status-brief') {
     if (!opts.run || Object.keys(opts).some(k => !['run','project','target'].includes(k))) throw new Error('Expected --run ID [--target REF]');
     result = hook(common, { brief: true, target: opts.target });

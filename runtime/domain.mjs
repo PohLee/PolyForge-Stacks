@@ -3,6 +3,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { acceptanceArtifacts, checkPlanRevision, checkTicketAcceptance, ticketAcceptanceEnabled } from '../shared/adlc/runtime/ticket-acceptance.mjs';
 import { readinessIndex, readinessArtifacts, checkReadinessArtifact } from '../shared/adlc/runtime/project-readiness.mjs';
 import { verifyReadinessInventory } from './initial-contract-baseline.mjs';
+import { councilGraph } from '../shared/adlc/runtime/code-council.mjs';
+import { validatePortableCouncil } from './code-council.mjs';
 import {
   readProductCouncil,
   checkCouncilManifest,
@@ -302,6 +304,7 @@ export function validateDomain({
   };
   const creative = isCreative(definition, graph);
   const contractRun = projectContractRun(graph, state, { creative });
+  if (councilGraph(graph)) run(() => validatePortableCouncil(state, node, action, payload));
   if (state.inputs?.projectReadiness !== undefined || state.inputs?.implementationPrerequisites !== undefined) run(() => {
     const index = readinessIndex(graph, state.inputs);
     if (action === 'start' || action === 'recover') verifyReadinessInventory(state.project, state.inputs.projectReadiness);
@@ -346,7 +349,7 @@ export function validateDomain({
     }
   }
   const hasIndependentReview = independentReview(contractRun);
-  if (graph.id === 'implementation' && ['0.1.12', '0.1.13'].includes(graph.version) && ['submit', 'recover'].includes(action)) {
+  if (graph.id === 'implementation' && ['0.1.12', '0.1.13', '0.1.14'].includes(graph.version) && ['submit', 'recover'].includes(action)) {
     const decision = state.decisions?.findLast(d => d.nodeId === 'spike-result');
     const receiver = 'receive-' + decision?.outcome + '-return';
     const record = action === 'submit' ? payload.artifacts?.spike_return_receipt : state.artifacts?.spike_return_receipt;
@@ -480,7 +483,7 @@ export function validateDomain({
       for (const [kind, record] of entries)
         if (technicalValidators[kind]) run(() => technicalValidators[kind](record.value));
     }
-    if (graph.id === 'implementation' && graph.version === '0.1.13' && node.id === 'inspect-spike')
+    if (graph.id === 'implementation' && ['0.1.13', '0.1.14'].includes(graph.version) && node.id === 'inspect-spike')
       run(() => checkPreparedSpike(payload.artifacts?.spike_plan?.value, completedArtifact(state, 'assess-spike-readiness', 'spike_readiness')));
     if (compatibilityReview(contractRun)) {
       if (node.id === 'modernize')
@@ -685,9 +688,9 @@ export function validateDomain({
           `${graph.id} requires a technical contract pin`,
         );
       if (['implementation', 'verification', 'code-delivery'].includes(graph.id)) {
-        const initialBaseline = graph.id === 'implementation' && ['0.1.11', '0.1.12', '0.1.13'].includes(graph.version) &&
+        const initialBaseline = graph.id === 'implementation' && ['0.1.11', '0.1.12', '0.1.13', '0.1.14'].includes(graph.version) &&
           state.initialContractBaseline?.source === 'initial-project-baseline';
-        const localRevision = graph.id === 'implementation' && graph.version === '0.1.13' &&
+        const localRevision = graph.id === 'implementation' && ['0.1.13', '0.1.14'].includes(graph.version) &&
           state.localContractRevision?.source === 'local-contract-revision';
         validateTechnicalInputs(graph.id, state.inputs ?? {}, { initialBaseline, localRevision });
         if (initialBaseline && state.mode === 'assisted')
