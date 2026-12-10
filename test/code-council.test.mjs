@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +13,6 @@ import { cloudflareAuditRevision } from '../shared/adlc/runtime/engineering-prin
 import { councilSeats, opinionKind, publisher, councilReport, publishCouncilReview } from '../shared/adlc/runtime/code-council.mjs';
 import { validatePortableCouncil } from '../runtime/code-council.mjs';
 import { attestationSigningMessage, hook, startCouncil, status, submit } from '../runtime/engine.mjs';
-import { projectPath } from '../runtime/project-path.mjs';
 import { juriesPrompt } from '../install/harness-hook.mjs';
 import { openCodeSource } from '../install/hook-registration.mjs';
 
@@ -122,7 +121,7 @@ test('portable recovery rejects missing seat evidence and the reporter rejects r
 });
 
 test('standalone hook waits for an explicit start bound to the current PR and review attempt', t => {
-  const project = projectPath(mkdtempSync(join(tmpdir(), 'polyforge-council-')));
+  const project = realpathSync.native(mkdtempSync(join(tmpdir(), 'polyforge-council-')));
   t.after(() => rmSync(project, { recursive: true, force: true }));
   const priorAuthority = process.env.POLYFORGE_AUTHORITY;
   t.after(() => {
