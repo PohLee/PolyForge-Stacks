@@ -4,7 +4,7 @@ import { acceptanceArtifacts, checkPlanRevision, checkTicketAcceptance, ticketAc
 import { readinessIndex, readinessArtifacts, checkReadinessArtifact } from '../shared/adlc/runtime/project-readiness.mjs';
 import { verifyReadinessInventory } from './initial-contract-baseline.mjs';
 import { councilGraph } from '../shared/adlc/runtime/code-council.mjs';
-import { validatePortableCouncil } from './code-council.mjs';
+import { prJuries, validatePortableCouncil } from './code-council.mjs';
 import {
   readProductCouncil,
   checkCouncilManifest,
@@ -304,7 +304,7 @@ export function validateDomain({
   };
   const creative = isCreative(definition, graph);
   const contractRun = projectContractRun(graph, state, { creative });
-  if (councilGraph(graph)) run(() => validatePortableCouncil(state, node, action, payload));
+  if (councilGraph(graph) || graph.id === prJuries) run(() => validatePortableCouncil(state, node, action, payload));
   if (state.inputs?.projectReadiness !== undefined || state.inputs?.implementationPrerequisites !== undefined) run(() => {
     const index = readinessIndex(graph, state.inputs);
     if (action === 'start' || action === 'recover') verifyReadinessInventory(state.project, state.inputs.projectReadiness);

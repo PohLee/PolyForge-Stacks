@@ -14,6 +14,21 @@ import { councilSeats, opinionKind, publisher, councilReport, publishCouncilRevi
 import { validatePortableCouncil } from '../runtime/code-council.mjs';
 import { attestationSigningMessage, hook, startCouncil, status, submit } from '../runtime/engine.mjs';
 import { projectPath } from '../runtime/project-path.mjs';
+import { juriesPrompt } from '../install/harness-hook.mjs';
+import { openCodeSource } from '../install/hook-registration.mjs';
+
+test('Jury and Juries recognize explicit English and Chinese review requests', async () => {
+  for (const text of ['PolyForge Juries GitHub PR#12', 'jury PR #12', 'Please use jury to review PR #12',
+    'start a JURIES review on GitHub PR#12!', '\u8bf7\u7528 jury \u5ba1\u67e5 PR #12',
+    '\u5e2e\u6211\u7528 Juries \u8bc4\u5ba1 GitHub PR#12\u3002'])
+    assert.deepEqual(juriesPrompt(text), { pr: '12' }, text);
+  for (const text of ['Can I use jury for PR #12?', 'do not start juries for PR #12', 'PR #12',
+    'jury PR #12 and PR #13', 'juries PR#0', 'What is Juries?', 'jury PR#12; other command'])
+    assert.equal(juriesPrompt(text), null, text);
+  assert.deepEqual(juriesPrompt('PolyForge Jury implement-r3'), { run: 'implement-r3' });
+  const generated = await import('data:text/javascript;base64,' + Buffer.from(openCodeSource).toString('base64'));
+  assert.equal(typeof generated.PolyForge, 'function');
+});
 
 const pr = { repository: 'project/sample', pullNumber: 11, headSha: 'a'.repeat(40) };
 const graph = pack.graphs.find(g => g.id === 'implementation' && g.version === '0.1.14');
@@ -154,6 +169,53 @@ test('standalone hook waits for an explicit start bound to the current PR and re
     assert.equal(ignored.status, 0, ignored.stderr);
   assert.match(prompt(request, {}, { POLYFORGE_RUN_ID: 'another-run' }).stderr, /different run/);
   assert.equal(status(opts).revision, 10);
+  execFileSync('git', ['init', '-q'], { cwd: project });
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/' + pr.repository + '.git'], { cwd: project });
+  // Exercise the installed prompt hook, dispatcher and pinned runtime. Only the GitHub transport is replaced.
+  const preload = join(project, 'github.cjs');
+  writeFileSync(preload, `
+    const cp = require('node:child_process'), fs = require('node:fs');
+    const original = cp.execFileSync;
+    cp.execFileSync = function(file, args, opts) {
+      if (file !== 'gh') return original.apply(this, arguments);
+      const endpoint = args.find(a => a.startsWith('repos/'));
+      const m = /^repos\\/project\\/sample\\/pulls\\/(11|12)(.*)$/.exec(endpoint);
+      if (!m) throw new Error('Unexpected endpoint: ' + endpoint);
+      const subject = { number: Number(m[1]), head: {sha: process.env.TEST_PR_HEAD}, state:'open', base:{repo:{full_name:'project/sample'}} };
+      if (!m[2]) return JSON.stringify(subject);
+      const store = process.env.TEST_PR_ROWS;
+      const rows = fs.existsSync(store) ? JSON.parse(fs.readFileSync(store)) : [];
+      if (m[2].startsWith('/reviews?')) return JSON.stringify(rows);
+      if (m[2] === '/reviews') {
+        const data = JSON.parse(opts.input);
+        rows.push({...data, id:42, state:'PENDING', html_url:'https://github.com/project/sample/pull/' + m[1] + '#pullrequestreview-42'});
+      } else if (m[2] === '/reviews/42/events') rows[0].state = 'COMMENTED';
+      else if (m[2] !== '/reviews/42') throw new Error('Unexpected review URL');
+      fs.writeFileSync(store, JSON.stringify(rows));
+      return JSON.stringify(rows[0]);
+    };
+    require('node:module').syncBuiltinESMExports();
+  `);
+  const gh = { NODE_OPTIONS: '--require "' + preload.replaceAll('\\', '/') + '"',
+    TEST_PR_HEAD: pr.headSha, TEST_PR_ROWS: join(project, 'github-reviews.json') };
+  const byNumber = (number, env = {}, message = 'PolyForge Juries GitHub PR#' + number) => {
+    const result = prompt(message, {}, { ...gh, ...env });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout).hookSpecificOutput.additionalContext.match(/hook --run ([\w.-]+)/)[1];
+  };
+  assert.equal(byNumber(11), opts.runId);
+  assert.equal(status(opts).revision, 11);
+  const detachedId = byNumber(12);
+  assert.equal(byNumber(12, {}, '\u8bf7\u7528 jury \u5ba1\u67e5 PR #12'), detachedId);
+  const detached = { ...opts, runId: detachedId };
+  assert.equal(status(detached).graphId, 'pr-juries');
+  assert.deepEqual(hook(detached).routes.map(r => r.subagent.subject), councilSeats.map(() => ({ ...pr, pullNumber: 12 })));
+  assert.notEqual(byNumber(12, { TEST_PR_HEAD: 'b'.repeat(40) }), detachedId);
+  const duplicate = { ...checkpoint, runId: 'other-implementation' };
+  writeFileSync(join(folder, duplicate.runId + '.json'), JSON.stringify({ ...duplicate, checksum: hash(JSON.stringify(duplicate)) }));
+  assert.notEqual(byNumber(11), opts.runId);
+  assert.equal(status({ ...opts, runId: duplicate.runId }).revision, 10);
+  assert.equal(status(opts).revision, 11);
   for (let i = 0; i < 2; i++) {
     const reply = prompt(request);
     assert.equal(reply.status, 0, reply.stderr);
@@ -172,12 +234,27 @@ test('standalone hook waits for an explicit start bound to the current PR and re
     assert.ok(hook(opts).routes.every(route => route.action === 'wait-juries-start'));
   }
   save(started);
-  for (const seat of councilSeats) {
-    const payload = { nodeId: seat, actor: seat, session: 'child-' + seat, model: seat,
-      isolationEvidence: 'Separate child execution', artifacts: { [opinionKind(seat)]: { version: '1', value: opinion(seat) } },
-      attestation: { keyId: 'observer', claims: { executionVerified: true } } };
-    payload.attestation.signature = sign(null, Buffer.from(attestationSigningMessage(opts, payload)), privateKey).toString('base64');
-    submit(opts, payload);
+  function submitSeats(target, pullNumber) {
+    for (const seat of councilSeats) {
+      const payload = { nodeId: seat, actor: seat, session: 'child-' + seat, model: seat,
+        isolationEvidence: 'Separate child execution', artifacts: { [opinionKind(seat)]: { version: '1', value: { ...opinion(seat), pullNumber } } },
+        attestation: { keyId: 'observer', claims: { executionVerified: true } } };
+      payload.attestation.signature = sign(null, Buffer.from(attestationSigningMessage(target, payload)), privateKey).toString('base64');
+      submit(target, payload);
+    }
   }
+  submitSeats(opts, 11);
+  assert.deepEqual(hook(opts).routes.map(row => row.nodeId), [publisher]);
+  submitSeats(detached, 12);
+  const cli = (command, ...args) => JSON.parse(execFileSync(process.execPath,
+    [dispatcher, command, '--run', detachedId, '--project', project, ...args], {env:{...process.env, ...gh}}));
+  const receipt = cli('juries-publish');
+  assert.deepEqual(receipt, cli('juries-publish'));
+  const submission = join(project, 'publication.json');
+  writeFileSync(submission, JSON.stringify({nodeId:publisher, actor:'reporter', session:'publish',
+    artifacts:{code_council_publication:{version:'1',value:receipt}}}));
+  cli('submit','--data',submission);
+  assert.equal(status(detached).ends[0].output,'pr_review_published');
+  assert.match(prompt('jury PR #12', {}, gh).stdout, /pullrequestreview-42/);
   assert.deepEqual(hook(opts).routes.map(row => row.nodeId), [publisher]);
 });

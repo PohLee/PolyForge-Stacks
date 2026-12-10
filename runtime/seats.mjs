@@ -1,6 +1,6 @@
 import { selectReviewTeam } from '../shared/adlc/review-diversity.mjs';
 import { councilGraph, councilSeats } from '../shared/adlc/runtime/code-council.mjs';
-import { councilAuthors } from './code-council.mjs';
+import { councilAuthors, prJuries } from './code-council.mjs';
 
 // The operator maintains an inventory of eligible executions outside the project.
 // Compare complete assignments before pinning any member of the group.
@@ -36,7 +36,7 @@ export function checkSeat({ graph, state }, node, payload, trust) {
     const n = group[i],
       prior = state.assignments?.[n.id]?.seat;
     for (const row of trust.models || []) {
-      if (councilGraph(graph) && councilSeats.includes(n.id) && councilAuthors(state).has(row.agentId)) continue;
+      if ((councilGraph(graph) || graph.id === prJuries) && councilSeats.includes(n.id) && councilAuthors(state).has(row.agentId)) continue;
       if (!row.agentId || !row.model || !row.seats?.includes(n.seat.name)) continue;
       if (
         prior &&

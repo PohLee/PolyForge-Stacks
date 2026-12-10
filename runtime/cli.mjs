@@ -14,6 +14,7 @@ import {
   reviewBrief,
   confirmAndApply,
   startCouncil,
+  startCouncilForPull,
   publishCouncil,
   decide,
   recover,
@@ -33,6 +34,7 @@ const usage = `PolyForge portable runtime
   review-brief --run ID --node ID [--extract measurements] [--project DIR]
   confirm-apply --run ID --code CODE [--project DIR]
   juries-start|juries-publish --run ID [--project DIR]
+  juries-start --pr NUMBER [--project DIR]
   status-brief --run ID [--target REF] [--project DIR]
   child-start|child-collect --run ID --node ID [--project DIR]
   sign-decision|sign-attestation --run ID --data FILE --key FILE --key-id ID
@@ -135,6 +137,10 @@ try {
   } else if (command === 'confirm-apply') {
     if (!opts.run || !opts.code || Object.keys(opts).some(k => !['run','code','project'].includes(k))) throw new Error('Expected --run ID --code CODE');
     result = confirmAndApply(common, opts.code);
+  } else if (command === 'juries-start' && opts.pr !== undefined) {
+    if (!/^[1-9]\d*$/.test(opts.pr) || Object.keys(opts).some(k => !['pr','project'].includes(k)))
+      throw new Error('Expected --pr NUMBER');
+    result = startCouncilForPull(common, Number(opts.pr));
   } else if (['juries-start','juries-publish','council-start','council-publish'].includes(command)) {
     if (!opts.run || Object.keys(opts).some(k => !['run','project'].includes(k))) throw new Error('Expected --run ID');
     result = ['juries-start','council-start'].includes(command) ? startCouncil(common) : await publishCouncil(common);
