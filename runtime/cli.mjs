@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
 import { sign } from 'node:crypto';
+import { importLocalContractRevision, signLocalContractRevision } from './local-contract-revision.mjs';
 import { importInitialContractBaseline } from './initial-contract-baseline.mjs';
 import {
   start,
@@ -23,6 +24,8 @@ import {
 
 const usage = `PolyForge portable runtime
   import-baseline --commit COMMIT [--contract ID] [--for implementation] [--root PATH] [--project DIR]
+  sign-contract-revision --commit COMMIT --contract ID --key FILE --key-id ID [--root PATH] [--project DIR]
+  import-contract-revision --commit COMMIT --contract ID [--root PATH] [--project DIR]
   start --stack ID --graph ID --mode manual|assisted|autonomous --inputs FILE [--version VERSION] [--project DIR] [--run ID]
   next|status|hook|recover --run ID [--project DIR]
   review-brief --run ID --node ID [--extract measurements] [--project DIR]
@@ -57,6 +60,15 @@ try {
     result = importInitialContractBaseline({
       project: opts.project, commit: opts.commit, root: opts.root, contractId: opts.contract, target: opts.for,
     });
+  } else if (['sign-contract-revision', 'import-contract-revision'].includes(command)) {
+    const signing = command === 'sign-contract-revision';
+    const allowed = ['commit', 'contract', 'root', 'project', ...(signing ? ['key', 'key-id'] : [])];
+    if (Object.keys(opts).some(option => !allowed.includes(option)) || !opts.commit || !opts.contract ||
+        (signing && (!opts.key || !opts['key-id'])))
+      throw new Error(command + ' requires --commit and --contract' + (signing ? ', --key and --key-id' : ''));
+    const selection = { project: opts.project, commit: opts.commit, root: opts.root, contractId: opts.contract };
+    result = signing ? signLocalContractRevision(selection, { keyFile: opts.key, keyId: opts['key-id'] })
+      : importLocalContractRevision(selection).inputs;
   } else if (command === 'start') {
     if (!opts.stack || !opts.graph || !opts.mode || !opts.inputs)
       throw new Error('start requires --stack, --graph, --mode and --inputs');

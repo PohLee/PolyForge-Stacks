@@ -6,7 +6,7 @@ export function statusDrift(state, target) {
   const snapshot = state.inputs?.projectReadiness;
   const plan = read('technical_tickets');
   const base = snapshot?.baseCommit ?? plan?.baseCommit ?? read('spike_readiness')?.baseCommit ??
-    read('spike_plan')?.baseCommit ?? state.initialContractBaseline?.verifiedHead;
+    read('spike_plan')?.baseCommit ?? state.localContractRevision?.verifiedHead ?? state.initialContractBaseline?.verifiedHead;
   if (!isGitObjectId(base)) return { target, status: 'unknown-base' };
   const git = args => execFileSync('git', ['--no-replace-objects', ...args], { cwd: state.project, encoding: 'utf8',
     stdio: ['ignore','pipe','pipe'], timeout: 10000, maxBuffer: 64 * 1024 * 1024 });

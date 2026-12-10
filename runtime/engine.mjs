@@ -27,6 +27,7 @@ import { confirmation, localOwner } from './harness-confirmation.mjs';
 import { readPendingConfirmation, recordConfirmation, readConfirmation } from '../install/harness-hook.mjs';
 import { projectPath, sameProjectPath } from './project-path.mjs';
 import { verifyFrozenRedTests } from './frozen-red-tests.mjs';
+import { verifyLocalContractRevision } from './local-contract-revision.mjs';
 import { verifyInitialImplementationBaseline } from './initial-contract-baseline.mjs';
 import { projectContractRun, validateDomain } from './domain.mjs';
 import { reviewHandoffs } from '../shared/adlc-creative-team/contracts/review-handoff.mjs';
@@ -59,13 +60,19 @@ function loadDefinition(releaseRoot, stack) {
   return { definition: JSON.parse(bytes), digest: hash(bytes) };
 }
 function checkDomain(args) {
-  if (args.action === 'recover') checkInitialImplementationBaseline(args.state);
+  if (args.action === 'recover') checkLocalImplementationContract(args.state);
   const approvalSources = loadApprovalSources(args);
   const result = validateDomain({ ...args, approvalSources });
   if (!result?.ok) fail(`Domain validation: ${(result?.errors || ['validation unavailable']).join('; ')}`);
   return result;
 }
-function checkInitialImplementationBaseline(state) {
+function checkLocalImplementationContract(state) {
+  if (state.localContractRevision) {
+    const current = verifyLocalContractRevision(state.project, state.inputs);
+    if (!isDeepStrictEqual({ ...current, verifiedHead: state.localContractRevision.verifiedHead }, state.localContractRevision))
+      fail('The local contract revision no longer matches this run');
+    return;
+  }
   const admitted = state.initialContractBaseline;
   if (!admitted) return;
   const current = verifyInitialImplementationBaseline(state.project, state.inputs);
@@ -314,6 +321,15 @@ export function start({
   }
   const graph = graphFor(definition, graphId, graphVersion || target);
   const usesInitialBaseline = Object.hasOwn(inputs, 'initial_contract_baseline');
+  const usesLocalRevision = Object.hasOwn(inputs, 'local_contract_revision');
+  if (usesInitialBaseline && usesLocalRevision) fail('Select either an initial baseline or a local contract revision');
+  if (usesLocalRevision) {
+    const personal = mode === 'manual' && approvalMode === 'harness' && !attestation;
+    const assisted = mode === 'assisted' && approvalMode === 'signed';
+    if (definition.id !== 'adlc' || graph.id !== 'implementation' || graph.version !== '0.1.13' ||
+        childOf || !(personal || assisted))
+      fail('Reviewed contract revisions require local implementation@0.1.13 in personal manual or signed assisted mode');
+  }
   if (usesInitialBaseline) {
     const personal = mode === 'manual' && approvalMode === 'harness' && !attestation;
     const assisted = mode === 'assisted' && approvalMode === 'signed';
@@ -382,6 +398,7 @@ export function start({
   if (attestation && !attestor) fail('Invalid start attestation');
   if (attestor) state.startAttestation = attestation;
   if (usesInitialBaseline) state.initialContractBaseline = verifyInitialImplementationBaseline(project, inputs);
+  if (usesLocalRevision) state.localContractRevision = verifyLocalContractRevision(project, inputs);
   if (graph.hostAdmission) {
     if (!attestor?.roles.includes('evidence-attestor'))
       fail('Small change requires attested checkout inspection');
@@ -463,7 +480,9 @@ export function status(opts) {
       const pending = c.state.pendingReview?.[id];
       const role = (pending || n.type === 'decision') && harnessAgentRole(c.state, n, rules);
       const packet = pending && n.review?.decisionType ? reviewPacket(c.state, id, pending.attempt) : undefined;
-      const localPurpose = c.state.initialContractBaseline && localImplementationPurpose[n.id];
+      const local = c.state.initialContractBaseline || c.state.localContractRevision;
+      const reviewedPlan = c.graph.version === '0.1.13' && n.id === 'inspect-spike';
+      const localPurpose = local && !reviewedPlan && localImplementationPurpose[n.id];
       const acceptanceGuidance = c.state.inputs?.ticketAcceptance && {
         'plan-tickets': 'Assign the preregistered capacityCriteria IDs and review functional and capacity checks separately.',
         'build-tickets': 'Bind ticketPlan and record functional evidence for each ledger entry. Capacity may remain pending.',
@@ -484,7 +503,7 @@ export function next(opts) {
   const state = status(opts);
   if (state.handoff) return { ...state, instructions: [] };
   if (!state.instructions.length) return state;
-  checkInitialImplementationBaseline(state);
+  checkLocalImplementationContract(state);
   const feature = artifactValue(state, 'feature') ?? state.inputs.workflowInput?.feature;
   return { ...state, projectMemory: readProjectMemory(state.project, feature) };
 }
@@ -496,7 +515,7 @@ export function reviewBrief(opts, nodeId, { observations = false } = {}) {
   const attempt = state.pendingReview?.[nodeId]?.attempt;
   if (state.handoff || !state.active.includes(nodeId) || !attempt)
     fail('Select an active node with a pending review');
-  checkInitialImplementationBaseline(state);
+  checkLocalImplementationContract(state);
   const node = graph.nodes.find(node => node.id === nodeId);
   const { candidateRefs } = reviewPacket(state, nodeId, attempt);
   const measurements = [];
@@ -551,7 +570,7 @@ export function hook(opts, { brief = false, target } = {}) {
         : 'inspect';
   let baselineError;
   if (action === 'inspect') {
-    try { checkInitialImplementationBaseline(s); }
+    try { checkLocalImplementationContract(s); }
     catch (error) { if (!brief) throw error; baselineError = error.message; }
   }
   const routes = action === 'inspect' ? s.instructions.map(node => {

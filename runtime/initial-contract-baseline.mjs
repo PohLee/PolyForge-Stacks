@@ -15,7 +15,7 @@ const nonempty = value => typeof value === 'string' && value.trim().length > 0;
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const normalizedText = bytes => utf8.decode(bytes).replaceAll('\r\n', '\n');
 
-function indexedContracts(rows) {
+export function indexedContracts(rows) {
   if (!Array.isArray(rows) || !rows.length) throw new Error('Expected contract entries');
   const entries = new Map();
   for (const row of rows) {
@@ -27,7 +27,7 @@ function indexedContracts(rows) {
   return entries;
 }
 
-function fileDigests(rows) {
+export function fileDigests(rows) {
   if (!Array.isArray(rows) || !rows.length) throw new Error('Expected baseline file digests');
   const files = new Map();
   for (const { path, sha256 } of rows) {
@@ -39,7 +39,7 @@ function fileDigests(rows) {
   return files;
 }
 
-function readBlobs(tree, paths, git) {
+export function readBlobs(tree, paths, git) {
   const objects = new Map();
   for (const path of paths) {
     const entry = tree.get(path);
@@ -60,7 +60,7 @@ function readBlobs(tree, paths, git) {
   return blobs;
 }
 
-function readTree(git, commit) {
+export function readTree(git, commit) {
   const tree = new Map();
   const listing = git(['ls-tree', '-r', '-z', '--full-tree', commit]).toString('utf8');
   for (const row of listing.split('\0').slice(0, -1)) {
@@ -74,12 +74,8 @@ function readTree(git, commit) {
 const json = (path, blobs) => JSON.parse(validateContractDocument(path, blobs.get(path)));
 
 export function verifyReadinessInventory(project, snapshot) {
-  const git = (args, input) => execFileSync('git', ['--no-replace-objects', ...args], {
-    cwd: project, input, windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'],
-  });
-  if (!isGitObjectId(snapshot.baseCommit) ||
-      git(['rev-parse', '--verify', snapshot.baseCommit + '^{commit}']).toString().trim() !== snapshot.baseCommit)
-    throw new Error('Project readiness requires an exact commit');
+  const git = contractGit(project);
+  requireContractCommit(git, snapshot.baseCommit, 'Project readiness requires an exact commit');
   const tree = readTree(git, snapshot.baseCommit);
   const proofs = [snapshot.catalog, ...snapshot.entries.flatMap(entry => entry.evidence)];
   const blobs = readBlobs(tree, new Set(proofs.map(proof => proof.path)), git);
@@ -89,17 +85,25 @@ export function verifyReadinessInventory(project, snapshot) {
     throw new Error('Project readiness differs from the committed catalog');
 }
 
-function readBaseline({ project, commit, root }) {
-  validateContractPath(root);
-  const git = (args, input) => execFileSync('git', ['--no-replace-objects', '--literal-pathspecs', ...args], {
+export function contractGit(project) {
+  return (args, input) => execFileSync('git', ['--no-replace-objects', '--literal-pathspecs', ...args], {
     cwd: project, input, windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'],
   });
+}
+
+export function requireContractCommit(git, commit, message) {
   let resolved;
   if (isGitObjectId(commit)) {
     try { resolved = git(['rev-parse', '--verify', commit + '^{commit}']).toString('ascii').trim(); }
     catch { /* Report invalid and unavailable commits at the same boundary. */ }
   }
-  if (!resolved || resolved !== commit) throw new Error('Import requires the exact commit of the owner-reviewed baseline');
+  if (!resolved || resolved !== commit) throw new Error(message);
+}
+
+export function readBaseline({ project, commit, root }) {
+  validateContractPath(root);
+  const git = contractGit(project);
+  requireContractCommit(git, commit, 'Import requires the exact commit of the owner-reviewed baseline');
 
   const tree = readTree(git, commit);
   const manifestPath = root + '/initial-baseline.json';
@@ -155,7 +159,7 @@ function readBaseline({ project, commit, root }) {
 
 const productPin = (contractId, commit) => ({ contractId, section: 'product', commit });
 
-function selectedContract(baseline, contractId) {
+export function selectedContract(baseline, contractId) {
   const contract = baseline.inspected.get(contractId);
   if (!contract) throw new Error('Unknown baseline contract: ' + contractId);
   return contract;
@@ -190,7 +194,7 @@ export function importInitialContractBaseline({ project, commit, root = 'knowled
   return { ...result, feature: slug, versioned_requirement: { id: contractId, version: commit } };
 }
 
-function assertCheckoutFile(root, path, expected) {
+export function assertCheckoutFile(root, path, expected, label = 'Initial contract baseline') {
   const file = join(root, path);
   try {
     const info = lstatSync(file);
@@ -201,7 +205,7 @@ function assertCheckoutFile(root, path, expected) {
   } catch {
     // A missing, linked, or unreadable file cannot be bound to the reviewed checkout.
   }
-  throw new Error('Initial contract baseline drift in checkout: ' + path);
+  throw new Error(label + ' drift in checkout: ' + path);
 }
 
 export function verifyInitialImplementationBaseline(project, inputs) {

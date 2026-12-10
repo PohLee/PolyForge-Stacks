@@ -687,11 +687,16 @@ export function validateDomain({
       if (['implementation', 'verification', 'code-delivery'].includes(graph.id)) {
         const initialBaseline = graph.id === 'implementation' && ['0.1.11', '0.1.12', '0.1.13'].includes(graph.version) &&
           state.initialContractBaseline?.source === 'initial-project-baseline';
-        validateTechnicalInputs(graph.id, state.inputs ?? {}, { initialBaseline });
+        const localRevision = graph.id === 'implementation' && graph.version === '0.1.13' &&
+          state.localContractRevision?.source === 'local-contract-revision';
+        validateTechnicalInputs(graph.id, state.inputs ?? {}, { initialBaseline, localRevision });
         if (initialBaseline && state.mode === 'assisted')
           requireThat(attested(payload, 'currentContracts', 'initialBaselineReviewed'),
             'Assisted start requires attested current contracts and a reviewed initial baseline');
-        else if (!initialBaseline)
+        else if (localRevision && state.mode === 'assisted')
+          requireThat(attested(payload, 'currentContracts', 'localRevisionReviewed'),
+            'Assisted start requires attested current contracts and an owner-reviewed local revision');
+        else if (!initialBaseline && !localRevision)
           requireThat(attested(payload, 'currentContracts', 'publicationVerified'),
             'Start requires locally attested current contracts and publication receipt');
       }

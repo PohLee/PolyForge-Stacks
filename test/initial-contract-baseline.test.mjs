@@ -12,7 +12,7 @@ const cli = fileURLToPath(new URL('../runtime/cli.mjs', import.meta.url));
 const digest = value => createHash('sha256').update(value).digest('hex');
 const json = value => JSON.stringify(value) + '\n';
 
-test('imports every reviewed product contract from the exact committed baseline', t => {
+function reviewedBaselineFixture(t) {
   const project = realpathSync.native(mkdtempSync(join(tmpdir(), 'polyforge-baseline-')));
   t.after(() => rmSync(project, { recursive: true, force: true }));
   const git = (...args) => execFileSync('git', args, { cwd: project, encoding: 'utf8', windowsHide: true }).trim();
@@ -60,6 +60,11 @@ test('imports every reviewed product contract from the exact committed baseline'
   }
 
   const approved = commit('Record owner-reviewed contracts');
+  return { project, git, write, commit, approved, root, contracts, spec, prd, docs, baseline };
+}
+
+test('imports every reviewed product contract from the exact committed baseline', t => {
+  const { project, git, write, commit, approved, root, contracts, spec, prd, docs, baseline } = reviewedBaselineFixture(t);
   const env = { ...process.env };
   for (const key of ['POLYFORGE_AUTHORITY', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_TASK_ID']) delete env[key];
   const invoke = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: project, env, encoding: 'utf8', windowsHide: true });
@@ -369,4 +374,123 @@ test('imports every reviewed product contract from the exact committed baseline'
     feature: 'orders',
     versioned_requirement: { id: pins[0].contractId, version: approved },
   });
+});
+
+test('imports owner-signed local revisions and preserves a neighboring initial-baseline run', t => {
+  const { project, git, write, approved, root, contracts, spec } = reviewedBaselineFixture(t);
+  const [orders, billing] = contracts;
+  const owner = mkdtempSync(join(tmpdir(), 'polyforge-contract-owner-'));
+  t.after(() => rmSync(owner, { recursive: true, force: true }));
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const key = join(owner, 'owner.pem');
+  writeFileSync(key, privateKey.export({ format: 'pem', type: 'pkcs8' }));
+  const authority = join(owner, 'authority.json');
+  const trustedKey = { id: 'owner', kind: 'human', roles: ['human-owner'], publicKey: publicKey.export({ format: 'pem', type: 'spki' }) };
+  const configure = value => writeFileSync(authority, json({ project, keys: [value] }));
+  configure(trustedKey);
+  const env = { ...process.env, POLYFORGE_CONTRACT_AUTHORITY: authority };
+  for (const name of ['POLYFORGE_AUTHORITY', 'POLYFORGE_RUN_ID', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_TASK_ID']) delete env[name];
+  const bin = fileURLToPath(new URL('../bin/polyforge.mjs', import.meta.url));
+  const invoke = (...args) => spawnSync(process.execPath, [bin, ...args, '--project', project],
+    { cwd: project, env, encoding: 'utf8', windowsHide: true });
+  const success = (...args) => {
+    const result = invoke(...args);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  success('init', '--scope', 'project', '--stacks', 'adlc', '--default-mode', 'manual', '--no-hooks');
+  const commitContracts = message => {
+    git('add', '--', root);
+    git('-c', 'user.name=Owner', '-c', 'user.email=owner@example.test', '-c', 'commit.gpgsign=false', 'commit', '-qm', message);
+    return git('rev-parse', 'HEAD');
+  };
+  const start = (runId, inputs) => {
+    const file = join(project, '.git', runId + '.json');
+    writeFileSync(file, json(inputs));
+    return invoke('start', '--stack', 'adlc', '--graph', 'implementation', '--mode', 'manual', '--inputs', file, '--run', runId);
+  };
+  for (const entry of contracts) {
+    const inputs = success('import-baseline', '--commit', approved, '--contract', entry.contractId, '--for', 'implementation');
+    const run = start(entry.contractId, inputs);
+    assert.equal(run.status, 0, run.stderr);
+  }
+  const baselineFile = join(project, root, 'initial-baseline.json');
+  const baselineBytes = readFileSync(baselineFile);
+  const unaffectedRunFile = join(project, '.polyforge/local/runs', billing.contractId + '.json');
+  const unaffectedBytes = readFileSync(unaffectedRunFile);
+
+  const directory = root + '/local-revisions/' + orders.contractId;
+  const source = directory + '/independent-review.md';
+  const file = root + '/' + orders.folder + '/' + spec;
+  const lockPath = root + '/' + orders.folder + '/contract.lock.json';
+  const makeDraft = (revisionId, predecessor, contents) => {
+    const review = 'Independent reviewer checked the exact technical change for ' + revisionId + '.\n';
+    write(source, review);
+    write(file, contents);
+    const record = { kind: 'local-contract-revision', id: 'orders-revision', revisionId, contractId: orders.contractId,
+      baselineCommit: approved, supersedes: predecessor, summary: 'Clarify the exact response rule', sources: [{ path: source, sha256: digest(review) }] };
+    write(directory + '/revision.json', json(record));
+    const lock = JSON.parse(readFileSync(join(project, lockPath)));
+    lock.supersedes = predecessor;
+    lock.files.find(row => row.path === spec).digest = digest(contents);
+    lock.approvalManifest = { id: record.id, revisionId, digest: digest(json(record)) };
+    write(lockPath, json(lock));
+    return commitContracts('Draft ' + revisionId);
+  };
+  const selection = sha => ['--commit', sha, '--contract', orders.contractId];
+  const signArgs = sha => ['sign-contract-revision', ...selection(sha), '--key', key, '--key-id', 'owner'];
+  const approve = draft => {
+    write(directory + '/approval.json', json(success(...signArgs(draft))));
+    return commitContracts('Record owner approval');
+  };
+  const draft = makeDraft('r2', approved, '# Reviewed S07 revision\n');
+  assert.match(invoke('import-baseline', ...selection(draft), '--for', 'implementation').stderr, /Baseline digest mismatch/);
+  assert.match(invoke('import-contract-revision', ...selection(draft)).stderr, /approval\.json/);
+  configure({ ...trustedKey, kind: 'agent' });
+  assert.match(invoke(...signArgs(draft)).stderr, /authorized human-owner/);
+  configure(trustedKey);
+  const second = approve(draft);
+  const inputs = success('import-contract-revision', ...selection(second));
+  assert.equal(inputs.local_contract_revision.supersedes, approved);
+  assert.equal(inputs.contract_merge_receipt.source, 'local-contract-revision');
+  assert.deepEqual(inputs.contract_pins.map(pin => pin.commit), [second, second]);
+  const denied = start('forged', { ...inputs, local_contract_revision: { ...inputs.local_contract_revision, supersedes: second } });
+  assert.match(denied.stderr, /inputs do not match the approved local contract revision/);
+  assert.equal(existsSync(join(project, '.polyforge/local/runs/forged.json')), false);
+
+  const run = start('orders-r2', inputs);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(JSON.parse(run.stdout).localContractRevision.revisionId, 'r2');
+  const brief = success('status-brief', '--run', 'orders-r2', '--target', 'HEAD');
+  assert.equal(brief.action, 'inspect');
+  assert.equal(brief.drift.base, second);
+  assert.deepEqual(success('hook', '--run', 'orders-r2').active, ['assess-spike-readiness']);
+  assert.equal(success('recover', '--run', 'orders-r2').localContractRevision.commit, second);
+  assert.equal(success('hook', '--run', billing.contractId).action, 'inspect');
+  assert.deepEqual(readFileSync(unaffectedRunFile), unaffectedBytes);
+  assert.deepEqual(readFileSync(baselineFile), baselineBytes);
+  assert.match(invoke('next', '--run', orders.contractId).stderr, /baseline drift/);
+
+  write(file, '# Unapproved working-tree edit\n');
+  const held = success('status-brief', '--run', 'orders-r2');
+  assert.equal(held.action, 'wait-baseline');
+  assert.deepEqual(held.routes, []);
+  assert.match(held.reason, /revision drift/);
+  assert.match(invoke('next', '--run', 'orders-r2').stderr, /revision drift/);
+  git('restore', '--', file);
+  const wrongParent = makeDraft('r3', approved, '# Unapproved replacement chain\n');
+  assert.match(invoke(...signArgs(wrongParent)).stderr, /supersede the current approved revision/);
+  git('checkout', '--quiet', '--detach', second);
+  const thirdDraft = makeDraft('r3', second, '# Reviewed follow-up\n');
+  assert.match(invoke('import-contract-revision', ...selection(thirdDraft)).stderr, /Invalid owner signature/);
+  const third = approve(thirdDraft);
+  const thirdInputs = success('import-contract-revision', ...selection(third));
+  assert.equal(thirdInputs.local_contract_revision.supersedes, second);
+  assert.match(invoke('import-contract-revision', ...selection(second)).stderr, /revision drift/);
+  assert.match(invoke('next', '--run', 'orders-r2').stderr, /revision drift/);
+  const fresh = start('orders-r3', thirdInputs);
+  assert.equal(fresh.status, 0, fresh.stderr);
+  assert.equal(success('hook', '--run', billing.contractId).action, 'inspect');
+  assert.deepEqual(readFileSync(unaffectedRunFile), unaffectedBytes);
+  assert.deepEqual(readFileSync(baselineFile), baselineBytes);
 });
