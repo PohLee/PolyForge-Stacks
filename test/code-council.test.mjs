@@ -12,6 +12,7 @@ import { cloudflareAuditRevision } from '../shared/adlc/runtime/engineering-prin
 import { councilSeats, opinionKind, publisher, councilReport, publishCouncilReview } from '../shared/adlc/runtime/code-council.mjs';
 import { validatePortableCouncil } from '../runtime/code-council.mjs';
 import { attestationSigningMessage, hook, startCouncil, status, submit } from '../runtime/engine.mjs';
+import { projectPath } from '../runtime/project-path.mjs';
 
 const pr = { repository: 'project/sample', pullNumber: 11, headSha: 'a'.repeat(40) };
 const graph = pack.graphs.find(g => g.id === 'implementation' && g.version === '0.1.14');
@@ -104,7 +105,7 @@ test('portable recovery rejects missing seat evidence and the reporter rejects r
 });
 
 test('standalone hook waits for an explicit start bound to the current PR and review attempt', t => {
-  const project = mkdtempSync(join(tmpdir(), 'polyforge-council-'));
+  const project = projectPath(mkdtempSync(join(tmpdir(), 'polyforge-council-')));
   t.after(() => rmSync(project, { recursive: true, force: true }));
   const priorAuthority = process.env.POLYFORGE_AUTHORITY;
   t.after(() => {
