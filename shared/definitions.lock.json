@@ -2,11 +2,11 @@
   "format": 2,
   "workflowContracts": "f3b9f6ff428408d99df0ff75716d37cd42acfbd08d395cae8f26cb512929f3ce",
   "runtime": {
-    "cli.mjs": "bbd04723ab28798e0c56d340035ec999b36c3acffc3beafe7ce0f8bca64022bb",
-    "code-council.mjs": "1e42c328410e77cdfcd4030f8142c2cdc8563ea30fdefd6552f2efa4d0eb71ba",
+    "cli.mjs": "914013301f63fa552bb57637245920b4485661956b07e3af3eca04ad0eafcd9f",
+    "code-council.mjs": "5b6924d73c0427aefae5dca98bc4f175d0ab31c9563002b751ed69bdcd449a0d",
     "composition.mjs": "9733808856e70b587cecc70738956eae6bf25cc668e765967963dc038a382a2e",
     "domain.mjs": "43e0b2402068e48fea90c25f306fcb10184cfbfa0fd650061b78410b666776a7",
-    "engine.mjs": "b11d1f16977f3ef75f3d8e8734850bb1f479d7a39ea8bf3400e159b59d14265b",
+    "engine.mjs": "0e2c23808a662c8ee70674c27885e54224d461fa61ad555cbd9b2584e128b3c9",
     "frozen-red-tests.mjs": "ccf559c31484106bea885e0812c78565af0a1c732f9731a0ab97d05786b5245e",
     "handoff.mjs": "7e3529763e85b1663ab6321b525b01119e00b28d61a79b31db3083b8ff4d49e6",
     "harness-confirmation.mjs": "d81c106f51009d4fce08a41f26535b83e5740f8d53cf7d709964f7e9fbe61b2c",
@@ -25,7 +25,7 @@
     "adlc": {
       "pack": "adlc",
       "version": "1.0.4",
-      "release": "sha256:6874831807576460c5a23aeb5b4eab3d3f1c12f0d2ca3948116ecf315e6234fb",
+      "release": "sha256:58fdca6a07550821deef38c9b123391d4609e4fcdeef46a258c66f75ed41b9ca",
       "policy": "b51987d82845e71b0851ee45414d90fee789b2a49ccbd6e86b6fda12d3412b41",
       "documents": {
         "operatingPolicies": "7ce6d2b1c216ec1c539b88f3017c4cb89f3e1474a825834225794cc02386f60f",
@@ -101,7 +101,7 @@
         "product-review.mjs": "232d4286364d9a0ad295588064e577f4d5eef21b34f0285e54a8ba338c3f0a98",
         "review-diversity.mjs": "471082347e9b6df7aa190e749601dacb02d66be568b6378fa746c6ebbf4fb3c5",
         "review-summaries.mjs": "822316d3d16180acab75042ef6581eb230b3a0c16da843d4e3132f79e6cdb76a",
-        "runtime/code-council.mjs": "4dd359c78812b16295dcee31dc2e1071bc37452c9fe1f80278be703251130ae2",
+        "runtime/code-council.mjs": "a347b2278be64bc8ac83de15581f45a5a3ef3d105cf00c4589abcb83aeb14829",
         "runtime/engineering-principles.mjs": "dcb094ae81a2be079adefb947541e45d635a21c12e91dafa501c44e5ecce2abd",
         "runtime/host-api.mjs": "6962133b5f9835a04faa980dffdf90b3cbe5637de8895a6d7992de775983b849",
         "runtime/project-readiness.mjs": "bc63ca906803903d9bc4b914e46460a692042adb145d6843b7dbacd9b4f0f2d3",
@@ -109,7 +109,7 @@
         "runtime/technical-workflow.mjs": "2898f14e7fed71e5206d1f6739b1fda43e0fa403df0793cf976a53676e9b53d6",
         "runtime/ticket-acceptance.mjs": "f59e7e165b7d88f15cc8b2726a99a308e4bd6615335d776125743ce0440d7dc1",
         "runtime/verification-evidence.mjs": "c4c2f0d534df5347cecabf791d928fe10b2561150690d4e65ea3b61ff0a22d9d",
-        "target-technical-graphs.mjs": "ae7f216a9ce12cbad44694818a256b98e0a1f55fedff5af86445827359b68b9d",
+        "target-technical-graphs.mjs": "d29877e8e6e4512ca10bcdd6509b5b99dc08747cd5fca84d8b1a0a707367cb82",
         "target-workflow-graphs.mjs": "bf8573721a8c3a4328a90df7f4ea1cb817dd828f21724eefb703952279441fea",
         "templates/contracts/2026/11/26112607_feat-orders_PRC-687256771405/contract.lock.json": "a9f9d6cb1041e0e2386923a83ec226d6b1df5f17824183704b504b7d54b805c3",
         "templates/contracts/2026/11/26112607_feat-orders_PRC-687256771405/design/README.md": "79ae61070f54e198de41464c9655d2129bf39d45d19f40691d9e23dec8b844e6",
@@ -169,10 +169,10 @@
         "technical-design@0.1.10": "3a44dc45be4b4967c16c2fd74b9a0ddefb4c75dde2a75bb59d6fcff9bfb1486d",
         "verification@0.1.12": "357d2f292edf30adb5091bf93bb6e0e4a7da1d1fbe3fd4b4502a1741d07835f5",
         "implementation@0.1.13": "ca5643be103dcec1098cf6636097769d7607c45ecea6731e6eeed3a2ed59492c",
-        "implementation@0.1.14": "3342f0d294ca47db0263d11f3f4372812d84f92be535674f5c76ade26b0246fd"
+        "implementation@0.1.14": "32d90650a145f582c1546bc19c21e91b96276d2e5d5052356d0c98e0b8bbcb73"
       },
       "portable": {
-        "definition.json": "c1b13eb7d211cb7ab308333e5c413b1e9a9db0f025fcc963bd17fc793a3f3dd4",
+        "definition.json": "4c81f1f87c33db93116113204bbc7d86b56112c659470b0e41b19a5ce32aa730",
         "workflows/request-triage@0.2.2.md": "820b2bf801cd99da2c668a0c263fab3c3a2bf6a87d5a9cbd5fdb21d4ee9b79f8",
         "workflows/product-discovery@0.2.3.md": "afeb6af488acc42cdae4cd8fe44ff58998fe82e19323186c6cb542c677309072",
         "workflows/implementation@0.1.7.md": "efe603507f619c6bab428238af7c63dfd7c11f2e3d9f21544c8b29b129e1f0b1",
@@ -222,7 +222,7 @@
         "workflows/technical-design@0.1.10.md": "8b70a995811afac554be0c22ac477548bfc13fc8eaa8e7d97e26c9f582586ca1",
         "workflows/verification@0.1.12.md": "10b81b89c7fddbd1bb8c5462fa3636a0768b5be1fd51445e8808d397827e9470",
         "workflows/implementation@0.1.13.md": "01631304a6fa13c312d7f99324d6dffd1447e4b548be9d2c0a0156e129d5743b",
-        "workflows/implementation@0.1.14.md": "e72893c30490a40e9fe65de11a761560f5272d1c2ba0dcf2cb1e3c53b52047ae",
+        "workflows/implementation@0.1.14.md": "fd57990f2fb59fc176840518af0707d04fa2f7a7abb4ad017c3ac9dd9111e71c",
         "skills/product-memory.md": "4e513faa9e9ddce2e3c7eb7a748c4bda0c8c55f66d27395637f167fb1c261ed4",
         "skills/conflict-resolution.md": "f05e011c150705ece9f2d9b17341fe52eab79f9255f842e75675aa93ddfaaff6",
         "skills/review-handoff.md": "ee5513676260d1780d9d96e8ee3c1a7cb7abc99cda16a87cb02bb6521e23a24a",

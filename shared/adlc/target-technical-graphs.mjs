@@ -378,7 +378,7 @@ const councilBuild = { ...readinessBuild, version: '0.1.14',
       purpose: 'Review the complete integrated PR diff in a fresh read-only child execution. Check the exact repository, pullNumber and headSha. Submit your own opinion with seat, repository, pullNumber, headSha, score (0-10), summary and findings (strings with locations). Record an empty array for no findings.' })),
     { id: 'code-council-join', type: 'join', mode: 'all' },
     { id: publisher, type: 'task', decisionTraceRequired: true, role: 'lead-engineer', requiredInputs: ['implementation_pr', 'contract_pins', ...councilSeats.map(opinionKind)],
-      produces: ['code_council_publication'], purpose: 'Publish all three authenticated opinions as one comment review on the exact project PR. Hosted: submit the code_council_publication envelope with id and version; the host writes the review and attaches its receipt. Portable: run polyforge council-publish --run ID and submit the returned receipt.' }],
+      produces: ['code_council_publication'], purpose: 'Publish all three authenticated opinions as one comment review on the exact project PR. Hosted: submit the code_council_publication envelope with id and version; the host writes the review and attaches its receipt. Portable: run polyforge juries-publish --run ID and submit the returned receipt.' }],
   edges: [...readinessBuild.edges.filter(edge => edge.from !== 'independent-implementation-review'),
     ...councilSeats.flatMap(id => [{ from: 'independent-implementation-review', to: id }, { from: id, to: 'code-council-join' }]),
     { from: 'code-council-join', to: publisher }, { from: publisher, to: 'implementation-gate' }]

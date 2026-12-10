@@ -496,7 +496,7 @@ export function status(opts) {
         'build-tickets': 'Record tickets held by shared prerequisites and their dependents as blocked. Independent tickets can proceed.'
       }[n.id];
       const waitingForStart = councilGraph(c.graph) && councilSeats.includes(id) && !councilStarted(c.state);
-      const purpose = waitingForStart ? 'Wait for the operator to run polyforge council-start --run ' + c.state.runId :
+      const purpose = waitingForStart ? 'Wait for the operator to request PolyForge Juries ' + c.state.runId + ' in chat or run polyforge juries-start --run ' + c.state.runId :
         [localPurpose || n.purpose, acceptanceGuidance, readinessGuidance].filter(Boolean).join(' ');
       return { ...n, ...(purpose && { purpose }), fields, rules,
         ...(role && { harnessAgentRole: role }), reviewPacket: packet, methods: c.definition.workflowMethods?.[c.graph.id] || [] };
@@ -552,7 +552,7 @@ function nextRoute(state, node, opts) {
   }
   if (node.type === 'workflow') return { nodeId, action: 'child-start' };
   if (state.graphId === 'implementation' && state.graphVersion === '0.1.14' && councilSeats.includes(nodeId)) {
-    if (!councilStarted(state)) return { nodeId, action: 'wait-council-start', reason: node.purpose };
+    if (!councilStarted(state)) return { nodeId, action: 'wait-juries-start', reason: node.purpose };
     try {
       const { graph } = readCheckpoint(opts);
       const seat = checkSeat({ state, graph }, node, null, trust(state.project));
@@ -589,7 +589,7 @@ export function hook(opts, { brief = false, target } = {}) {
   }
   const routes = action === 'inspect' ? s.instructions.map(node => {
     const route = nextRoute(s, node, opts);
-    if (brief) route.owner = ['wait-human','wait-council-start'].includes(route.action) ? 'human-owner' :
+    if (brief) route.owner = ['wait-human','wait-juries-start'].includes(route.action) ? 'human-owner' :
       route.action === 'review' ? (node.harnessAgentRole || (s.approvalMode === 'harness' && node.review?.decisionType ?
         'human-owner' : node.review?.supervisorRole)) : node.role;
     return route;
@@ -756,7 +756,7 @@ export function submit(opts, payload) {
 export function startCouncil(opts) {
   return mutation(opts, 'council-start', ({ graph, state }) => {
     if (!councilGraph(graph) || !councilSeats.some(id => state.active.includes(id)))
-      fail('Select an implementation run waiting for its code council');
+      fail('Select an implementation run waiting for PolyForge Juries');
     const subject = councilStartSubject(state);
     if (!councilStarted(state)) event(state, 'council-start', subject);
     return { runId: state.runId, revision: state.revision, ...subject };
@@ -766,7 +766,7 @@ export function startCouncil(opts) {
 export function publishCouncil(opts) {
   guard();
   const c = readCheckpoint(opts);
-  if (!councilGraph(c.graph) || c.state.handoff) fail('Expected an active implementation code council');
+  if (!councilGraph(c.graph) || c.state.handoff) fail('Expected an active PolyForge Juries review');
   current(c, publisher, 'task');
   checkDomain({ ...c, action: 'recover', node: null, payload: {} });
   return publishPortableCouncil(c.state);

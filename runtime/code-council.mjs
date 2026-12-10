@@ -17,7 +17,7 @@ export function councilStarted(state) {
 }
 
 function requireManualStart(state) {
-  if (!councilStarted(state)) throw new Error('Waiting for the operator to run polyforge council-start --run ' + state.runId);
+  if (!councilStarted(state)) throw new Error('Waiting for the operator to run polyforge juries-start --run ' + state.runId);
 }
 
 export function councilAuthors(state) {
@@ -57,7 +57,7 @@ export function validatePortableCouncil(state, node, action, payload) {
   const pr = state.artifacts.implementation_pr?.value;
   if (action === 'submit' && councilSeats.includes(node.id)) {
     requireManualStart(state);
-    if (councilAuthors(state).has(payload.actor)) throw new Error('Code council requires an independent reviewer');
+    if (councilAuthors(state).has(payload.actor)) throw new Error('PolyForge Juries requires an independent reviewer');
     checkOpinion(payload.artifacts[opinionKind(node.id)]?.value, pr, node.id);
   }
   if (action === 'recover') for (const seat of councilSeats) if (state.completed[seat]) {

@@ -122,7 +122,7 @@ function context() {
   const summary = { runId, revision, routes, ends, ...(spikeReturn && { spikeReturn }), ...(reviewHandoff && { reviewHandoff }) };
   if (spikeReadiness) summary.spikeReadiness = spikeReadiness;
   if (routes.some(route => route.subagent)) summary.dispatchInstruction =
-    'Launch a separate read-only child now for each council subagent route. Use its assigned identity and model. Pass only its subject, contract pins and instruction. Do not include the checkpoint or other opinions.';
+    'Launch a separate read-only child now for each PolyForge Juries subagent route. Use its assigned identity and model. Pass only its subject, contract pins and instruction. Do not include the checkpoint or other opinions.';
   if (confirmationWarnings?.length) summary.confirmationWarnings = confirmationWarnings;
   if (routes.length && routes.every((route) => route.action === 'dispatch')) {
     let next;
@@ -269,6 +269,14 @@ function runHook() {
       (harness === 'gemini' && event === 'BeforeAgent')) {
     if (process.env.PAPERCLIP_RUN_ID || process.env.PAPERCLIP_TASK_ID || input.agent_id || input.agentId) return;
     const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
+    const juries = /^PolyForge Juries ([A-Za-z0-9][A-Za-z0-9._-]*)$/i.exec(prompt);
+    if (juries) {
+      const runId = juries[1];
+      if (process.env.POLYFORGE_RUN_ID && process.env.POLYFORGE_RUN_ID !== runId)
+        throw new Error('The Juries request names a different run from this harness session');
+      inspect(projectDispatcher(), 'juries-start', runId, performance.now() + inspectionBudgetMs);
+      return;
+    }
     const coded = /^polyforge (confirm|decline) ([0-9a-f]{20})$/.exec(prompt);
     if (!coded) return;
     const pending = readPendingConfirmation(project, coded[2]);

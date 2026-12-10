@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -90,6 +91,7 @@ test('host binds three actual executions, publishes on the pinned PR and recover
   const receipt = out.output.adlcProductMethods.code_council_publication;
   assert.deepEqual(repeated.output,out.output);
   assert.equal(receipt.reviewId,4); assert.equal(gh.rows.length,1);
+  assert.match(gh.rows[0].body, /^## PolyForge Juries implementation PR review/);
   for (const seat of councilSeats) assert.ok(gh.rows[0].body.includes('actual-' + seat));
   gh.move(); await assert.rejects(publish(),/different head/);
 });
@@ -97,7 +99,7 @@ test('host binds three actual executions, publishes on the pinned PR and recover
 test('portable recovery rejects missing seat evidence and the reporter rejects reused executions', async () => {
   const members = councilSeats.map(seat => ({opinion:opinion(seat), reviewer:{agentId:seat, executionId:'same', vendor:seat, model:seat}}));
   assert.throws(() => councilReport('run',pr,members),/three independently/);
-  assert.throws(() => validatePortableCouncil({artifacts:{implementation_pr:{value:pr}},completed:{[publisher]:{}},assignments:{}},null,'recover',{}), /operator to run polyforge council-start/);
+  assert.throws(() => validatePortableCouncil({artifacts:{implementation_pr:{value:pr}},completed:{[publisher]:{}},assignments:{}},null,'recover',{}), /operator to run polyforge juries-start/);
   members.forEach(m => { m.reviewer.executionId = m.reviewer.agentId; });
   const gh = gitHub(); gh.move();
   await assert.rejects(publishCouncilReview(pr,councilReport('run',pr,members),gh.request),/different head/);
@@ -118,7 +120,11 @@ test('standalone hook waits for an explicit start bound to the current PR and re
   writeFileSync(process.env.POLYFORGE_AUTHORITY, JSON.stringify({ project, keys, models: councilSeats.map(seat => ({
     agentId: seat, model: seat, vendor: seat, seats: [seat]
   })) }));
-  const releaseRoot = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '');
+  const dispatcher = fileURLToPath(new URL('../bin/polyforge.mjs', import.meta.url));
+  execFileSync(process.execPath, [dispatcher, 'init', '--scope', 'project', '--project', project, '--stacks', 'adlc',
+    '--harnesses', 'codex', '--hooks', '--default-mode', 'manual']);
+  const installRoot = join(project, '.agents', 'polyforge');
+  const releaseRoot = join(installRoot, 'releases', JSON.parse(readFileSync(join(installRoot, 'stack.lock.json'))).release);
   const opts = { project, releaseRoot, runId: 'manual-council' };
   const bytes = readFileSync(join(releaseRoot, 'dist', 'portable', 'adlc', 'definition.json'));
   const hash = data => createHash('sha256').update(data).digest('hex');
@@ -133,10 +139,26 @@ test('standalone hook waits for an explicit start bound to the current PR and re
   const save = state => writeFileSync(file, JSON.stringify({ ...state, checksum: hash(JSON.stringify(state)) }));
   save(checkpoint);
   const before = hook(opts);
-  assert.ok(before.routes.every(route => route.action === 'wait-council-start' && !route.subagent));
+  assert.ok(before.routes.every(route => route.action === 'wait-juries-start' && !route.subagent));
   assert.throws(() => validatePortableCouncil(checkpoint, { id: councilSeats[0] }, 'submit', {}), /operator to run/);
   assert.equal(status(opts).revision, 10);
-  assert.equal(startCouncil(opts).revision, 11);
+  const request = 'PolyForge Juries ' + opts.runId;
+  function prompt(message, extra = {}, env = {}) {
+    return spawnSync(process.execPath, [join(installRoot, 'harness-hook.mjs'), 'codex'], {
+      cwd: project, input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: message, ...extra }),
+      encoding: 'utf8', env: { ...process.env, ...env },
+    });
+  }
+  for (const ignored of [prompt('Can I start ' + request + '?'), prompt('PolyForge Juries'),
+    prompt(request, { agent_id: 'child' }), prompt(request, {}, { PAPERCLIP_RUN_ID: 'host' })])
+    assert.equal(ignored.status, 0, ignored.stderr);
+  assert.match(prompt(request, {}, { POLYFORGE_RUN_ID: 'another-run' }).stderr, /different run/);
+  assert.equal(status(opts).revision, 10);
+  for (let i = 0; i < 2; i++) {
+    const reply = prompt(request);
+    assert.equal(reply.status, 0, reply.stderr);
+    assert.equal(status(opts).revision, 11);
+  }
   assert.equal(startCouncil(opts).revision, 11);
   const after = hook(opts);
   assert.deepEqual(after.routes.map(route => route.subagent.agentId), councilSeats);
@@ -147,7 +169,7 @@ test('standalone hook waits for an explicit start bound to the current PR and re
     { completed: { ...started.completed, 'independent-implementation-review': { attempt: 2 } } },
   ]) {
     save({ ...started, ...update });
-    assert.ok(hook(opts).routes.every(route => route.action === 'wait-council-start'));
+    assert.ok(hook(opts).routes.every(route => route.action === 'wait-juries-start'));
   }
   save(started);
   for (const seat of councilSeats) {

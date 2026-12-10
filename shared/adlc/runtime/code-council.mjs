@@ -15,7 +15,7 @@ export function checkSubject(pr) {
 }
 export function checkOpinion(row, pr, seat) {
   checkSubject(pr);
-  requireFact(row?.seat === seat && ['repository','pullNumber','headSha'].every(k => row[k] === pr[k]), 'Council opinion must match the seat and exact PR');
+  requireFact(row?.seat === seat && ['repository','pullNumber','headSha'].every(k => row[k] === pr[k]), 'Juries opinion must match the seat and exact PR');
   requireFact(Number.isInteger(row.score) && row.score >= 0 && row.score <= 10 && text(row.summary) && row.summary.length <= 2000 &&
     Array.isArray(row.findings) && row.findings.length <= 10 && row.findings.every(f => text(f) && f.length <= 1000),
     'Supply a score (0-10), review summary and findings with file and line references');
@@ -36,16 +36,16 @@ export function councilReport(runId, pr, members) {
       ' | ' + reviewer.agentId + ' | ' + reviewer.executionId), literal(opinion.summary), 'Findings',
       literal(opinion.findings.length ? opinion.findings.join('\n\n') : 'None reported.')].join('\n\n');
   });
-  const body = ['## PolyForge implementation code council', 'Reviewed commit `' + pr.headSha + '`.',
+  const body = ['## PolyForge Juries implementation PR review', 'Reviewed commit `' + pr.headSha + '`.',
     ...sections, '<!-- polyforge-council ' + digest(runId) + ' -->'].join('\n\n');
-  requireFact(Buffer.byteLength(body) < 64000, 'Council report exceeds the PR review limit');
+  requireFact(Buffer.byteLength(body) < 64000, 'Juries report exceeds the PR review limit');
   return { body, digest: digest(body) };
 }
 export function checkReceipt(receipt, pr, report) {
   requireFact(receipt?.digest === report.digest && receipt.headSha === pr.headSha && Number.isSafeInteger(receipt.reviewId) &&
     receipt.reviewId > 0 && typeof receipt.url === 'string' &&
     receipt.url.toLowerCase() === 'https://github.com/' + pr.repository.toLowerCase() + '/pull/' + pr.pullNumber + '#pullrequestreview-' + receipt.reviewId,
-    'Expected the published review receipt for the exact council report');
+    'Expected the published review receipt for the exact Juries report');
 }
 export function checkLivePull(pull, pr) {
   requireFact(pull?.number === pr.pullNumber && pull.state === 'open' && pull.head?.sha === pr.headSha &&
