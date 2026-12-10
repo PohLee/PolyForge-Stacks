@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -100,6 +100,11 @@ test('imports every reviewed product contract from the exact committed baseline'
 
   // A later, unrelated change must not prevent implementation of this approved contract.
   write('README.md', '# Unrelated project update\n');
+  const evidence = { path: 'README.md', sha256: digest('# Unrelated project update\n') };
+  const entries = [{ kind: 'ddl', id: 'role.metadata', status: 'deferred', owner: 'platform',
+    trackingRef: 'schema/2', evidence: [evidence] }];
+  const catalog = 'knowledge/readiness.json';
+  write(catalog, json({ entries }));
   const current = commit('Advance the project');
   const admitted = start(inputs, 'implementation');
   assert.equal(admitted.status, 0, admitted.stderr);
@@ -129,6 +134,8 @@ test('imports every reviewed product contract from the exact committed baseline'
     const nodeId = 'assess-spike-readiness';
     const report = { id: runId + '-readiness', version: '1', outcome, baseCommit: current,
       reason: 'Checked the required service on the pinned base', evidenceRefs: ['service-inventory'], prerequisites };
+    if (runId === 'acceptance-pilot') report.measurements = { testsPassed: 3, testsFailed: { selfReview: 'author verdict' },
+      preferredOfflineCandidate: 'author choice', rawLog: 'private narrative' };
     const source = { project, runId };
     const artifacts = { spike_readiness: { version: '1', value: report } };
     const threadKeys = ['T3CODE_THREAD_ID', 'CODEX_THREAD_ID'];
@@ -137,6 +144,12 @@ test('imports every reviewed product contract from the exact committed baseline'
       for (const key of threadKeys) env[key] = 'fixture-readiness-author';
       transition('submit', { nodeId, actor: 'fixture-pe', session: 'readiness', artifacts,
         selfReviews: selfReviewRounds(source, nodeId, artifacts) }, runId);
+      if (runId === 'acceptance-pilot') {
+        const brief = invoke('review-brief', '--run', runId, '--node', nodeId, '--extract', 'measurements');
+        assert.equal(brief.status, 0, brief.stderr);
+        assert.deepEqual(JSON.parse(brief.stdout).measurements, [{ kind: 'spike_readiness', version: '1', facts: { testsPassed: 3 } }]);
+        assert.doesNotMatch(brief.stdout, /private narrative|author choice|author verdict/);
+      }
       for (const key of threadKeys) env[key] = 'fixture-readiness-reviewer';
       transition('review', { nodeId, actor: 'fixture-cto', session: 'readiness-review', isolationEvidence: 'Separate review execution',
         outcome: 'approve', rationale: 'Current readiness is supported by the cited observations.',
@@ -178,6 +191,44 @@ test('imports every reviewed product contract from the exact committed baseline'
   const next = invoke('next', '--run', opts.runId);
   assert.equal(next.status, 0, next.stderr);
   assert.match(JSON.parse(next.stdout).instructions[0].purpose, /Assign each ticket to a local developer/);
+  assert.doesNotMatch(JSON.parse(next.stdout).instructions[0].purpose, /capacityCriteria/);
+  const checkpointPath = join(project, '.polyforge/local/runs/implementation.json');
+  const existing = readFileSync(checkpointPath);
+  const projectReadiness = { version: 1, baseCommit: current, catalog: { path: catalog, sha256: digest(json({ entries })) }, entries };
+  const pilotInputs = { ...inputs, ticketAcceptance: { version: 1 }, projectReadiness, implementationPrerequisites: [], confirmationReplay: true };
+  assert.match(start({ ...pilotInputs, projectReadiness: { ...projectReadiness, entries: [] } }, 'wrong-catalog').stderr, /committed catalog/);
+  assert.match(start(pilotInputs, 'wrong-pilot-version', 'implementation', 'manual', '0.1.12').stderr, /requires implementation@0.1.13/);
+  const pilot = start(pilotInputs, 'acceptance-pilot');
+  assert.equal(pilot.status, 0, pilot.stderr);
+  readiness('acceptance-pilot', 'skip');
+  const pilotNext = invoke('next', '--run', 'acceptance-pilot');
+  assert.equal(pilotNext.status, 0, pilotNext.stderr);
+  assert.match(JSON.parse(pilotNext.stdout).instructions[0].purpose, /capacityCriteria/);
+  const brief = invoke('status-brief', '--run', 'acceptance-pilot', '--target', 'HEAD');
+  assert.equal(brief.status, 0, brief.stderr);
+  assert.equal(JSON.parse(brief.stdout).drift.behind, 0);
+  const pilotRun = 'acceptance-pilot', planNode = 'plan-tickets';
+  const ticket = { id: 'T', assignee: 'dev', acceptanceCheck: 'check the offline behavior', contract_pins: inputs.contract_pins,
+    requires: [], blockedPrerequisites: [], capacityCriteria: [], blockedBy: [], likelyFiles: [] };
+  const artifacts = { technical_tickets: { version: '1', value: { id: 'pilot-plan', version: '1', baseCommit: current,
+    catalogPath: catalog, criteria: [], tickets: [ticket] } } };
+  const pilotOpts = { project, runId: pilotRun };
+  transition('submit', { nodeId: planNode, actor: 'planner', session: 'plan-session', artifacts,
+    selfReviews: selfReviewRounds(pilotOpts, planNode, artifacts) }, pilotRun);
+  const reviewFile = join(project, '.git', 'owner-review.json');
+  writeFileSync(reviewFile, json({ nodeId: planNode, outcome: 'approve', session: 'review-session',
+    isolationEvidence: 'Independent execution', rationale: 'Checked dependencies and evidence', evidence: supervisorEvidence(pilotOpts, planNode) }));
+  const offer = invoke('review', '--run', pilotRun, '--data', reviewFile);
+  assert.equal(offer.status, 0, offer.stderr);
+  const code = JSON.parse(offer.stdout).confirm.split(' ').at(-1);
+  for (let retry = 0; retry < 2; retry++) {
+    const result = invoke('confirm-apply', '--run', pilotRun, '--code', code);
+    assert.equal(result.status, 0, result.stderr);
+  }
+  const reviewState = JSON.parse(invoke('status', '--run', pilotRun).stdout);
+  assert.deepEqual(reviewState.active, ['build-tickets']);
+  assert.deepEqual(reviewState.reviews.filter(r => r.nodeId === planNode).map(r => r.session), ['review-session']);
+  assert.deepEqual(readFileSync(checkpointPath), existing);
 
   for (const [outcome, role] of [['pe', 'principal-engineer'], ['product', 'product-owner']]) {
     const runId = 'return-' + outcome;
@@ -410,6 +461,9 @@ test('imports owner-signed local revisions and preserves a neighboring initial-b
   const run = start('orders-r2', inputs);
   assert.equal(run.status, 0, run.stderr);
   assert.equal(JSON.parse(run.stdout).localContractRevision.revisionId, 'r2');
+  const brief = success('status-brief', '--run', 'orders-r2', '--target', 'HEAD');
+  assert.equal(brief.action, 'inspect');
+  assert.equal(brief.drift.base, second);
   assert.deepEqual(success('hook', '--run', 'orders-r2').active, ['assess-spike-readiness']);
   assert.equal(success('recover', '--run', 'orders-r2').localContractRevision.commit, second);
   assert.equal(success('hook', '--run', billing.contractId).action, 'inspect');
@@ -418,6 +472,10 @@ test('imports owner-signed local revisions and preserves a neighboring initial-b
   assert.match(invoke('next', '--run', orders.contractId).stderr, /baseline drift/);
 
   write(file, '# Unapproved working-tree edit\n');
+  const held = success('status-brief', '--run', 'orders-r2');
+  assert.equal(held.action, 'wait-baseline');
+  assert.deepEqual(held.routes, []);
+  assert.match(held.reason, /revision drift/);
   assert.match(invoke('next', '--run', 'orders-r2').stderr, /revision drift/);
   git('restore', '--', file);
   const wrongParent = makeDraft('r3', approved, '# Unapproved replacement chain\n');

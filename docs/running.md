@@ -91,7 +91,7 @@ Run `polyforge confirmations` to collect the exact outstanding proposals across 
 
 When `polyforge hook --run ID` shows `wait-human` with confirmation codes, the proposal is ready for the owner. When it shows `retry-submission`, retry the original review or decision matching a confirmed code. Use the saved submission and preserve its reviewer identity and evidence. The list and hook are read-only.
 
-The harness records that choice by executing the matching `terminal.confirm` or `terminal.decline` argument list from `terminal.directory`. These commands work non-interactively. A native prompt hook can also record a reply that includes the proposal code. Repeating the same verdict is idempotent while the proposal is current. After acceptance, retry the original submission. A decline ends that proposal. Changed inputs or checkpoints require a fresh choice.
+The harness records that choice by executing the matching `terminal.confirm` or `terminal.decline` argument list from `terminal.directory`. These commands work non-interactively. A native prompt hook can also record a reply that includes the proposal code. Repeating the same verdict is idempotent while the proposal is current. After a receipt-only confirmation, retry the original submission. A replay-enabled proposal offers confirm-apply to complete the disposition in the same step. A decline ends that proposal. Changed inputs or checkpoints require a fresh choice.
 
 For an older pending personal proposal, the harness uses the updated dispatcher's `confirm <code> --project .` or `decline <code> --project .` from the original project. The pinned runtime consumes the same receipt on retry.
 
@@ -178,3 +178,137 @@ Run state lives in `.polyforge/local/runs`. Back it up privately. `recover --run
 For manual architecture-improvement, an independent human reviewer must be authorized as both `human-owner` and `principal-engineer` to review the CTO-authored prioritization. Recovery checks recorded supervisor signatures and current role authority. For reviews recorded with the portable evidence protocol, it also rechecks the candidate and self-review occurrence. The operator must verify separate architecture-improvement authorization for a backlog item against its source decision and project.
 
 The ADLC 1.0.0 role consolidation is a prelaunch candidate with a changed Pack digest. Use a fresh isolated store for this candidate. Do not replace an existing registered 1.0.0 Pack or reinterpret runs pinned to it. A real upgrade requires a separate Pack version and preservation of existing run pins.
+## Preregister ticket acceptance for a new implementation
+
+With a release supporting ticket acceptance, opt in before signing or starting
+a new `implementation@0.1.13` run by adding `"ticketAcceptance":{"version":1}`
+to its input. Runs that omit the field retain the existing acceptance path.
+During ticket planning the author sets `technical_tickets.criteria`, choosing
+the thresholds, timing boundaries and sample count for the contract and test
+environment. A plan without capacity requirements declares an empty array.
+
+```json
+{
+  "criteria": [
+    { "id": "lock-budget", "metric": "budget overrun", "unit": "ms",
+      "environment": "dedicated-db-2cpu", "load": "200 waiters",
+      "start": "request queued", "stop": "cancellation observed",
+      "samples": 200, "percentile": 99, "limit": 5, "maximum": 25 }
+  ]
+}
+```
+
+1. Keep each ticket's functional `acceptanceCheck` and add `capacityCriteria`,
+   an array of criterion IDs. Assign each criterion exactly once. Use an empty
+   array for tickets with functional checks only. The independent plan reviewer
+   checks feasibility, ownership and whether the runner can distinguish a
+   missing sample from a zero. Revisions require a new plan version and review.
+   After the build has reported against a plan, preserve that run and its
+   measurements. Record the reason and prior result when submitting revised
+   thresholds for independent review in a new run.
+2. At `build-tickets`, add `ticketPlan: {"id":"plan","version":"1"}` to the
+   completion ledger using the reviewed plan's actual ID and version. Add
+   `functional: {"outcome":"pass","evidenceRef":"tests/result"}` to each row.
+   Outcomes are `pass`, `fail` and `unverified`. Only a functional pass can
+   enter `done`. Capacity can remain pending while functionally complete tickets
+   advance to integration.
+3. At `integrate-candidate`, add the same `ticketPlan` reference and
+   `capacityResults` to the `implementation_pr` payload. Each result has
+   `ticketId`, `criterionId` and a chronological `attempts` array. Each attempt
+   carries its tested `headSha`, `environment`, `load`, raw numeric `samples`
+   in the criterion's unit, `evidenceRef` and `outcome`. Keep prior failed and
+   invalid attempts with their original evidence. Wrong environment, workload
+   or sample count yields `invalid`. Set `invalidReason` for collection failures
+   even if the count matches. A complete valid sample set yields `pass` when
+   both the nearest-rank percentile and observed maximum meet their respective
+   upper limits. Otherwise it yields `fail`. The last attempt for each criterion
+   must pass on the integrated PR head. Independent review still evaluates the
+   underlying evidence and its provenance.
+## Shared project readiness and local handoffs
+
+For a new implementation pilot, copy the `projectReadiness` output from the
+Graph project's `scripts/project-readiness.mjs` preflight into the start input.
+Add `implementationPrerequisites`, an array of catalog IDs required by the
+whole run. Use an empty array when dependencies vary by ticket. Both the
+catalog and its underlying schema, deferral or capability evidence are bound
+to a Git commit. The local runtime verifies those files during admission and
+recovery. Hosted assessment requires the Graph repository inspection service
+and uses its configured project repository. Approval of the assessment stays
+with the assigned independent reviewer.
+
+* Assess against the catalog's `baseCommit`. Preserve the owner and tracking
+  reference for each run-wide prerequisite. A missing or deferred run-wide
+  prerequisite routes to the blocked outcome.
+* In the ticket plan set `baseCommit` and `catalogPath` from the inventory.
+  List each ticket's required IDs in `requires` and its unresolved IDs in
+  `blockedPrerequisites`. Use empty arrays for independent work. Record held
+  tickets and their transitive dependents in the ledger's blocked group.
+  A revised baseline belongs to a new run.
+* `polyforge status-brief --run ID` displays current routes and the responsible
+  role, confirmation codes where applicable, and outstanding shared blockers
+  on a blocked exit. Add `--target origin/main` for target-side drift against
+  the recorded base and relevant ticket or schema paths. An unavailable base
+  is reported explicitly. For ticket-level drift use the Graph ledger's
+  `brief --run ID --target REF` against the same reviewed plan.
+* For first-pass independent review use `polyforge review-brief --run ID
+  --node NODE --extract measurements`. Artifacts may provide a `measurements`
+  object containing nonnegative integer `expectedSamples`, `observedSamples`,
+  `testsPassed`, `testsFailed`, `testsSkipped` and `durationMs`. Only those
+  typed facts are projected from the current attempt. Missing observations
+  stay absent. Reviewers still inspect candidate references and corroborate
+  the measurements.
+* To enable single-step owner confirmation for a **new personal manual run**,
+  add `"confirmationReplay":true` at start. Present the exact proposal and
+  evidence. After the owner's explicit acceptance, run the offered
+  `polyforge confirm-apply --run ID --code CODE`. It revalidates the original
+  proposal and checkpoint under the run lock and applies the saved disposition.
+  Repeating an applied code returns its receipt. Decline uses the normal
+  `polyforge decline CODE` path.
+
+## Experiment with functional evidence across a contract revision
+
+Use the standalone `scripts/revision-evidence-experiment.mjs` from the
+Stacks package or checkout, running it in the project Git repository. Start
+with two independently admitted runs and their Graph observation ledgers.
+The target ledger must be fresh. Set the plan's `baseCommit` to its exact
+baseline. Pass the output of Graph's `ticket-ledger show --run ID
+--revision-input` for each ledger and the bytes from its `extract` command for the source
+green event. Keep exports outside the working tree. The experiment only reads
+Git and the supplied exports.
+
+Add a repository-relative `reuseScope` path to the reviewed ticket **before**
+collecting source evidence. Commit this JSON file with the measured code:
+
+```json
+{
+  "kind": "functional", "ticketId": "T1", "contractId": "PRC-000000000001",
+  "acceptanceCheck": "Refund rounds to the currency precision",
+  "evidenceName": "refund.log",
+  "contractFiles": ["knowledge/contracts/2026/12/orders/product/refund.md"],
+  "implementationFiles": ["src/refund.mjs"], "testFiles": ["test/refund.test.mjs"],
+  "environmentFiles": ["ci/runner-image.lock", "package-lock.json"]
+}
+```
+
+```sh
+node "$STACKS/scripts/revision-evidence-experiment.mjs" \
+  --source old-ledger.json --target new-ledger.json --ticket T1 \
+  --lock knowledge/contracts/2026/12/orders/contract.lock.json \
+  --head FULL_TARGET_COMMIT --evidence refund.log
+```
+
+The pilot handles an independent ticket across one direct revision of the
+same contract. It checks exact pins, ancestry, both locks and document
+digests, the original evidence bytes and the recorded green, independent
+review and merge. The green and merge must cite the same tested commit.
+The criterion, ticket, declared scope, code, tests and environment files must
+match. Changes to out-of-scope documents in that contract and bound local
+revision metadata can qualify. Any unclassified repository change or missing
+proof yields `rerun`. Evaluate the JSON `status` explicitly.
+
+A `candidate-for-independent-review` report identifies the original evidence
+by event, digest and tested head. Give the reviewer the report, original
+bytes, new contract diff and measured environment. They must verify the
+source ledger's provenance, that the listed scope covers the criterion and
+that external conditions still match. Record a fresh disposition in the new
+run. The report carries no approval, completion, or capacity certification.
