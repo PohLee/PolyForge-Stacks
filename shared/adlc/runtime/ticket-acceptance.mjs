@@ -6,8 +6,8 @@ const requireFact = (condition, message) => { if (!condition) throw new Error(me
 
 export function ticketAcceptanceEnabled(graph, policy) {
   if (policy === undefined) return false;
-  requireFact(graph?.id === 'implementation' && graph.version === '0.1.13' &&
-    policy?.version === 1 && Object.keys(policy).length === 1, 'Ticket acceptance requires implementation@0.1.13 and the version 1 opt-in');
+  requireFact(graph?.id === 'implementation' && ['0.1.13', '0.1.14'].includes(graph.version) &&
+    policy?.version === 1 && Object.keys(policy).length === 1, 'Ticket acceptance requires implementation@0.1.13 or 0.1.14 and the version 1 opt-in');
   return true;
 }
 

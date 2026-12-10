@@ -1,4 +1,6 @@
 import { selectReviewTeam } from '../shared/adlc/review-diversity.mjs';
+import { councilGraph, councilSeats } from '../shared/adlc/runtime/code-council.mjs';
+import { councilAuthors, prJuries } from './code-council.mjs';
 
 // The operator maintains an inventory of eligible executions outside the project.
 // Compare complete assignments before pinning any member of the group.
@@ -34,6 +36,7 @@ export function checkSeat({ graph, state }, node, payload, trust) {
     const n = group[i],
       prior = state.assignments?.[n.id]?.seat;
     for (const row of trust.models || []) {
+      if ((councilGraph(graph) || graph.id === prJuries) && councilSeats.includes(n.id) && councilAuthors(state).has(row.agentId)) continue;
       if (!row.agentId || !row.model || !row.seats?.includes(n.seat.name)) continue;
       if (
         prior &&
@@ -58,6 +61,7 @@ export function checkSeat({ graph, state }, node, payload, trust) {
       'No verified independent team for ' + node.seat.name + '. Pause and obtain the missing capability.',
     );
   const chosen = team.find((r) => r.name === node.seat.name);
+  if (!payload) return chosen;
   if (
     payload.actor !== chosen.agentId ||
     payload.model !== chosen.model ||

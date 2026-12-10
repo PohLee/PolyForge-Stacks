@@ -49,7 +49,7 @@ function activeRuns(deadline) {
       const sameProject = state.project === project || (process.platform === 'win32' &&
         typeof state.project === 'string' && path.isAbsolute(state.project) &&
         path.relative(project, state.project) === '' && realpathSync.native(state.project) === project);
-      if (sameProject && !state.childOf && !state.handoff && state.active.length) candidates.push(runId);
+      if (sameProject && state.graphId !== 'pr-juries' && !state.childOf && !state.handoff && state.active.length) candidates.push(runId);
     } catch {
       skipped.push(runId);
     }
@@ -65,10 +65,10 @@ function projectDispatcher() {
   return path.join(base, 'releases', lock.release, 'bin/polyforge.mjs');
 }
 
-function inspect(dispatcher, command, runId, deadline) {
+function inspect(dispatcher, command, runId, deadline, selector = '--run') {
   const remaining = timeLeft(deadline);
   if (remaining <= 0) throw new Error('PolyForge hook inspection timed out');
-  const result = spawnSync(process.execPath, [dispatcher, command, '--run', runId, '--project', project], {
+  const result = spawnSync(process.execPath, [dispatcher, command, selector, runId, '--project', project], {
     cwd: project, encoding: 'utf8', timeout: Math.min(inspectionTimeoutMs, remaining), killSignal: 'SIGKILL', windowsHide: true,
   });
   if (result.error) throw result.error;
@@ -121,6 +121,8 @@ function context() {
     `and read polyforge next --run ${runId} before dispatch.`;
   const summary = { runId, revision, routes, ends, ...(spikeReturn && { spikeReturn }), ...(reviewHandoff && { reviewHandoff }) };
   if (spikeReadiness) summary.spikeReadiness = spikeReadiness;
+  if (routes.some(route => route.subagent)) summary.dispatchInstruction =
+    'Launch a separate read-only child now for each PolyForge Juries subagent route. Use its assigned identity and model. Pass only its subject, contract pins and instruction. Do not include the checkpoint or other opinions.';
   if (confirmationWarnings?.length) summary.confirmationWarnings = confirmationWarnings;
   if (routes.length && routes.every((route) => route.action === 'dispatch')) {
     let next;
@@ -259,6 +261,21 @@ export function recordConfirmation({ state, digest }, verdict) {
   }
 }
 
+// Also embedded in the OpenCode plugin. Keep this recognizer self-contained.
+// The harness can interpret other explicit requests using its installed instructions.
+export function juriesPrompt(text) {
+  const prompt = text.trim();
+  const pull = /(?:github\s+)?pr\s*#\s*([1-9]\d*)[.!\u3002\uff01]?$/i.exec(prompt);
+  if (pull) {
+    const request = prompt.slice(0, pull.index).trim();
+    const english = /^(?:please\s+)?(?:(?:run|launch|start|use)\s+(?:(?:a|the)\s+)?)?(?:polyforge\s+)?jur(?:y|ies)(?:\s+(?:code\s+)?review)?(?:\s+(?:on|for|of|to review))?$/i;
+    const chinese = /^(?:\u8bf7(?:\u5e2e\u6211)?|\u5e2e\u6211)?\s*(?:\u4f7f\u7528|\u7528|\u542f\u52a8|\u53d1\u8d77|\u8fd0\u884c)?\s*(?:polyforge\s+)?jur(?:y|ies)\s*(?:\u5ba1\u67e5|\u8bc4\u5ba1)?$/i;
+    if (english.test(request) || chinese.test(request)) return { pr: pull[1] };
+  }
+  const run = /^polyforge jur(?:y|ies) ([A-Za-z0-9][A-Za-z0-9._-]*)$/i.exec(prompt);
+  return run ? { run: run[1] } : null;
+}
+
 function runHook() {
   const input = JSON.parse(readFileSync(0, 'utf8'));
   const event = input?.hook_event_name ?? (harness === 'copilot' && input?.sessionId
@@ -267,6 +284,23 @@ function runHook() {
       (harness === 'gemini' && event === 'BeforeAgent')) {
     if (process.env.PAPERCLIP_RUN_ID || process.env.PAPERCLIP_TASK_ID || input.agent_id || input.agentId) return;
     const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
+    const juries = juriesPrompt(prompt);
+    if (juries?.pr) {
+      const { runId, subject, publication } = inspect(projectDispatcher(), 'juries-start', juries.pr, performance.now() + inspectionBudgetMs, '--pr');
+      const additionalContext = publication ? 'PolyForge Juries already published this review: ' + publication.url :
+        'PolyForge Juries selected ' + subject.repository + '#' + subject.pullNumber + ' at ' +
+        subject.headSha + '. Continue now with polyforge hook --run ' + runId + ' and dispatch its ready seats.';
+      console.log(JSON.stringify(harness === 'copilot' || harness === 'opencode' ? { additionalContext } :
+        { hookSpecificOutput: { hookEventName: event, additionalContext } }));
+      return;
+    }
+    if (juries?.run) {
+      const runId = juries.run;
+      if (process.env.POLYFORGE_RUN_ID && process.env.POLYFORGE_RUN_ID !== runId)
+        throw new Error('The Juries request names a different run from this harness session');
+      inspect(projectDispatcher(), 'juries-start', runId, performance.now() + inspectionBudgetMs);
+      return;
+    }
     const coded = /^polyforge (confirm|decline) ([0-9a-f]{20})$/.exec(prompt);
     if (!coded) return;
     const pending = readPendingConfirmation(project, coded[2]);

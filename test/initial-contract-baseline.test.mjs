@@ -109,7 +109,7 @@ test('imports every reviewed product contract from the exact committed baseline'
   const admitted = start(inputs, 'implementation');
   assert.equal(admitted.status, 0, admitted.stderr);
   const checkpoint = JSON.parse(admitted.stdout);
-  assert.equal(checkpoint.graphVersion, '0.1.13');
+  assert.equal(checkpoint.graphVersion, '0.1.14');
   assert.deepEqual(checkpoint.active, ['assess-spike-readiness']);
   assert.equal(checkpoint.initialContractBaseline.digest, initial_contract_baseline.digest);
 

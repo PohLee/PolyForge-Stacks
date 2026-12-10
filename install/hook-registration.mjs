@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { juriesPrompt } from './harness-hook.mjs';
 
 export const hookLauncher = '.agents/polyforge/harness-hook.mjs';
 export const openCodePlugin = '.opencode/plugins/polyforge.js';
@@ -21,21 +22,32 @@ const command = (harness) => `node -e "${bootstrap}" ${harness}`;
 export const openCodeSource = `import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
-export const PolyForge = async ({ worktree, directory, client }) => ({
+${juriesPrompt.toString()}
+
+export const PolyForge = async ({ worktree, directory, client }) => {
+  const selectedReview = new Map();
+  return ({
   'chat.message': async ({ sessionID }, { message, parts }) => {
     if (message.role !== 'user') return;
     const [part] = parts;
     const prompt = parts.length === 1 && part.type === 'text' && !part.synthetic && !part.ignored ? part.text : '';
     const root = worktree || directory;
-    if (!/^polyforge (confirm|decline) [0-9a-f]{20}$/.test(prompt.trim())) return;
+    if (!/^polyforge (confirm|decline) [0-9a-f]{20}$/.test(prompt.trim()) &&
+        !juriesPrompt(prompt)) return;
     const { data: session } = await client.session.get({ path: { id: sessionID } });
     if (session?.id !== sessionID || session.parentID) return;
     const result = spawnSync('node', [join(root, '${hookLauncher}'), 'opencode'], {
       cwd: root, input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: sessionID, prompt }), encoding: 'utf8', timeout: 18000,
     });
-    if (result.status !== 0) throw new Error(result.stderr || 'PolyForge confirmation failed');
+    if (result.status !== 0) throw new Error(result.stderr || 'PolyForge prompt handling failed');
+    if (result.stdout.trim()) selectedReview.set(sessionID, JSON.parse(result.stdout).additionalContext);
   },
   'experimental.chat.system.transform': async (input, output) => {
+    if (selectedReview.has(input.sessionID)) {
+      output.system[0] = [output.system[0], selectedReview.get(input.sessionID)].filter(Boolean).join('\\n\\n');
+      selectedReview.delete(input.sessionID);
+      return;
+    }
     const root = worktree || directory;
     const result = spawnSync('node', [join(root, '${hookLauncher}'), 'opencode'], {
       cwd: root, input: JSON.stringify({ hook_event_name: 'SessionStart', session_id: input.sessionID }), encoding: 'utf8', timeout: 18000,
@@ -44,7 +56,8 @@ export const PolyForge = async ({ worktree, directory, client }) => ({
     const { additionalContext } = JSON.parse(result.stdout);
     if (additionalContext) output.system[0] = [output.system[0], additionalContext].filter(Boolean).join('\\n\\n');
   },
-});
+  });
+};
 `;
 
 export function hookConfigWrites(project, previous, selected, assertFile, confirmations = true) {
