@@ -224,6 +224,18 @@ environment. A plan without capacity requirements declares an empty array.
    upper limits. Otherwise it yields `fail`. The last attempt for each criterion
    must pass on the integrated PR head. Independent review still evaluates the
    underlying evidence and its provenance.
+
+### Ticket self-review pilot
+
+For a new `implementation@0.1.14` run select `"ticketAcceptance":{"version":2}` in the input before signing or starting. This includes the functional and capacity checks above. Keep `criteria` and `capacityCriteria` empty for functional-only work. Leave existing checkpoints and their recorded inputs in place.
+
+* At planning, name a `focusedCheck` on tickets with a specific risk, such as an unauthorized role, a migration from old data, concurrent writes or currency rounding at a boundary. The independent plan reviewer checks the scope. An ordinary ticket needs only its existing `acceptanceCheck`.
+* At build, check the ticket diff once against its acceptance conditions. When it passes, the existing `selfReviewRef` may cite the same evidence as `functional.evidenceRef`. Keep the red and green commits and worktree in the done row. Add `selfReviewMs`, the measured active time spent on author review and any targeted rechecks. Exclude implementation and time waiting for another reviewer. A passing ordinary ticket is ready for handoff.
+* For a planned risk or a defect fixed during self-review, attach a `focusedResult` to the done row. Include `check` (the planned name when present), `headSha` (the final ticket green commit), `outcome` (`pass`) and `evidenceRef`. One passing result can cover both the acceptance condition and the focused check if its evidence demonstrates both. Keep failed or unverified work in the corresponding incomplete ledger group.
+* After independent implementation review and the three Juries opinions on the integrated PR, triage each distinct finding. For a defect reproducible on one ticket, add a regression test there. For a defect that requires multiple tickets, add an integration check. Resolve wording feedback in the PR.
+
+Compare median active self-review time per measured ticket and the number of distinct P0/P1 ticket-local defects first found at PR review per completed ticket. Attribute duplicate seat findings to the same defect, record its ticket and reviewed head, and report the ticket count and risk mix. Measure comparable baseline tickets using the same time definition. Use `selfReviewMs: null` for unavailable timing and report how many tickets lacked measurements. Expand the pilot only if review time falls and the serious escape rate does not rise.
+
 ## Shared project readiness and local handoffs
 
 For a new implementation pilot, copy the `projectReadiness` output from the

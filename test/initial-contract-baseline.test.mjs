@@ -204,6 +204,15 @@ test('imports every reviewed product contract from the exact committed baseline'
   const pilotNext = invoke('next', '--run', 'acceptance-pilot');
   assert.equal(pilotNext.status, 0, pilotNext.stderr);
   assert.match(JSON.parse(pilotNext.stdout).instructions[0].purpose, /capacityCriteria/);
+  assert.doesNotMatch(JSON.parse(pilotNext.stdout).instructions[0].purpose, /focusedCheck/);
+  const selfReviewPilot = { ...pilotInputs, ticketAcceptance: { version: 2 } };
+  assert.match(start(selfReviewPilot, 'old-self-review', 'implementation', 'manual', '0.1.13').stderr, /pilot requires 0.1.14/);
+  const newStart = start(selfReviewPilot, 'self-review-pilot');
+  assert.equal(newStart.status, 0, newStart.stderr);
+  readiness('self-review-pilot', 'skip');
+  const newNext = invoke('next', '--run', 'self-review-pilot');
+  assert.equal(newNext.status, 0, newNext.stderr);
+  assert.match(JSON.parse(newNext.stdout).instructions[0].purpose, /focusedCheck/);
   const brief = invoke('status-brief', '--run', 'acceptance-pilot', '--target', 'HEAD');
   assert.equal(brief.status, 0, brief.stderr);
   assert.equal(JSON.parse(brief.stdout).drift.behind, 0);

@@ -20,6 +20,56 @@ const attempt = { headSha, evidenceRef: 'trace', environment: rule.environment, 
 const report = (...attempts) => ({ ticketPlan, headSha, capacityResults: [{ ticketId: 'T', criterionId: 'lock', attempts }] });
 const check = value => checkTicketAcceptance('implementation_pr', value, plan, ledger);
 
+test('a single evidence reference completes an ordinary pilot ticket; targeted checks follow the green commit', () => {
+  const pilot = { version: 2 };
+  const row = { ...ledger.done[0], worktree: 'ticket-T', redCommit: 'b'.repeat(64), greenCommit: 'c'.repeat(64),
+    selfReviewRef: ledger.done[0].functional.evidenceRef, selfReviewMs: 3800 };
+  const focusedCheck = 'round half a dinar at the KWD boundary';
+  const riskPlan = { ...plan, tickets: [{ ...plan.tickets[0], focusedCheck }] };
+  const focusedResult = { check: focusedCheck, headSha: row.greenCommit, outcome: 'pass', evidenceRef: 'rounding.log' };
+  const assess = (ticketRow, reviewed = plan) =>
+    checkTicketAcceptance('completion_ledger', { ...ledger, done: [ticketRow] }, reviewed, undefined, pilot);
+  assess(row);
+  assess({ ...row, selfReviewMs: null });
+  assess({ ...row, focusedResult }, riskPlan);
+  assess({ ...row, focusedResult }); // A defect found while checking an ordinary ticket.
+  assert.throws(() => assess({ ...row, selfReviewRef: '' }), /self-review/);
+  assert.throws(() => assess({ ...row, selfReviewMs: -1 }), /selfReviewMs/);
+  assert.throws(() => assess({ ...row, greenCommit: row.redCommit }), /distinct red and green/);
+  for (const change of [{ headSha: row.redCommit }, { outcome: 'fail' }, { check: 'unrelated' }, { evidenceRef: '' }])
+    assert.throws(() => assess({ ...row, focusedResult: { ...focusedResult, ...change } }, riskPlan), /focused check/);
+  assert.throws(() => assess(row, riskPlan), /focused check/);
+  assert.throws(() => checkTicketAcceptance('implementation_pr', report(attempt), riskPlan,
+    { ...ledger, done: [row] }, pilot), /focused check/);
+  checkTicketAcceptance('completion_ledger', ledger, plan, undefined, policy);
+});
+
+test('portable and hosted submission and recovery enforce the focused check only on pilot runs', async () => {
+  const current = pack.graphs.find(g => g.id === 'implementation' && g.version === '0.1.14');
+  const node = current.nodes.find(n => n.id === 'plan-tickets');
+  const invalidPlan = { ...plan, tickets: [{ ...plan.tickets[0], focusedCheck: '' }] };
+  const artifacts = { technical_tickets: { nodeId: node.id, version: '1', value: invalidPlan } };
+  const actor = { id: 'lead', kind: 'agent', roles: ['lead-engineer'], executionId: 'session' };
+  const refs = [{ kind: 'technical_tickets', ...ticketPlan }];
+  const payloads = { technical_tickets: invalidPlan };
+  const output = { adlcProductMethods: payloads };
+  for (const version of [1, 2]) {
+    const inputs = { ticketAcceptance: { version }, contract_pins: [] };
+    const state = { runId: 'run', inputs, artifacts, completed: { [node.id]: true } };
+    for (const action of ['submit', 'recover']) {
+      const { errors } = validateDomain({ definition: pack, graph: current, state, node, action, payload: { artifacts } });
+      assert.equal(errors.some(e => e.includes('focused check')), version === 2);
+    }
+    const run = { id: 'run', packId: 'adlc', graph: current, input: inputs, nodeStates: {} };
+    const api = createAdlcHostApi({ engine: { getRun: async () => run, submitNode: async x => x },
+      resolveActor: () => actor, runValidationDigest: () => 'fixture' });
+    if (version === 2) await assert.rejects(api.submitNode({ runId: run.id, nodeId: node.id, actor, artifacts: refs, payloads }), /focused check/);
+    run.nodeStates[node.id] = { status: 'completed', artifacts: refs, output, attempts: [{ actor, artifacts: refs, output }] };
+    const { issues } = await api.validateRun({ run, decisions: [] });
+    assert.equal(issues.some(i => i.message.includes('focused check')), version === 2);
+  }
+});
+
 test('a shared dependency holds only its consumers, including downstream tickets', () => {
   const catalog = { path: 'catalog.json', sha256: 'a'.repeat(64) };
   const entry = { id: 'role.metadata', kind: 'ddl', owner: 'platform', trackingRef: 'schema/2',
