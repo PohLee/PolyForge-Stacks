@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 export const localOwner = Object.freeze({ id: 'local-owner', kind: 'human', roles: Object.freeze(['human-owner']) });
 
-export function confirmation(state, message, { recorded = false } = {}) {
+export function confirmation(state, message, { recorded = false, replay = true } = {}) {
   const { revision } = state;
   const bytes = JSON.stringify({ project: state.project, runId: state.runId, message });
   const digest = createHash('sha256').update(bytes).digest('hex');
@@ -38,7 +38,7 @@ export function confirmation(state, message, { recorded = false } = {}) {
         },
         shortReplies: { confirm: '\u786e\u8ba4', decline: '\u62d2\u7edd' },
         instruction: 'Show the exact proposal and its evidence in chat. Record only an explicit reply to that proposal after it was shown. Reuse that reply if this exact proposal is still pending. Execute the matching terminal.confirm or terminal.decline in terminal.directory. After confirmation, retry the original submission.',
-        ...(state.confirmationReplay && {
+        ...(replay && state.confirmationReplay && {
           confirm: 'polyforge confirm-apply --run ' + state.runId + ' --code ' + code,
           terminal: { directory: state.project,
             confirm: [process.execPath, dispatcher, 'confirm-apply', '--run', state.runId, '--code', code, '--project', '.'],
