@@ -192,6 +192,7 @@ function mutation(opts, action, fn, proposal) {
         if (!hasExecutionIdentity(proposal)) fail(`Supply the actual agent actor and session executing the ${role} role`);
         if (proposal.role !== undefined && proposal.role !== role) fail(`This node assigns the ${role} role`);
         localActor = { id: proposal.actor, kind: 'agent', roles: [role] };
+        delete proposal.confirmsClaims;
         proposal = { ...proposal, harnessExecution: harnessExecution(), authority: { method: 'harness-agent', role } };
         const digest = hash(decisionBytes(c.state, localNode, proposal));
         proposal = { ...proposal, kind: localActor.kind, roles: localActor.roles, authority: { ...proposal.authority, digest } };
@@ -200,6 +201,10 @@ function mutation(opts, action, fn, proposal) {
           fail('For a harness confirmation omit actor or use local-owner');
         localActor = localOwner;
         proposal = { ...proposal, actor: localOwner.id, kind: localOwner.kind, roles: localOwner.roles };
+        // The owner review of a submission also confirms the claims it carried.
+        const claims = action === 'review' ? c.state.pendingReview?.[localNode.id]?.harnessClaims : undefined;
+        if (claims) proposal.confirmsClaims = claims;
+        else delete proposal.confirmsClaims;
         receipt = confirmation(c.state, decisionBytes(c.state, localNode, proposal));
         proposal.authority = { method: 'harness', digest: receipt.digest };
       }
@@ -673,7 +678,11 @@ export function submit(opts, payload) {
           { headSha: payload.artifacts.implementation_pr?.value?.headSha });
       }
     }
-    const verified = attestationFor(c, n, payload);
+    // When the local owner reviews this node, that review confirms the claims too.
+    const ownerReview = c.state.approvalMode === 'harness' && !!n.review?.decisionType &&
+      !harnessAgentRole(c.state, n, rulesFor(c.state, n, c.definition));
+    const deferClaims = ownerReview && isHarnessAttestation(payload.attestation);
+    const verified = attestationFor(c, n, payload, deferClaims);
     const observer = verified?.key;
     if (c.graph.hostAdmission?.reviewedNodeId === n.id) {
       if (!observer?.roles.includes('evidence-attestor')) fail('Attested committed diff and checks required');
@@ -763,12 +772,14 @@ export function submit(opts, payload) {
     if (verified) (c.state.submissionAttestations ??= []).push({
       nodeId: n.id, attempt, attestation: payload.attestation, signedMessage: verified.signedMessage,
       ...(verified.digest && { confirmation: verified.digest }),
+      ...(deferClaims && { confirmation: 'owner-review' }),
     });
     event(c.state, 'submit', { nodeId: n.id, actor: payload.actor, session: payload.session, attempt });
     if (n.review)
       c.state.pendingReview = {
         ...(c.state.pendingReview || {}),
         [n.id]: { actor: payload.actor, session: payload.session, attempt,
+          ...(deferClaims && { harnessClaims: payload.attestation.claims }),
           ...(harnessAgentRole(c.state, n, rulesFor(c.state, n, c.definition)) && {
             harnessExecution: harnessExecution(),
           }),
@@ -904,6 +915,8 @@ export function review(opts, proposal) {
     if (owner?.kind === 'agent' &&
         payload.harnessExecution?.some(id => [pending.harnessExecution].flat().includes(id)))
       fail('Review requires a different harness execution from the author');
+    if (pending.harnessClaims && (owner?.id !== localOwner.id || !isDeepStrictEqual(payload.confirmsClaims, pending.harnessClaims)))
+      fail('The owner review must confirm the claims of this submission');
     if (n.review.decisionType) checkSupervisor(c, n, payload, pending.attempt, false, owner);
     checkDomain({ ...c, node: n, action: 'review', payload });
     c.state.reviews.push({
@@ -911,6 +924,11 @@ export function review(opts, proposal) {
       signedCheckpoint: hash(JSON.stringify(c.state)),
       attempt: pending.attempt,
     });
+    // Stamp after recording: the review's checkpoint is the one the owner confirmed.
+    if (pending.harnessClaims && payload.outcome === 'approve') {
+      const row = (c.state.submissionAttestations ?? []).findLast((x) => x.nodeId === n.id && x.attempt === pending.attempt);
+      if (row) row.confirmation = payload.authority.digest;
+    }
     delete c.state.pendingReview[n.id];
     event(c.state, 'review', {
       nodeId: n.id,
@@ -1035,6 +1053,7 @@ function decisionBytes(state, node, payload, checkpoint) {
     session: payload.session,
     isolationEvidence: payload.isolationEvidence,
     harnessExecution: payload.authority?.method === 'harness-agent' ? payload.harnessExecution : undefined,
+    confirmsClaims: payload.confirmsClaims,
     subjects,
     scope: subjects ? { project: state.project, runId: state.runId, definitionDigest: state.definitionDigest } : undefined,
   });

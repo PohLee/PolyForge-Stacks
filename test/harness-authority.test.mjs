@@ -146,3 +146,34 @@ test('personal model seats record the declared execution and keep vendor diversi
   assert.throws(() => submit(run.opts, { ...read, vendor: 'vendor a' }), /No verified independent team/);
   assert.equal(submit(run.opts, { ...read, vendor: 'Vendor B' }).completed.read.outcome, null);
 });
+
+test('an owner-reviewed submission confirms its claims in the same review', t => {
+  const graph = {
+    id: 'publishing', version: '1', start: 'publish',
+    nodes: [
+      { id: 'publish', type: 'task', produces: ['request'],
+        review: { decisionType: 'owner-review', supervisorRole: 'principal-engineer', maxSelfReviews: 2 } },
+      { id: 'end', type: 'end', output: 'done' },
+    ],
+    edges: [{ from: 'publish', to: 'end' }],
+  };
+  const run = personalRun(t, { graph, decisionRules: [{ type: 'owner-review', mode: 'manual', allowedKinds: ['human'],
+    allowedRoles: ['human-owner'], requiresHuman: true, requiredEvidence: ['artifact_version'] }] });
+  run.begin();
+  const claims = { currentContracts: true, publicationReady: true };
+  const artifacts = { request: { version: '1', value: { ok: true } } };
+  const submitted = submit(run.opts, { nodeId: 'publish', actor: 'author', session: 'a', artifacts,
+    attestation: { method: 'harness', claims }, selfReviews: selfReviewRounds(run.opts, 'publish', artifacts) });
+  assert.equal(submitted.status, undefined, 'the submission waits for the owner review, not a separate confirmation');
+  assert.deepEqual(submitted.pendingReview.publish.harnessClaims, claims);
+  const proposal = { nodeId: 'publish', session: 'owner-chat', outcome: 'approve', rationale: 'Checked',
+    isolationEvidence: 'owner reviewed in chat', evidence: supervisorEvidence(run.opts, 'publish'),
+    confirmsClaims: { forged: true } };
+  const pending = review(run.opts, proposal);
+  assert.deepEqual(pending.proposal.confirmsClaims, claims, 'the runtime shows the submitted claims, not the caller');
+  confirm(run.project, pending);
+  const state = review(run.opts, proposal);
+  assert.ok(state.completed.publish);
+  assert.equal(state.submissionAttestations.at(-1).confirmation, state.reviews.at(-1).authority.digest);
+  assert.doesNotThrow(() => recover(run.opts));
+});

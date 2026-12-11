@@ -100,7 +100,8 @@ For an older pending personal proposal, the harness uses the updated dispatcher'
 Some starts, submissions and decisions need facts from outside the checkpoint, such as current contracts, a publication receipt or a live pull request. A signed run gets them from an evidence attestor. In a personal run, supply `"attestation": {"method": "harness", "claims": {...}}` with the same claims and omit `keyId` and `signature`. Check each claim before you submit it. The owner confirms the claims:
 
 - A human decision or review carries them inside its own proposal. One confirmation covers both.
-- A start, a submission or an agent decision returns a separate `awaiting-confirmation` proposal with purpose `polyforge-harness-attestation-v1`. Show its claims, then record the reply with `terminal.confirm`. Retry the same call. A start must reuse the same `--run` ID.
+- A submission that the owner reviews keeps its claims pending. The runtime adds them to that review proposal as `confirmsClaims`, so the owner confirms the work and its claims once.
+- A start, another submission or an agent decision returns a separate `awaiting-confirmation` proposal with purpose `polyforge-harness-attestation-v1`. Show its claims, then record the reply with `terminal.confirm`. Retry the same call. A start must reuse the same `--run` ID.
 
 Changed claims, inputs or checkpoints need a new confirmation. Signed runs reject harness claims.
 
