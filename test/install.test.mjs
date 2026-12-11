@@ -226,6 +226,7 @@ test('a hookless personal chat can record one choice and resume without a termin
   assert.equal(pending.status, 'awaiting-confirmation');
   assert.deepEqual(pending.shortReplies, { confirm: '\u786e\u8ba4', decline: '\u62d2\u7edd' });
   assert.match(pending.instruction, /in chat/);
+  assert.match(pending.instruction, /question tool with options.*shortReplies\.confirm and shortReplies\.decline.*record no verdict.*Without such a tool, ask for the reply in chat/);
   assert.equal(pending.terminal.directory, project);
   const relay = (command, extra) => invoke(command.slice(1), { input: '', ...extra });
   const receipt = receiptPath(pending);

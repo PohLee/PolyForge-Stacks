@@ -156,6 +156,11 @@ function lookupConfirmation(project, code, { listing = false, runId = process.en
   }
   const state = JSON.parse(readRun(path.join(project, '.polyforge/local/runs', proposal.runId + '.json')));
   const message = JSON.parse(proposal.message);
+  // A personal start confirms its observed claims before the run exists.
+  if (state === null && message?.purpose === 'polyforge-harness-attestation-v1' && message.nodeId === 'start' &&
+      message.runId === proposal.runId && message.revision === 0 && message.project === proposal.project)
+    return { digest, state: { project: proposal.project, runId: proposal.runId, approvalMode: 'harness', confirmationStore: 'project' },
+      runId: proposal.runId, message };
   if (!state || state.approvalMode !== 'harness' || state.handoff || state.runId !== proposal.runId ||
       state.project !== proposal.project ||
       createHash('sha256').update(JSON.stringify(state)).digest('hex') !== message.checkpoint) {

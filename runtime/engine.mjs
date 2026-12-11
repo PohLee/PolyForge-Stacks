@@ -192,6 +192,7 @@ function mutation(opts, action, fn, proposal) {
         if (!hasExecutionIdentity(proposal)) fail(`Supply the actual agent actor and session executing the ${role} role`);
         if (proposal.role !== undefined && proposal.role !== role) fail(`This node assigns the ${role} role`);
         localActor = { id: proposal.actor, kind: 'agent', roles: [role] };
+        delete proposal.confirmsClaims;
         proposal = { ...proposal, harnessExecution: harnessExecution(), authority: { method: 'harness-agent', role } };
         const digest = hash(decisionBytes(c.state, localNode, proposal));
         proposal = { ...proposal, kind: localActor.kind, roles: localActor.roles, authority: { ...proposal.authority, digest } };
@@ -200,6 +201,10 @@ function mutation(opts, action, fn, proposal) {
           fail('For a harness confirmation omit actor or use local-owner');
         localActor = localOwner;
         proposal = { ...proposal, actor: localOwner.id, kind: localOwner.kind, roles: localOwner.roles };
+        // The owner review of a submission also confirms the claims it carried.
+        const claims = action === 'review' ? c.state.pendingReview?.[localNode.id]?.harnessClaims : undefined;
+        if (claims) proposal.confirmsClaims = claims;
+        else delete proposal.confirmsClaims;
         receipt = confirmation(c.state, decisionBytes(c.state, localNode, proposal));
         proposal.authority = { method: 'harness', digest: receipt.digest };
       }
@@ -210,6 +215,7 @@ function mutation(opts, action, fn, proposal) {
     // Validate the whole transition before presenting it. Only persist it after consent.
     if (opts.confirmDigest) recordConfirmation({ state: c.state, digest: receipt.digest }, 'confirm');
     if (receipt && !receipt.accepted()) return receipt.request(opts.replyContext);
+    if (c.harnessAttestation && !c.harnessAttestation.accepted()) return c.harnessAttestation.request(opts.replyContext);
     save(opts.project, c.state);
     return result ?? c.state;
   });
@@ -393,7 +399,7 @@ export function start({
   validateWorkflowInput(graph, inputs);
   for (const name of graph.requiredRunInputs || [])
     if (inputs[name] == null) fail('Missing required run input: ' + name);
-  const attestor = verifyStartAttestation({
+  const startMessage = {
     project,
     releaseRoot,
     mode,
@@ -403,7 +409,10 @@ export function start({
     graphVersion: graph.version,
     inputs,
     attestation,
-  });
+  };
+  const harnessStart = isHarnessAttestation(attestation);
+  if (harnessStart) checkHarnessAttestation(state, attestation);
+  const attestor = harnessStart ? harnessAttestor : verifyStartAttestation(startMessage);
   if (attestation && !attestor) fail('Invalid start attestation');
   if (attestor) state.startAttestation = attestation;
   if (usesInitialBaseline) state.initialContractBaseline = verifyInitialImplementationBaseline(project, inputs);
@@ -429,6 +438,13 @@ export function start({
       attestorRoles: attestor?.roles || [],
     },
   });
+  // Validate the whole start before asking the owner to confirm its claims.
+  if (harnessStart) {
+    const receipt = confirmation(state, harnessAttestationMessage(startSigningMessage(startMessage)), { replay: false });
+    if (existsSync(location(project, runId))) fail('Run already exists');
+    if (!receipt.accepted()) return receipt.request();
+    state.startAttestation = { ...attestation, confirmation: receipt.digest };
+  }
   return lock(project, runId, () => {
     if (existsSync(location(project, runId))) fail('Run already exists');
     event(state, 'start', {});
@@ -564,6 +580,13 @@ function nextRoute(state, node, opts) {
   if (node.type === 'workflow') return { nodeId, action: 'child-start' };
   if ((state.graphId === prJuries || (state.graphId === 'implementation' && state.graphVersion === '0.1.14')) && councilSeats.includes(nodeId)) {
     if (!councilStarted(state)) return { nodeId, action: 'wait-juries-start', reason: node.purpose };
+    if (state.approvalMode === 'harness') {
+      const { repository, pullNumber, headSha } = councilPull(state);
+      const avoidVendors = councilSeats.map((id) => state.assignments?.[id]?.seat?.vendor).filter(Boolean);
+      return { nodeId, action: 'dispatch', subagent: { freshContext: true, readOnly: true, declare: ['actor', 'session', 'model', 'vendor'],
+        ...(avoidVendors.length && { avoidVendors }), subject: { repository, pullNumber, headSha },
+        contractPins: state.inputs.contract_pins }, instruction: node.purpose };
+    }
     try {
       const { graph } = readCheckpoint(opts);
       const seat = checkSeat({ state, graph }, node, null, trust(state.project));
@@ -655,7 +678,11 @@ export function submit(opts, payload) {
           { headSha: payload.artifacts.implementation_pr?.value?.headSha });
       }
     }
-    const verified = verifiedAttestation(c.state, n, payload);
+    // When the local owner reviews this node, that review confirms the claims too.
+    const ownerReview = c.state.approvalMode === 'harness' && !!n.review?.decisionType &&
+      !harnessAgentRole(c.state, n, rulesFor(c.state, n, c.definition));
+    const deferClaims = ownerReview && isHarnessAttestation(payload.attestation);
+    const verified = attestationFor(c, n, payload, deferClaims);
     const observer = verified?.key;
     if (c.graph.hostAdmission?.reviewedNodeId === n.id) {
       if (!observer?.roles.includes('evidence-attestor')) fail('Attested committed diff and checks required');
@@ -668,8 +695,11 @@ export function submit(opts, payload) {
       c.state.submissionInspection = { result, attestation: payload.attestation };
     }
     if (payload.attestation && !observer) fail('Invalid submission attestation');
+    const declaredSeat = n.seat && c.state.approvalMode === 'harness' && !payload.attestation?.claims?.executionVerified;
+    if (declaredSeat && ![payload.model, payload.vendor].every((x) => typeof x === 'string' && x.trim()))
+      fail('Record the model and vendor that executed this seat');
     if (
-      n.seat &&
+      n.seat && !declaredSeat &&
       (!observer?.roles.includes('evidence-attestor') || !payload.attestation.claims.executionVerified)
     )
       fail('Model seats need a signed observation of the actual execution');
@@ -693,7 +723,8 @@ export function submit(opts, payload) {
     }
     if ((n.independentOf?.length || n.freshContextRequired || n.isolation) && !payload.isolationEvidence)
       fail('Record isolation evidence for this assignment');
-    const seat = n.seat ? checkSeat(c, n, payload, trust(c.state.project)) : undefined;
+    const seat = n.seat ? { ...checkSeat(c, n, payload, seatRoster(c, n, payload)),
+      ...(declaredSeat && { declared: true }) } : undefined;
     const attempt = nextTaskAttempt(c.state, n.id);
     retainLegacySubmissionAttestation(c.state, n.id);
     (c.state.assignments ??= {})[n.id] = {
@@ -740,12 +771,15 @@ export function submit(opts, payload) {
     }
     if (verified) (c.state.submissionAttestations ??= []).push({
       nodeId: n.id, attempt, attestation: payload.attestation, signedMessage: verified.signedMessage,
+      ...(verified.digest && { confirmation: verified.digest }),
+      ...(deferClaims && { confirmation: 'owner-review' }),
     });
     event(c.state, 'submit', { nodeId: n.id, actor: payload.actor, session: payload.session, attempt });
     if (n.review)
       c.state.pendingReview = {
         ...(c.state.pendingReview || {}),
         [n.id]: { actor: payload.actor, session: payload.session, attempt,
+          ...(deferClaims && { harnessClaims: payload.attestation.claims }),
           ...(harnessAgentRole(c.state, n, rulesFor(c.state, n, c.definition)) && {
             harnessExecution: harnessExecution(),
           }),
@@ -855,6 +889,8 @@ export function confirmAndApply(opts, code) {
     return { runId: state.runId, revision: state.revision, code, applied: true };
   const pending = readPendingConfirmation(state.project, code);
   if (!pending || pending.runId !== state.runId) fail('No matching pending proposal in this run');
+  if (pending.message?.purpose === 'polyforge-harness-attestation-v1')
+    fail('This code confirms observed claims. Run polyforge confirm with it, then retry the original command');
   const proposal = {};
   for (const key of ['nodeId', 'actor', 'session', 'outcome', 'rationale', 'evidence', 'supportingEvidence', 'attestation', 'isolationEvidence'])
     if (Object.hasOwn(pending.message, key)) proposal[key] = pending.message[key];
@@ -879,6 +915,8 @@ export function review(opts, proposal) {
     if (owner?.kind === 'agent' &&
         payload.harnessExecution?.some(id => [pending.harnessExecution].flat().includes(id)))
       fail('Review requires a different harness execution from the author');
+    if (pending.harnessClaims && (owner?.id !== localOwner.id || !isDeepStrictEqual(payload.confirmsClaims, pending.harnessClaims)))
+      fail('The owner review must confirm the claims of this submission');
     if (n.review.decisionType) checkSupervisor(c, n, payload, pending.attempt, false, owner);
     checkDomain({ ...c, node: n, action: 'review', payload });
     c.state.reviews.push({
@@ -886,6 +924,11 @@ export function review(opts, proposal) {
       signedCheckpoint: hash(JSON.stringify(c.state)),
       attempt: pending.attempt,
     });
+    // Stamp after recording: the review's checkpoint is the one the owner confirmed.
+    if (pending.harnessClaims && payload.outcome === 'approve') {
+      const row = (c.state.submissionAttestations ?? []).findLast((x) => x.nodeId === n.id && x.attempt === pending.attempt);
+      if (row) row.confirmation = payload.authority.digest;
+    }
     delete c.state.pendingReview[n.id];
     event(c.state, 'review', {
       nodeId: n.id,
@@ -934,6 +977,22 @@ export function startSigningMessage({
     inputsDigest: hash(JSON.stringify(inputs)),
     claims: attestation.claims,
   });
+}
+// A personal harness run has no operator model roster. Check the declared identity of
+// this execution and the recorded seats against the same diversity rules. Unassigned
+// seats stay open so they never constrain the current choice.
+function seatRoster(c, node, payload) {
+  if (c.state.approvalMode !== 'harness') return trust(c.state.project);
+  const rows = [];
+  for (const other of c.graph.nodes.filter((x) => x.seat)) {
+    const prior = c.state.assignments?.[other.id]?.seat;
+    if (prior) rows.push({ ...prior, seats: [other.seat.name] });
+    else if (other.id !== node.id || !payload) rows.push({ agentId: 'open:' + other.seat.name, model: 'open-' + other.seat.name,
+      vendor: 'open:' + other.seat.name, seats: [other.seat.name] });
+  }
+  if (payload && !c.state.assignments?.[node.id]?.seat) rows.push({ agentId: payload.actor, model: payload.model,
+    vendor: payload.vendor, ...(payload.identity && { identity: payload.identity }), seats: [node.seat.name] });
+  return { models: rows };
 }
 function trust(project) {
   const file = process.env.POLYFORGE_AUTHORITY;
@@ -994,6 +1053,7 @@ function decisionBytes(state, node, payload, checkpoint) {
     session: payload.session,
     isolationEvidence: payload.isolationEvidence,
     harnessExecution: payload.authority?.method === 'harness-agent' ? payload.harnessExecution : undefined,
+    confirmsClaims: payload.confirmsClaims,
     subjects,
     scope: subjects ? { project: state.project, runId: state.runId, definitionDigest: state.definitionDigest } : undefined,
   });
@@ -1065,6 +1125,30 @@ function verifiedAttestation(state, node, payload) {
     return null;
   }
 }
+// A personal harness run has no operator key file. The local owner confirms the
+// observed claims in chat instead, exactly as they confirm a harness decision.
+const harnessAttestor = Object.freeze({ id: localOwner.id, kind: 'attestor', roles: Object.freeze(['evidence-attestor']) });
+const isHarnessAttestation = (attestation) => attestation?.method === 'harness';
+function checkHarnessAttestation(state, attestation) {
+  if (state.approvalMode !== 'harness') fail('A harness attestation requires a personal harness run');
+  const { claims } = attestation;
+  if (Object.keys(attestation).some((key) => !['method', 'claims'].includes(key)) ||
+      !claims || typeof claims !== 'object' || Array.isArray(claims) || !Object.keys(claims).length)
+    fail('A harness attestation has only method and non-empty claims');
+}
+const harnessAttestationMessage = (bytes) =>
+  JSON.stringify({ purpose: 'polyforge-harness-attestation-v1', ...JSON.parse(bytes) });
+// Returns the attesting key. A harness attestation not already covered by a
+// confirmed owner proposal adds its own owner confirmation to the mutation.
+function attestationFor(c, node, payload, ownerConfirmed = false) {
+  if (!isHarnessAttestation(payload.attestation)) return verifiedAttestation(c.state, node, payload);
+  checkHarnessAttestation(c.state, payload.attestation);
+  const signedMessage = attestationBytes(c.state, node, payload);
+  if (ownerConfirmed) return { key: harnessAttestor, signedMessage };
+  const receipt = confirmation(c.state, harnessAttestationMessage(signedMessage), { replay: false });
+  c.harnessAttestation = receipt;
+  return { key: harnessAttestor, signedMessage, digest: receipt.digest };
+}
 function authority(project, payload, state, node, checkpoint) {
   const auth = payload.authority;
   if (auth?.method === 'harness-agent') {
@@ -1113,8 +1197,11 @@ function checkSupervisor(c, node, payload, attempt, recorded = false, owner) {
         payload.roles.length !== 1 || payload.roles[0] !== key.roles[0]))
     fail('Recorded supervisor role no longer verifies');
   if (key.kind === 'agent' && !key.roles.includes(node.review.supervisorRole)) fail('Wrong supervisor role');
+  // In a personal harness run the local owner holds every human authority. The CTO
+  // author still cannot review its own ranking because the actor must differ.
+  const harnessOwner = c.state.approvalMode === 'harness' && key.id === localOwner.id && key.kind === 'human';
   if (c.definition.id === 'adlc' && c.graph.id === 'architecture-improvement' &&
-      node.id === 'prioritize-tech-debt' && !key.roles.includes(node.review.supervisorRole))
+      node.id === 'prioritize-tech-debt' && !key.roles.includes(node.review.supervisorRole) && !harnessOwner)
     fail('Prioritization review requires the Principal Engineer role');
   const packet = reviewPacket(c.state, node.id, attempt);
   // Retained releases can contain reviews created before the evidence protocol.
@@ -1282,7 +1369,8 @@ export function decide(opts, proposal) {
     )
       fail('Signing key is not authorized by the decision rule');
     const verified = true;
-    const attestor = verifiedAttestation(c.state, n, payload)?.key;
+    const attested = attestationFor(c, n, payload, owner === localOwner);
+    const attestor = attested?.key;
     if (payload.attestation && !attestor) fail('Invalid decision attestation');
     const checked = {
       ...payload,
@@ -1293,6 +1381,7 @@ export function decide(opts, proposal) {
       attestationVerified: !!attestor,
       verifiedClaims: attestor ? payload.attestation.claims : undefined,
       attestorRoles: attestor?.roles || [],
+      ...(attested?.digest && { attestationConfirmation: attested.digest }),
     };
     checkDomain({ ...c, node: n, action: 'decide', payload: checked });
     const subjects = decisionSubjects(c.state);
