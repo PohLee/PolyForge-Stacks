@@ -6,6 +6,11 @@ import { fileURLToPath } from 'node:url';
 
 export const localOwner = Object.freeze({ id: 'local-owner', kind: 'human', roles: Object.freeze(['human-owner']) });
 
+const askOwner = 'If your harness has a question tool with options, show the full proposal and its evidence in chat first, ' +
+  'then ask with exactly two options labeled with shortReplies.confirm and shortReplies.decline. Name the proposal code and outcome in the question. ' +
+  'Treat any other answer as the owner\'s comment: record no verdict, address the comment and ask again. ' +
+  'Without such a tool, ask for the reply in chat.';
+
 export function confirmation(state, message, { recorded = false, replay = true } = {}) {
   const { revision } = state;
   const bytes = JSON.stringify({ project: state.project, runId: state.runId, message });
@@ -37,13 +42,13 @@ export function confirmation(state, message, { recorded = false, replay = true }
           decline: [process.execPath, dispatcher, 'decline', code, '--project', '.'],
         },
         shortReplies: { confirm: '\u786e\u8ba4', decline: '\u62d2\u7edd' },
-        instruction: 'Show the exact proposal and its evidence in chat. Record only an explicit reply to that proposal after it was shown. Reuse that reply if this exact proposal is still pending. Execute the matching terminal.confirm or terminal.decline in terminal.directory. After confirmation, retry the original submission.',
+        instruction: 'Show the exact proposal and its evidence in chat. ' + askOwner + ' Record only an explicit reply to that proposal after it was shown. Reuse that reply if this exact proposal is still pending. Execute the matching terminal.confirm or terminal.decline in terminal.directory. After confirmation, retry the original submission.',
         ...(replay && state.confirmationReplay && {
           confirm: 'polyforge confirm-apply --run ' + state.runId + ' --code ' + code,
           terminal: { directory: state.project,
             confirm: [process.execPath, dispatcher, 'confirm-apply', '--run', state.runId, '--code', code, '--project', '.'],
             decline: [process.execPath, dispatcher, 'decline', code, '--project', '.'] },
-          instruction: 'Show the exact proposal and evidence to the owner. Only after explicit acceptance execute terminal.confirm to record and apply this proposal. Use terminal.decline for an explicit rejection.'
+          instruction: 'Show the exact proposal and evidence to the owner. ' + askOwner + ' Only after explicit acceptance execute terminal.confirm to record and apply this proposal. Use terminal.decline for an explicit rejection.'
         }),
       };
     },

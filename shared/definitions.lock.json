@@ -9,7 +9,7 @@
     "engine.mjs": "da8bea2a45e566488b4e7461120b9284cb6bae5344e5dce04f40cfa0e686111d",
     "frozen-red-tests.mjs": "ccf559c31484106bea885e0812c78565af0a1c732f9731a0ab97d05786b5245e",
     "handoff.mjs": "7e3529763e85b1663ab6321b525b01119e00b28d61a79b31db3083b8ff4d49e6",
-    "harness-confirmation.mjs": "13e887f999e0349d268d3245434d2a89397695d50748d47653df5c7e76c04397",
+    "harness-confirmation.mjs": "61431cdf832baa85b1e53542db79ffa4c5d759c892047fd076905a32b2c00291",
     "harness-context.mjs": "37686785bde4be7a4ba08cbfc33709454d9edd9fdf8e63f796ad1df592b399e4",
     "initial-contract-baseline.mjs": "4836b8216af5e3a291c0fa922c69c071e4529fdf9898c08341a27d374e71c4e9",
     "local-contract-revision.mjs": "7758ace02535360e0752a881d06882e6abf4a0d11d34973dba5b4850ad897162",
