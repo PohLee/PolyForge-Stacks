@@ -147,7 +147,8 @@ test('WP4.3 full-auto requires explicit opt-in and baseline metrics specify sour
   assert.equal(automationMode(undefined, { automationMode: 'assisted' }), 'assisted');
   assert.throws(() => automationMode('full-auto'), /ceiling/);
   assert.equal(automationMode('full-auto', { automationMode: 'full-auto', allowFullAuto: true }), 'autonomous');
-  assert.deepEqual(Object.keys(metricDefinitions), ['gateWaitTime', 'reworkRate', 'firstCIPassRate', 'autoMergeRevertRate']);
+  for (const name of ['gateWaitTime', 'reworkRate', 'firstCIPassRate', 'autoMergeRevertRate'])
+    assert.ok(metricDefinitions[name], `missing baseline metric ${name}`);
   for (const metric of Object.values(metricDefinitions)) {
     assert.ok(metric.formula);
     assert.ok(metric.sourceEvents.length);

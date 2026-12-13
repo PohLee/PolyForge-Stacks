@@ -1,0 +1,40 @@
+{
+  "schema": "polyforge.scheduling-fixture/1",
+  "id": "F23",
+  "pins": {
+    "kernel": "1.0.0",
+    "policy": "deliveryScheduling@1"
+  },
+  "initial": {
+    "ticket": {
+      "id": "I2",
+      "owner": "dev",
+      "risk": "high",
+      "redCommit": "red",
+      "criticalBehavior": {
+        "acceptanceId": "BDD-14",
+        "outcome": "A customer cannot be charged twice.",
+        "callerPaths": [
+          {
+            "id": "p1",
+            "symbol": "pay"
+          },
+          {
+            "id": "p2",
+            "symbol": "retry"
+          }
+        ],
+        "check": {
+          "id": "check",
+          "expectedFailureCause": "duplicate"
+        },
+        "negativeControl": {
+          "ref": "negative"
+        }
+      }
+    }
+  },
+  "steps": [],
+  "branches": [],
+  "controls": []
+}

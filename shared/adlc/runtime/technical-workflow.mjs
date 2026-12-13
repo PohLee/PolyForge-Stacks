@@ -65,6 +65,7 @@ export function assessImplementationRisk(modelRisk, snapshot) {
 }
 
 export function reviewPasses(report) {
+  if (report?.binding && report.binding.kind !== 'official-pr') return false;
   return blocking.every(name => report.reviews[name].status === 'completed' &&
     report.reviews[name].findings.every(finding => ['nit', 'P3'].includes(finding.severity) || finding.disposition === 'fixed'));
 }

@@ -1,0 +1,48 @@
+{
+  "id": "R08",
+  "schema": "polyforge.continuity-fixture/1",
+  "prd": [
+    "P2-08"
+  ],
+  "pins": {},
+  "capabilities": {},
+  "actors": [
+    {
+      "id": "A",
+      "kind": "portable",
+      "instance": "A"
+    },
+    {
+      "id": "B",
+      "kind": "graph-like",
+      "instance": "B"
+    }
+  ],
+  "initial": {},
+  "steps": [
+    {
+      "at": "2026-01-01T00:00:00Z",
+      "actor": "A",
+      "op": "grant",
+      "args": {},
+      "expect": {}
+    },
+    {
+      "at": "2026-01-01T00:00:01Z",
+      "actor": "A",
+      "op": "revoke",
+      "args": {},
+      "expect": {}
+    },
+    {
+      "at": "2026-01-01T00:00:02Z",
+      "actor": "A",
+      "op": "authorize",
+      "args": {},
+      "expect": {}
+    }
+  ],
+  "restarts": [],
+  "branches": [],
+  "controls": []
+}

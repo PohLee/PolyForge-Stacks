@@ -1,5 +1,6 @@
 import { validateAdmissionPlan, checkAdmissionRoute } from '../admission.mjs';
 import { createHash } from 'node:crypto';
+import * as schedulingKernel from '../scheduling/index.mjs';
 import { pack } from '../index.mjs';
 import { blocksAcceptance, checkAttemptGuardrails, checkGuardrails, checkPrincipleProposal, principleIdsFrom, requiresGuardrails } from './engineering-principles.mjs';
 import { mergeProducers, currentAttemptPayload } from '../merge-producers.mjs';
@@ -631,6 +632,11 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     }];
   }
   return Object.freeze({
+    schedulingKernel,
+    async verifyUnitExecution(request) {
+      if (typeof services?.verifyUnitExecution !== 'function') throw new Error('Trusted verifyUnitExecution service is required');
+      return services.verifyUnitExecution(request);
+    },
     validateArtifact,
     validateRun,
     async startRun(args) {

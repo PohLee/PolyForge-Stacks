@@ -1,4 +1,21 @@
 import { selectReviewTeam } from '../shared/adlc/review-diversity.mjs';
+import { absenceElapsed } from '../shared/adlc/scheduling/clocks.mjs';
+import { proveTeamIndependence } from '../shared/adlc/efficiency/routing.mjs';
+
+// Capacity and cooldown preserve a seat: they are not evidence of absence.
+export function seatAvailability(seat, pool = {}, waits = []) {
+  const eligible = seat?.eligible === true;
+  const present = eligible && seat?.present === true;
+  const causes = new Set(waits.map((wait) => typeof wait === 'string' ? wait : wait?.cause));
+  const blockedBy = causes.has('cooldown') || pool.status === 'frozen' ? 'cooldown' :
+    causes.has('capacity') || causes.has('pool_cap') ? 'capacity' :
+      !present ? 'seat_absent' : null;
+  return { eligible, present, blockedBy };
+}
+
+export function seatAbsenceElapsed(firstAbsentAt, now, controlledWaits = []) {
+  return absenceElapsed(firstAbsentAt, now, controlledWaits);
+}
 
 // The operator maintains an inventory of eligible executions outside the project.
 // Compare complete assignments before pinning any member of the group.
@@ -73,4 +90,24 @@ export function checkSeat({ graph, state }, node, payload, trust) {
         chosen.model,
     );
   return chosen;
+}
+
+// Capabilities are supplied by the host, not inferred from the execution claim.
+export function proveSeatIndependence(state, group, capabilities = {}, declarations = {}) {
+  const assignments = group.map(node => state.assignments?.[typeof node === 'string' ? node : node.id]);
+  const sessions = assignments.map(assignment => assignment?.session);
+  const isolated = assignments.every(assignment => assignment?.session && assignment?.isolationEvidence) && new Set(sessions).size === sessions.length;
+  const seats = group.map(node => {
+    const id = typeof node === 'string' ? node : node.id;
+    const seat = state.assignments?.[id]?.seat;
+    const executed = seat?.provenance?.executed;
+    const permitted = executed?.source === 'harness-receipt'
+      ? capabilities.executedModelReceipt === true
+      : executed?.source === 'operator-binding' && capabilities.acceptOperatorBinding === true;
+    return { seat: seat?.name ?? (typeof node === 'string' ? node : node.seat?.name),
+      executed: permitted ? executed : { state: 'unknown', reasons: ['identity_missing'] } };
+  });
+  if (!seats.length) return { status: 'unproven', seats: [], team: { checkedWith: 'executed' }, canPromote: false };
+  const proof = proveTeamIndependence(seats, declarations, { allowOperatorBinding: capabilities.acceptOperatorBinding === true });
+  return isolated || proof.status !== 'proven' ? proof : { ...proof, status: 'unproven', canPromote: false }; 
 }

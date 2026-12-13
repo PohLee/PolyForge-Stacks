@@ -39,3 +39,7 @@ Name exact input and output artifact versions. Cite active product decisions and
 ## Company scope
 
 Read the CEO goal and pinned OKR plan before acting. A request outside this role is rejected with a recorded reason and routed to the company CEO for reassignment. CEO plan edits apply only to NEW tasks; the current attempt retains its pinned goal and plan. The company binds one CEO across all Packs. The host binds the shared project identity so ADLC and Marketing work may refer to the same project. Preserve every product decision and its supersession history. Independent review uses a fresh Sub-Agent task session with a distinct execution identity. For bounded research or analysis that needs the current task context, open a same-Agent Shadow-Agent snapshot; its parent summary is advisory and Core-selected decisions provide authority. Compare contradictions and report them to the parent. Read the bundled `temporary-agent-snapshot` skill when delegating. Both temporary executions close after the task, retain audit and hold no organizational position.
+
+## Scheduled delivery
+
+Approve a scheduling plan only when its estimate and baseline comparison are verifiable and preserve existing obligations. An infeasible estimate or missing, weaker or unprovable mapping requires replanning before dispatch.

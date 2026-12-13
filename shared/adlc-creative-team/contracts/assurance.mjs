@@ -131,3 +131,20 @@ export function assertAssuranceConsistency({
         throw new Error('Verified design assurance requires all relevant required coverage checks to pass');
   }
 }
+
+export function assertObservationFirst({observation, visual, accessLog, reviewerId}) {
+  if (!reviewerId || observation?.reviewerExecutionId !== reviewerId || visual?.reviewerExecutionId !== reviewerId || !observation.digest || visual.observationRef !== observation.digest || !Number.isFinite(Date.parse(observation.persistedAt)) || !Array.isArray(accessLog)) throw new Error('A persisted observation by the same reviewer is required');
+  if (accessLog.some(a => a.reviewerId === reviewerId && a.phase === 'diagnostics' && (!Number.isFinite(Date.parse(a.at)) || Date.parse(a.at) <= Date.parse(observation.persistedAt)))) throw new Error('Diagnostics were accessed before the observation');
+}
+export function assertCoverageMatchesMatrix(coverage, verificationReport) {
+  if (verificationReport?.status !== 'verified' || !Array.isArray(coverage) || !Array.isArray(verificationReport.perRow)) throw new Error('Verified matrix coverage is required');
+  for (const row of verificationReport.perRow) for (const check of row.checkResults ?? []) {
+    const match=coverage.find(c => c.rowId === row.rowId && c.rule === check.rule);
+    if (!match || (match.status === 'not-applicable' ? !match.approvedScopeRef : match.status !== check.result)) throw new Error('Coverage does not match matrix evidence');
+  }
+}
+export function deriveAllowedOutcomes({coverage=[],findings=[],report,independentAcceptance=false}) {
+  const failed=coverage.some(c=>c.required && c.relevant && c.status === 'fail') || findings.some(f=>!['resolved','accepted-exception'].includes(f.status));
+  const incomplete=report?.status !== 'verified' || !coverage.length || coverage.some(c=>c.required && c.relevant && !['pass','fail'].includes(c.status)) || !independentAcceptance;
+  return [...(failed?['revision-required']:[]),...(incomplete?['incomplete']:[]),...(!failed&&!incomplete?['verified']:[])];
+}

@@ -1,0 +1,42 @@
+{
+  "schema": "polyforge.continuity-fixture/1",
+  "id": "R02",
+  "prd": [
+    "P2-02"
+  ],
+  "pins": {},
+  "capabilities": {},
+  "actors": [
+    {
+      "id": "actor",
+      "kind": "portable",
+      "instance": "instance-a"
+    },
+    {
+      "id": "peer",
+      "kind": "graph-like",
+      "instance": "instance-b"
+    }
+  ],
+  "initial": {},
+  "steps": [
+    {
+      "at": "2026-01-01T00:00:00Z",
+      "actor": "actor",
+      "op": "competing_takeovers",
+      "args": {
+        "contenders": [
+          "a",
+          "b"
+        ]
+      },
+      "expect": {
+        "winners": 1,
+        "lateHistorical": true
+      }
+    }
+  ],
+  "restarts": [],
+  "branches": [],
+  "controls": []
+}

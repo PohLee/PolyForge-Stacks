@@ -1,0 +1,92 @@
+﻿import { canonical, sha256 } from './canonical.mjs';
+
+// Extract only from the resolved snapshot and the supplied plan, never from a claim.
+export function extractObligations({ pack, graphId, graphVersion, plan, planDigest, projectConfig = {}, deliveryLimits = {} } = {}) {
+  const graph = pack?.graphs?.find(item => item.id === graphId && item.version === graphVersion);
+  if (!graph || !plan || (planDigest && sha256(plan) !== planDigest)) throw new Error('baseline_unprovable: unresolved graph or plan');
+  const obligations = [];
+  const add = (kind, subject, params, source) => obligations.push({ id: `${kind}:${subject}`, kind, subject, params: JSON.parse(JSON.stringify(params)), source });
+  for (const node of graph.nodes ?? []) {
+    if (node.type === 'decision') {
+      const rules = (pack.decisionRules ?? []).filter(rule => rule.type === node.decisionType);
+      if (!rules.length) throw new Error(`baseline_unprovable: decision ${node.id} has no rules`);
+      for (const rule of rules) add('human-gate', `${node.id}:${rule.mode}`, { role: node.role, decisionType: node.decisionType, requiresHuman: rule.requiresHuman, allowedRoles: rule.allowedRoles, allowedKinds: rule.allowedKinds, requiredEvidence: rule.requiredEvidence, continueWhen: rule.continueWhen, escalateWhen: rule.escalateWhen }, `graph:${node.id}`);
+    }
+    for (const field of ['produces', 'requiredInputs']) for (const value of node[field] ?? []) add('evidence', `${node.id}:${field}:${value}`, { value }, `graph:${node.id}`);
+    for (const field of ['maxReworks', 'maxSelfReviews']) {
+      const value = field === 'maxSelfReviews' ? node.review?.[field] : node[field];
+      if (value !== undefined) add('retry-limit', `${node.id}:${field}`, { limit: value, reworkTarget: node.reworkTarget ?? null }, `graph:${node.id}`);
+    }
+    for (const field of ['seat', 'independentOf', 'deliveryCheck', 'outputContract', 'deliveryContract']) if (node[field] !== undefined) add('contract', `${node.id}:${field}`, { value: node[field] }, `graph:${node.id}`);
+  }
+  for (const seat of pack.technicalSeats ?? []) add('diversity', seat.name, seat, 'technicalSeats');
+  if (pack.policies?.reviewDiversity) add('contract', 'reviewDiversity', { value: pack.policies.reviewDiversity }, 'policies');
+  if (pack.graphStartRoles?.[graphId]) add('approver', 'graphStartRoles', { allowedRoles: pack.graphStartRoles[graphId] }, 'graphStartRoles');
+  for (const [name, limit] of Object.entries(deliveryLimits)) add('retry-limit', `delivery:${name}`, { limit }, 'deliveryLimits');
+  for (const [id, rule] of Object.entries(pack.stopRules ?? {})) add('stop', id, { value: rule }, 'stopRules');
+  for (const [id, rule] of Object.entries(projectConfig.stopRules ?? {})) add('stop', `project:${id}`, { value: rule }, 'projectConfig');
+  for (const [id, value] of Object.entries(projectConfig.counterRules ?? {})) add('counter', id, { value }, 'counterRules');
+  for (const [id, value] of Object.entries(projectConfig.exceptions ?? {})) add('exception', id, { value }, 'exceptions');
+  for (const ticket of plan.tickets ?? []) {
+    const id = ticket.id ?? ticket.ticketId;
+    if (!id) throw new Error('baseline_unprovable: ticket without identity');
+    if (ticket.review) add('ticket-review', id, ticket.review, 'plan');
+    const { review, ...remainingTicket } = ticket;
+    add('contract', `ticket:${id}`, { value: remainingTicket }, 'plan');
+  }
+  for (const field of ['regressionCheck', 'candidateReview', 'receipts', 'verificationPlan']) if (plan[field] !== undefined) add(field === 'regressionCheck' ? 'full-regression' : field === 'receipts' ? 'receipt' : 'contract', field, { value: plan[field] }, 'plan');
+  // Preserve unmodelled inputs exactly until their semantics can be proven.
+  const { tickets, regressionCheck, candidateReview, receipts, verificationPlan, ...rest } = plan;
+  add('contract', 'plan-remainder', { value: rest }, 'plan');
+  const { stopRules, counterRules, exceptions, ...config } = projectConfig;
+  add('contract', 'projectConfig-remainder', { value: config }, 'projectConfig');
+  add('contract', 'graphTopology', { value: { edges: graph.edges, nodes: graph.nodes.map(node => ({ id: node.id, type: node.type, outcomes: node.outcomes ?? null, output: node.output ?? null })) } }, 'graph');
+  const ids = obligations.map(x => x.id);
+  if (new Set(ids).size !== ids.length) throw new Error('baseline_unprovable: duplicate obligation');
+  return obligations.sort((a, b) => a.id.localeCompare(b.id, 'en'));
+}
+
+const same = (a, b) => canonical(a) === canonical(b);
+const subset = (a, b) => Array.isArray(a) && Array.isArray(b) && a.every(x => b.some(y => same(x, y)));
+function strength(kind, before, after) {
+  if (same(before, after)) return 'equal';
+  const checks = [];
+  const test = (condition) => checks.push(condition);
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const key of keys) {
+    const a = before[key], b = after[key];
+    if (a !== undefined && b !== undefined && same(a, b)) continue;
+    if (kind === 'retry-limit' && key === 'limit' && typeof a === 'number' && typeof b === 'number') test(b <= a);
+    else if (kind === 'diversity' && key === 'minSeats' && typeof a === 'number' && typeof b === 'number') test(b >= a);
+    else if (kind === 'diversity' && key === 'waitDeadlineMs' && typeof a === 'number' && typeof b === 'number') test(b <= a);
+    else if (kind === 'diversity' && key === 'onUnavailable') test(({ block: 2, wait: 1 }[b] ?? 0) >= ({ block: 2, wait: 1 }[a] ?? 0));
+    else if ((kind === 'human-gate' || kind === 'approver') && ['allowedRoles', 'allowedKinds'].includes(key)) test(subset(b, a));
+    else if (['human-gate', 'diversity', 'ticket-review'].includes(kind) && ['requiresHuman', 'distinctVendor', 'blind', 'beforeCandidateReview'].includes(key) && typeof a === 'boolean' && typeof b === 'boolean') test(!a || b);
+    else if (['diversity', 'ticket-review', 'human-gate'].includes(kind) && ['judgeVendorNotIn', 'triggers', 'requiredEvidence'].includes(key)) test(subset(a, b));
+    else if (kind === 'ticket-review' && ['seats', 'minSeats'].includes(key) && typeof a === 'number' && typeof b === 'number') test(b >= a);
+    else if (kind === 'ticket-review' && key === 'scope' && b === 'ticket') test(true);
+    else if (kind === 'ticket-review' && key === 'scope' && b === 'candidate') return 'unprovable';
+    else return 'unprovable';
+  }
+  return checks.every(Boolean) ? 'stronger' : 'weaker';
+}
+export function compareBaseline({ baseline, proposal, mappings = [] } = {}) {
+  let before, after;
+  const findings = [];
+  try { before = extractObligations(baseline); after = extractObligations(proposal); }
+  catch (error) { findings.push({ verdict: 'unprovable', reason: error.message }); }
+  if (before && after) {
+    const target = new Map(after.map(item => [item.id, item]));
+    const mapped = new Map(mappings.map(item => [item.baseline, item]));
+    for (const item of before) {
+      const mapping = mapped.get(item.id), match = target.get(mapping?.target);
+      let verdict = !mapping || !match ? 'missing' : item.kind !== match.kind ? 'unprovable' : strength(item.kind, item.params, match.params);
+      if (['equal', 'stronger'].includes(verdict) && mapping.claim !== verdict) verdict = 'unprovable';
+      findings.push({ baseline: item.id, target: mapping?.target ?? null, verdict });
+    }
+    for (const item of after.filter(x => x.kind === 'exception')) if (!before.some(x => x.id === item.id)) findings.push({ target: item.id, verdict: 'weaker', reason: 'new exception' });
+    for (const item of before.filter(x => x.kind === 'counter')) if (!target.has(item.id) || !same(item.params, target.get(item.id).params)) findings.push({ baseline: item.id, verdict: 'weaker', reason: 'counterRelabel' });
+  }
+  const report = { status: findings.every(item => ['equal', 'stronger'].includes(item.verdict)) ? 'accept' : 'reject', findings, baselineDigest: before ? sha256(before) : null, proposalDigest: after ? sha256(after) : null, comparatorVersion: '1' };
+  return { ...report, reportDigest: sha256(report) };
+}

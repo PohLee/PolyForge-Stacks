@@ -12,3 +12,7 @@ When the host binds the Core check runner, follow check-execution for setup, bou
 Choose a delegated execution only when the subtask has a bounded result, independent input/output, and a clear integration check, or when tool/context isolation is needed. Keep tightly shared implementation state in one execution. Record the reason for the split, child execution ID, input contract, returned artifact, and integration result. Graph role authority and independent review identity still apply. The host must provide and authorize any delegated runtime.
 
 Manage a delegated implementer by the promised versioned candidate and its observed check result. A diagnosis-only reply is not an implementation delivery. Give at most one precise correction against the same acceptance criteria; if the next reply still lacks the candidate, close that assignment and report the missing deliverable, spent time, and blocked criterion to the owner. The current Paperclip temporary-agent host disallows implementation write delegation; this rule applies when a host with that capability is connected.
+
+## Scheduled delivery
+
+For a scheduling-enabled run, request execution through the scheduler and preserve the host reservation and execution receipts. Checkpoint and exit when asked to wait; do not launch agents directly.

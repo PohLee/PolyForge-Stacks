@@ -9,3 +9,7 @@ Use Matt to-tickets after PE's technical contract is approved. Keep unresolved w
 2. For work split across agents, name the integrated result and the check that proves it for each batch. Then map each ticket's dependencies and expected write scope. Group ready tickets for parallel execution where writes can be integrated independently. Assign one owner to a shared contract, migration, or lockfile edit and place dependent work after it. Verify the actual changed paths before integration and revise the plan if the write scope expands.
 3. Validate the ticket graph: unique IDs, known blockers, no cycles. Compute the ready frontier from completed IDs, and dispatch only ready tickets. The host or tracker preserves status and proof; Graph role authority and delegated execution rules still apply.
 4. After integration, list every planned ticket once against the pinned candidate with its observed result and evidence reference. Missing or incomplete tickets block the integrated completion contract. Complete when the independent reviewer can trace each finished ticket to the plan and check the actual result.
+
+## Scheduled delivery
+
+For a scheduling-enabled run, use delivery-scheduling to declare Waves, dependency reasons, read and write scopes, resource needs, risk and critical behavior, checks, estimates and retry allowances. Submit the scheduling plan for approval before dispatch.

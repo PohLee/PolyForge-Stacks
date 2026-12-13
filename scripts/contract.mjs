@@ -21,7 +21,7 @@ function exact(actual, expected, where) {
 
 export function validate(packs, map = mapping) {
   exact(packs.map(p => p.id), Object.keys(map), 'stack');
-  exact(differences.map(row => row.concern), ['execution','roles','approval','review','validation','state'], 'target difference');
+  exact(differences.map(row => row.concern), ['execution','roles','approval','review','validation','state','scheduling','capacity state','quota observation','efficiency policy storage','efficiency identity','efficiency trigger','efficiency facts','efficiency export','efficiency authority'], 'target difference');
   for (const p of packs) {
     const { workflows } = map[p.id];
     const contracts = checks[p.id].core;
@@ -56,7 +56,8 @@ export function validate(packs, map = mapping) {
       requireThat(nodes.size === g.nodes.length, 'Duplicate node ' + where);
       ref(g.start);
       for (const n of g.nodes) {
-        fields(n, 'id type role purpose produces decisionTraceRequired review requiredInputs outputContract deliveryMilestone decisionType outcomes candidateNodes candidateKinds decisionContract output mode reworkTarget reworkOutcome maxReworks requiredInputAny deliveryCheck independentOf shadow verificationReportSources freshContextRequired workflow inputMapping seat isolation', where+'/'+n.id);
+        fields(n, 'id type role purpose produces decisionTraceRequired review requiredInputs outputContract deliveryMilestone decisionType outcomes candidateNodes candidateKinds decisionContract output mode reworkTarget reworkOutcome maxReworks requiredInputAny deliveryCheck independentOf shadow verificationReportSources freshContextRequired workflow inputMapping seat isolation accessPhase', where+'/'+n.id);
+        if (n.accessPhase !== undefined) requireThat(n.type === 'task' && ['clean','diagnostics'].includes(n.accessPhase), 'Invalid access phase ' + where + '/' + n.id);
         requireThat(['task','decision','join','workflow','end'].includes(n.type), 'Unmapped node type ' + n.type);
         if (n.role) role(n.role);
         if (n.review?.supervisorRole) role(n.review.supervisorRole);

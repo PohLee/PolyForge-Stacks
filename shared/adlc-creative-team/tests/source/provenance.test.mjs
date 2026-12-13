@@ -60,7 +60,7 @@ test('isolated package imports with filesystem reads confined to shipped files a
     const {pack,loadPack,createCreativeHostApi}=await import(${JSON.stringify(pathToFileURL(join(temp,'index.mjs')).href)});
     assert.equal(pack,loadPack());
     assert.equal(pack.version,'1.0.0');
-    assert.equal(pack.graphs.length,26);
+    assert.equal(pack.graphs.length,27);
     assert.equal(Object.keys(pack.skills).length,36);
     assert.equal(typeof createCreativeHostApi,'function');
     assert.equal(pack.methodReferences.runtimeRequired,false);

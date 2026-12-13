@@ -1,0 +1,23 @@
+{
+  "schema": "polyforge.continuity-fixture/1",
+  "id": "R23",
+  "prd": [
+    "P2-10"
+  ],
+  "pins": {},
+  "capabilities": {},
+  "actors": [
+    {
+      "id": "operator",
+      "kind": "portable",
+      "instance": "fixture"
+    }
+  ],
+  "initial": {
+    "scenario": "worker capability"
+  },
+  "steps": [],
+  "restarts": [],
+  "branches": [],
+  "controls": []
+}

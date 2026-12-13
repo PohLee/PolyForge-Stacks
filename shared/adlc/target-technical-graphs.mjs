@@ -321,12 +321,37 @@ const handoffBuild = { ...buildMilestone, version: '0.1.11', nodes: buildMilesto
   node.id === 'integrate-candidate' ? { ...node, purpose: node.purpose +
     ' Include LE watcher ownership, CI status, deduplicated event dispositions and outstanding work in implementation_pr.handoff per engineering-delivery.' } : node) };
 
+const schedulingCapability = { requiredCapabilities: { 'delivery-scheduling': '^1.0.0' } };
+const scheduledBuild = {
+  ...handoffBuild, version: '0.2.0', compatibility: schedulingCapability,
+  requiredRunInputs: [...handoffBuild.requiredRunInputs, 'delivery_scheduling'],
+  nodes: [...handoffBuild.nodes.map(node => {
+    if (node.id === 'plan-tickets') return { ...node, produces: [...node.produces, 'scheduling_plan'], purpose: node.purpose + ' Declare Waves of at most maxTicketsPerWave; keep inseparable groups together; list dependency edges with reasons and constraint type (implementation, integration, write conflict, resource).' };
+    if (node.id === 'build-tickets') return { ...node, purpose: 'Request development, evidence, rework and integration work through the scheduler. Never create child issues or start agents. Checkpoint and end your execution when the scheduler asks you to wait. Submit completion_ledger only when every planned ticket appears exactly once with a promotion receipt.' };
+    if (node.id === 'ticket-route') return { ...node, outcomes: [...node.outcomes, 'segment'] };
+    return node;
+  }), gate('schedule-gate', 'principal-engineer', ['approve', 'rework', 'infeasible'], 'plan-tickets', 'scheduling_plan', 'scheduling-plan-approval', { requiredInputs: ['technical_tickets', 'scheduling_plan'], reworkTarget: 'plan-tickets', maxReworks: 2 }), end('schedule-infeasible', 'scheduling_replan_required'), end('segment-complete', 'segment_checkpoint')],
+  edges: [...handoffBuild.edges.filter(edge => !(edge.from === 'plan-tickets' && edge.to === 'build-tickets')),
+    { from: 'plan-tickets', to: 'schedule-gate' }, { from: 'schedule-gate', to: 'build-tickets', when: 'approve' },
+    { from: 'schedule-gate', to: 'schedule-infeasible', when: 'infeasible' }, { from: 'ticket-route', to: 'segment-complete', when: 'segment' }]
+};
+const continuationIds = new Set(['build-tickets', 'ticket-route', 'amendment-request', 'amendment', ...returnExits.map(x => 'amendment-' + x), 'integrate-candidate', 'independent-implementation-review', 'implementation-gate', 'implementation-complete', 'segment-complete']);
+const scheduledContinue = {
+  ...scheduledBuild, id: 'implementation-continue', version: '0.1.0', start: 'resume-checkpoint',
+  requiredRunInputs: ['contract_pins', 'delivery_scheduling', 'segment_resume'],
+  nodes: [task('resume-checkpoint', 'lead-engineer', 'Verify the segment resume checkpoint and pinned delivery before requesting work.', ['segment_resume_verified'], ['segment_resume']), ...scheduledBuild.nodes.filter(node => continuationIds.has(node.id)).map(node => node.id === 'implementation-gate' ? { ...node, reworkTarget: 'build-tickets' } : node)],
+  edges: [{ from: 'resume-checkpoint', to: 'build-tickets' }, ...scheduledBuild.edges.filter(edge => continuationIds.has(edge.from) && continuationIds.has(edge.to))]
+};
+
 export const targetTechnicalGraphs = [technicalDesign, build, verify, observe, bug, automatedVerify,
   improvement, architectureDesign, principleRetro, retrospective,
   productPublication, architecturePublication, leadBuild, independentVerify, provenBug,
   productMilestone, architectureMilestone, buildMilestone, compatibilityVerify,
-  withDesignHandoff(productMilestone, '0.1.7'), withDesignHandoff(architectureMilestone, '0.1.8'), handoffBuild];
+  withDesignHandoff(productMilestone, '0.1.7'), withDesignHandoff(architectureMilestone, '0.1.8'), handoffBuild, scheduledBuild, scheduledContinue];
 export const technicalDecisionRules = Object.entries({
+  'scheduling-plan-approval': [['principal-engineer', 'product-owner', 'cpo'], 'scheduling_plan'],
+  'scheduling-amendment': [['principal-engineer', 'product-owner', 'cpo'], 'scheduling_amendment'],
+  'finding-disposition': [['principal-engineer', 'cto-caio', 'product-owner', 'cpo'], 'finding_disposition'],
   'technical-routing': [['principal-engineer', 'product-owner', 'cpo'], 'routing_evidence'],
   'architecture-improvement-authorization': [['cto-caio'], 'architecture_authorization'],
   'retro-governance-approval': [['human-owner'], 'retro_report'],

@@ -1,0 +1,76 @@
+{
+  "id": "R11",
+  "schema": "polyforge.continuity-fixture/1",
+  "prd": [
+    "P2-08"
+  ],
+  "pins": {},
+  "capabilities": {},
+  "actors": [
+    {
+      "id": "A",
+      "kind": "portable",
+      "instance": "A"
+    },
+    {
+      "id": "B",
+      "kind": "graph-like",
+      "instance": "B"
+    }
+  ],
+  "initial": {},
+  "steps": [
+    {
+      "at": "2026-01-01T00:00:00Z",
+      "actor": "A",
+      "op": "freeze",
+      "args": {},
+      "expect": {}
+    },
+    {
+      "at": "2026-01-01T00:00:01Z",
+      "actor": "A",
+      "op": "issue",
+      "args": {},
+      "expect": {}
+    },
+    {
+      "at": "2026-01-01T00:00:02Z",
+      "actor": "A",
+      "op": "cancelRequest",
+      "args": {},
+      "expect": {}
+    },
+    {
+      "at": "2026-01-01T00:00:03Z",
+      "actor": "A",
+      "op": "refuse",
+      "args": {},
+      "expect": {}
+    },
+    {
+      "at": "2026-01-01T00:00:04Z",
+      "actor": "A",
+      "op": "obtainRefusalProof",
+      "args": {},
+      "expect": {}
+    },
+    {
+      "at": "2026-01-01T00:00:05Z",
+      "actor": "A",
+      "op": "thaw",
+      "args": {},
+      "expect": {}
+    },
+    {
+      "at": "2026-01-01T00:00:06Z",
+      "actor": "A",
+      "op": "replay",
+      "args": {},
+      "expect": {}
+    }
+  ],
+  "restarts": [],
+  "branches": [],
+  "controls": []
+}

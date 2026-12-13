@@ -20,7 +20,7 @@ test('W3 versions declare contract pins and preserve legacy pins', () => {
     assert.ok(graph(id).requiredRunInputs.includes('contract_pins'));
     assert.ok(graph(id).nodes.filter(n => n.type === 'task').every(n => n.requiredInputs.includes('contract_pins')));
     if (id !== 'bug-fast-lane') assert.equal(pack.graphs.filter(g => g.id === id).length,
-      ({ 'technical-design': 9, verification: 5, implementation: 5 })[id] ?? 2);
+      ({ 'technical-design': 9, verification: 5, implementation: 6 })[id] ?? 2);
   }
 });
 

@@ -1,0 +1,49 @@
+{
+  "schema": "polyforge.scheduling-fixture/1",
+  "id": "F06",
+  "pins": {
+    "kernel": "1.0.0",
+    "policy": "deliveryScheduling@1"
+  },
+  "initial": {
+    "tickets": [
+      {
+        "id": "A202",
+        "deliverable": "A202",
+        "owner": "dev",
+        "verification": "test",
+        "blockers": []
+      },
+      {
+        "id": "I2",
+        "deliverable": "I2",
+        "owner": "dev",
+        "verification": "test",
+        "blockers": [
+          "A202"
+        ]
+      },
+      {
+        "id": "I3",
+        "deliverable": "I3",
+        "owner": "dev",
+        "verification": "test",
+        "blockers": [
+          "I2"
+        ]
+      },
+      {
+        "id": "DART",
+        "deliverable": "DART",
+        "owner": "dev",
+        "verification": "test",
+        "blockers": [
+          "I2"
+        ]
+      }
+    ]
+  },
+  "steps": [],
+  "branches": [],
+  "controls": []
+}

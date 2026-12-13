@@ -10,6 +10,8 @@ Reduce time from development approval to a verifiable candidate. Each phase ship
 | [02 Continuity and recovery](02-continuity.md) | Resume after model changes, restarts or amendments with clear evidence validity | Fault replay, reconciliation, invalidation and authority checks |
 | [03 Models, context and efficiency](03-efficiency.md) | Choose models within risk and budget and measure rollout impact | Comparable pilots, actual model provenance, quality safeguards and rollback |
 
+Designs: [Scheduling, checks and review](design/01-flow-design.md), [Continuity and recovery](design/02-continuity-design.md), and [Models, context and efficiency](design/03-efficiency-design.md).
+
 ## Compatibility and non-regression
 
 This is an additive optimization proposal. It introduces versioned scheduling and evidence behavior. It does not edit published definitions in place. Existing runs retain their pinned graphs, Packs, approvals and stop decisions. Enabling the feature does not authorize replacing a mandatory ticket review with candidate-only signoff.

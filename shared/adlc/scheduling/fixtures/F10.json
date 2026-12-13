@@ -1,0 +1,31 @@
+{
+  "schema": "polyforge.scheduling-fixture/1",
+  "id": "F10",
+  "prd": [
+    "P1-01"
+  ],
+  "pins": {
+    "kernel": "1.0.0",
+    "policy": "deliveryScheduling@1"
+  },
+  "capabilities": {},
+  "initial": {
+    "policy": {
+      "maxAgentsPerProject": 3
+    },
+    "layers": [
+      {
+        "source": "organization",
+        "value": 2
+      },
+      {
+        "source": "project",
+        "value": 3
+      }
+    ],
+    "expected": 2
+  },
+  "steps": [],
+  "branches": [],
+  "controls": []
+}

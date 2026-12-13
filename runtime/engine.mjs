@@ -27,6 +27,8 @@ import { verifyFrozenRedTests } from './frozen-red-tests.mjs';
 import { projectContractRun, validateDomain } from './domain.mjs';
 import { targetEntryVersion } from '../shared/adlc/product-method-contracts.mjs';
 import { reviewPacket, validateSelfReviews, validateSupervisorEvidence } from './review-evidence.mjs';
+import { schedulerStatus } from './scheduler-host.mjs';
+import { schedulingRoot, withLocks } from './scheduler-store.mjs';
 
 const defaultRelease = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hash = (data) => createHash('sha256').update(data).digest('hex');
@@ -287,6 +289,9 @@ export function start({
   if (graphVersion && target && graphVersion !== target)
     fail('Explicit graph version conflicts with the contracted entry version for these inputs');
   const graph = graphFor(definition, graphId, graphVersion || target);
+  if ((graph.id === 'implementation' && graph.version === '0.2.0') ||
+      (graph.id === 'implementation-continue' && graph.version === '0.1.0') || inputs.delivery_scheduling)
+    fail('baseline_unprovable: portable scheduling admission is not yet available');
   const state = {
     schemaVersion: 1,
     runId,
@@ -402,6 +407,7 @@ export function status(opts) {
   const c = readCheckpoint(opts);
   return {
     ...c.state,
+    ...(c.state.scheduling ? { scheduler: schedulerStatus({ project: c.state.project, deliveryKey: c.state.runId }) } : {}),
     ...portableReviewSummary(c.state),
     instructions: c.state.active.map((id) => {
       const n = c.graph.nodes.find((x) => x.id === id);
@@ -427,6 +433,8 @@ export function next(opts) {
 
 function nextRoute(state, node) {
   const nodeId = node.id;
+  if (state.scheduler && nodeId === 'build-tickets')
+    return { nodeId, action: ['confirm-start', 'stop'].includes(state.scheduler.nextAction?.code) ? 'schedule-request' : state.scheduler.nextAction?.code ?? 'schedule-request', scheduler: state.scheduler };
   if (state.pendingReview?.[nodeId]) return { nodeId, action: 'review', ...(node.harnessAgentRole && { role: node.harnessAgentRole }) };
   if (node.type === 'join') return { nodeId, action: 'wait-join' };
   const childRunId = state.children?.[nodeId];
@@ -459,7 +467,8 @@ export function hook(opts) {
         ? 'ended'
         : 'inspect';
   const routes = action === 'inspect' ? s.instructions.map((node) => nextRoute(s, node)) : [];
-  return { action, dispatch: false, runId: s.runId, revision: s.revision, active: s.active, ends: s.ends, routes };
+  return { action, dispatch: false, runId: s.runId, revision: s.revision, active: s.active, ends: s.ends, routes,
+    ...(s.scheduler ? { scheduler: s.scheduler } : {}) };
 }
 
 const nextTaskAttempt = (state, nodeId) => (state.attempts[nodeId] ?? 0) + 1;
@@ -1102,12 +1111,15 @@ export async function freezeForHandoff(opts, stage) {
   if (!isRunId(opts.transferId)) fail('Invalid transfer ID');
   return lock(opts.project, opts.runId, () => {
     const c = readCheckpoint(opts);
+    const freeze = () => {
     if (opts.expectedRevision !== undefined && opts.expectedRevision !== c.state.revision)
       fail('Checkpoint changed during transfer');
     if (c.state.handoff && c.state.handoff.transferId !== opts.transferId)
       fail('Run already frozen for another transfer');
     const previous = c.state.handoff ? undefined : structuredClone(c.state);
     if (previous) {
+      const scheduler = c.state.scheduling && schedulerStatus({ project: c.state.project, deliveryKey: c.state.runId });
+      if (scheduler?.unsettled.length) fail('scheduler_unsettled: active executions require reconciliation before handoff');
       if (
         c.state.ends.some((e) => e.output === 'backlog_held') ||
         c.state.childOf ||
@@ -1115,7 +1127,7 @@ export async function freezeForHandoff(opts, stage) {
       )
         fail('Cannot transfer a held or attached workflow');
       checkDomain({ ...c, node: null, action: 'recover', payload: {} });
-      c.state.handoff = { transferId: opts.transferId, time: new Date().toISOString() };
+      c.state.handoff = { transferId: opts.transferId, time: new Date().toISOString(), ...(scheduler && { schedulingStateDigest: scheduler.stateDigest }) };
       event(c.state, 'handoff-freeze', { transferId: opts.transferId });
     }
     const pending = stage?.(c.state, previous !== undefined);
@@ -1140,6 +1152,8 @@ export async function freezeForHandoff(opts, stage) {
     } finally {
       pending?.discard();
     }
+    };
+    return c.state.scheduling ? withLocks([schedulingRoot(c.state.project)], freeze) : freeze();
   });
 }
 
