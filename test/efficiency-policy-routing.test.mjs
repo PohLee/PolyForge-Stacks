@@ -44,3 +44,15 @@ test('E10 cooling only delays the pinned seat and fallback needs authority', () 
   const open = routeSeats(input); const cooling = routeSeats({ ...input, pools: { pool: { status: f.pool, retryAt: f.retryAt } } });
   assert.equal(cooling.seats[0].diversityEligible, open.seats[0].diversityEligible); assert.equal(cooling.seats[0].startup.cause, 'cooldown'); assert.deepEqual(cooling.seats[0].fallback.blockedBy, ['fallback_not_authorized']);
 });
+
+
+test('project model metadata cannot forge administrator family or version independence', () => {
+  const admin = { models: [{ modelRef: 'a', provider: 'p', family: 'same', version: '1' }, { modelRef: 'b', provider: 'p', family: 'same', version: '1' }] };
+  const project = { models: [{ modelRef: 'a', provider: 'q', family: 'other', version: '2' }, { modelRef: 'b', family: 'third', version: '3' }] };
+  const normalized = normalizeEfficiencyPolicy(admin, project);
+  assert.deepEqual(normalized.models.map(({ modelRef, provider, family, version }) => ({ modelRef, provider, family, version })), admin.models);
+  const inv = { models: normalized.models, adapters: { host: { reportsModel: true } } };
+  const observed = model => resolveExecutedIdentity({ source: 'heartbeat', harness: 'host', model }, inv);
+  assert.equal(proveSeatIndependence(['a', 'b'].map(seat => ({ seat, executed: observed(seat) })), [{ name: 'a', minSeats: 2 }]).status, 'violated');
+  assert.equal(diversityEligible([identity('p/a@1'), identity('p/b@1')]), true);
+});

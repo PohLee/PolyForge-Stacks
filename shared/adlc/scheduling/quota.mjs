@@ -40,7 +40,7 @@ export function balanceStatus(pool, now, tolerance = 0) {
   if (fresh.some(o => o.unit !== fresh[0].unit || Math.abs(o.value / o.total - fresh[0].value / fresh[0].total) > tolerance)) return { status: 'conflicting' };
   const observation = fresh.reduce((a,b) => a.value / a.total <= b.value / b.total ? a : b); return { status: 'known', ...observation };
 }
-export function poolAdmission(pool, request, { now, policy = {}, occupied = 0, share, hostUnderway = false } = {}) {
+export function poolAdmission(pool, request, { now, policy = {}, occupied = 0, share, verifiedEligibility, plannedCost = 0 } = {}) {
   const at = ms(now), status = pool.status ?? 'open';
   const deny = (cause, extra = {}) => ({ allowed: false, cause, ...extra });
   if (status === 'manual-recovery') return deny('manual-recovery');
@@ -49,7 +49,9 @@ export function poolAdmission(pool, request, { now, policy = {}, occupied = 0, s
   if ((status === 'probing' || status === 'frozen') && (pool.probeInFlight || occupied > 0)) return deny('cooldown');
   const recent = starts(pool, at, 60000), rate = Math.min(pool.maxStartsPerMinute ?? Infinity, policy.maxStartsPerPoolPerMinute ?? Infinity, share?.maxStartsPerMinute ?? Infinity);
   if (recent.length >= rate) return deny('rate_limit', { nextEligibleAt: iso(ms(recent[0]) + 60000) });
-  const finishing = request.class === 'signoff' || request.class === 'blocking-repair' || ['evidence','integration','review','lead-resume'].includes(request.role) || hostUnderway === true;
+  const facts = verifiedEligibility?.trusted === true && verifiedEligibility.requestId === request.requestId ? verifiedEligibility : {};
+  const finishing = facts.class === 'signoff' || facts.class === 'blocking-repair' || ['evidence','integration','review','lead-resume'].includes(facts.role) || facts.underway === true;
+  const costClass = facts.class ?? 'other-ready';
   const budget = share?.localBudget ?? pool.localBudget;
   if (budget) {
     const window = budget.windowMinutes * 60000, log = starts(pool, at, window);
@@ -59,12 +61,17 @@ export function poolAdmission(pool, request, { now, policy = {}, occupied = 0, s
     if (log.length + usage >= cap) return deny('local_budget', { basis: 'local-estimate', nextEligibleAt: usage ? null : log.length ? iso(ms(log[0]) + window) : null });
   }
   let balance = balanceStatus(pool, now, policy.balanceTolerance ?? 0);
-  const costs = [policy.costEstimate?.[request.class], ...(pool.settledCosts?.[request.class] ?? []).slice().sort((a,b) => a-b).slice(Math.max(0, Math.ceil((pool.settledCosts?.[request.class]?.length ?? 0) * .9) - 1), Math.ceil((pool.settledCosts?.[request.class]?.length ?? 0) * .9))].filter(Number.isFinite);
+  const samples = pool.settledCosts?.[costClass] ?? [];
+  const configured = [policy.costEstimate?.[costClass], ...samples].filter(value => value !== undefined);
+  if (![...configured, plannedCost].every(value => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER)) throw new TypeError('Invalid cost estimate');
+  const sorted = samples.slice().sort((a,b) => a-b);
+  const costs = [policy.costEstimate?.[costClass], ...(sorted.length ? [sorted[Math.ceil(sorted.length * .9) - 1]] : [])].filter(value => value !== undefined);
   const estimatedCost = costs.length ? Math.max(...costs) : null;
   if (estimatedCost === null && balance.status === 'known') balance = { status: 'missing' };
   if (balance.status === 'known') {
     const reserve = balance.total * (policy.finishReservePercent ?? 20) / 100;
-    if (estimatedCost > balance.value || (!finishing && (balance.value <= reserve || estimatedCost > balance.value - reserve))) return deny('finish_reserve', { balance, estimatedCost });
+    const remaining = balance.value - plannedCost;
+    if (estimatedCost > remaining || (!finishing && (remaining <= reserve || estimatedCost > remaining - reserve))) return deny('finish_reserve', { balance, estimatedCost });
   }
   const ceiling = Math.min(pool.maxAgents ?? Infinity, share?.maxAgents ?? Infinity, status === 'ramping' ? pool.rampLimit : Infinity, balance.status !== 'known' && !budget ? 1 : Infinity);
   if (occupied >= ceiling) return deny('pool_cap', { ceiling, balance });

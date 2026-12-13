@@ -44,6 +44,15 @@ export function proveSeatIndependence(seats, declarations = [], options = {}) {
   });
   const verified = records.filter(x => x.reliable);
   let violation = seats.some(x => x.unauthorized || x.quarantined);
+  const executionKeys = ['agentId', 'executionId', 'sessionId'];
+  const completeExecution = options.executionReceiptsVerified === true && known(options.authorAgentId) &&
+    seats.every(seat => executionKeys.every(key => known(seat[key])) && !!seat.isolationEvidence);
+  for (const key of ['seat', ...executionKeys]) {
+    const values = seats.map(seat => key === 'seat' ? seat.seat ?? seat.name : seat[key]).filter(known);
+    if (new Set(values).size !== values.length) violation = true;
+  }
+  if (known(options.authorAgentId) && seats.some(seat => seat.agentId === options.authorAgentId)) violation = true;
+  if (options.currentExecution && !seats.some(seat => seat.agentId === options.currentExecution.agentId && seat.executionId === options.currentExecution.executionId)) violation = true;
   if (verified.length > 1) violation ||= !independentModels(verified.map(x => effectiveReceipt({ name: x.seat, agentId: x.seat }, x.identity, options.allowOperatorBinding === true)));
   if (verified.length === records.length && records.length) {
     violation ||= !independentModels(verified.map(x => effectiveReceipt({ name: x.seat, agentId: x.seat }, x.identity, options.allowOperatorBinding === true)));
@@ -53,7 +62,7 @@ export function proveSeatIndependence(seats, declarations = [], options = {}) {
       for (const rule of rules) checkSeatConstraints(assignments, rule);
     } catch { violation = true; }
   }
-  const status = violation ? 'violated' : !rules.length || !records.length || verified.length !== records.length ? 'unproven' : 'proven';
+  const status = violation ? 'violated' : !completeExecution || !rules.length || !records.length || verified.length !== records.length ? 'unproven' : 'proven';
   return { status, seats: records.map(({ identity, reliable, ...r }) => r), team: { distinctVendor: new Set(verified.map(x => x.identity.provider)).size === verified.length, distinctFamilyOrVersion: !violation, checkedWith: 'executed' }, canPromote: status === 'proven' };
 }
 export const proveTeamIndependence = proveSeatIndependence;

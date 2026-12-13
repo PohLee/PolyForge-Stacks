@@ -109,9 +109,15 @@ export function proveSeatIndependence(state, group, capabilities = {}, declarati
       ? capabilities.executedModelReceipt === true
       : executed?.source === 'operator-binding' && capabilities.acceptOperatorBinding === true;
     return { seat: seat?.name ?? (typeof node === 'string' ? node : node.seat?.name),
+      agentId: state.assignments?.[id]?.actor, executionId: state.assignments?.[id]?.executionId,
+      sessionId: state.assignments?.[id]?.session, isolationEvidence: state.assignments?.[id]?.isolationEvidence,
       executed: permitted ? executed : { state: 'unknown', reasons: ['identity_missing'] } };
   });
   if (!seats.length) return { status: 'unproven', seats: [], team: { checkedWith: 'executed' }, canPromote: false };
-  const proof = proveTeamIndependence(seats, declarations, { allowOperatorBinding: capabilities.acceptOperatorBinding === true });
+  const proof = proveTeamIndependence(seats, declarations, {
+    allowOperatorBinding: capabilities.acceptOperatorBinding === true,
+    executionReceiptsVerified: capabilities.executedModelReceipt === true || capabilities.acceptOperatorBinding === true,
+    authorAgentId: capabilities.authorAgentId,
+  });
   return isolated || proof.status !== 'proven' ? proof : { ...proof, status: 'unproven', canPromote: false }; 
 }

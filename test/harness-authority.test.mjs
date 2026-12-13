@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pack } from '../shared/adlc/index.mjs';
@@ -46,6 +46,18 @@ const gate = (extra = {}) => ({
 const ownerRule = { type: 'approve', mode: 'manual', allowedKinds: ['human'], allowedRoles: ['human-owner'], requiresHuman: true };
 const agentRule = { type: 'approve', mode: 'manual', allowedKinds: ['agent'], allowedRoles: ['cto-caio'], requiresHuman: false };
 const g4Claims = { method: 'harness', claims: { currentContracts: true, reviewIndependence: true } };
+
+test('owner confirmation recognizes a Windows junction for the same physical project', { skip: process.platform !== 'win32' }, t => {
+  const run = personalRun(t, { graph: gate(), decisionRules: [ownerRule] });
+  run.begin();
+  const proposal = { nodeId: 'g4', actor: 'local-owner', session: 'owner-chat', outcome: 'accept', rationale: 'Owner accepts the exact candidate', evidence: [], attestation: g4Claims };
+  const pending = decide(run.opts, proposal);
+  assert.equal(pending.status, 'awaiting-confirmation');
+  const alias = path.join(run.dir, 'alias');
+  symlinkSync(run.project, alias, 'junction');
+  const code = pending.confirm.split(' ').at(-1);
+  assert.ok(readPendingConfirmation(alias, code));
+});
 
 test('the local owner reviews a CTO prioritization without a trust file', t => {
   const source = pack.graphs.find(g => g.id === 'architecture-improvement' && g.version === '0.1.0')

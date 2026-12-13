@@ -48,6 +48,8 @@ export function validate(packs, map = mapping) {
     for (const g of p.graphs) {
       const where = p.id + '/' + key(g);
       fields(g, 'id version start inputContracts description nodes edges compatibility deliveryContract hostAdmission requiredRunInputs evidenceInputSource workflowContract visualCandidatePolicy', where);
+      const parentPins = historicalWorkflowDependencies.filter(pin => pin.parentPackId === p.id && pin.parentGraphId === g.id && pin.parentGraphVersion === g.version);
+      requireThat(parentPins.every(pin => pin.parentGraphDigest === 'sha256:' + hash(g)), 'Unresolved child ' + where);
       const w = workflows[g.id];
       requireThat(w.skills.length, 'Missing methods ' + where);
       w.skills.forEach(skill);
@@ -75,7 +77,8 @@ export function validate(packs, map = mapping) {
             pin.parentGraphDigest === 'sha256:' + hash(g) && pin.nodeId === n.id &&
             pin.packId === child.packId && pin.packVersion === child.packVersion &&
             pin.graphId === child.graphId && pin.graphVersion === child.graphVersion);
-          requireThat(local || historical, 'Unresolved child ' + where);
+          const pinned = parentPins.some(pin => pin.nodeId === n.id);
+          requireThat(pinned ? historical : local, 'Unresolved child ' + where);
         }
         if (n.id === 'g1') {
           const hold = g.edges.find(e => e.from === n.id && e.when === 'hold');

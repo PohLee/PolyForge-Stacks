@@ -101,7 +101,7 @@ export function analyzeImpact({ change, map, evidence }) {
 }
 export function selectReviewMode({ change, history, impact, replaced = false }) {
   if (replaced) return { mode: 'replacement', reasons: ['seat_replaced'] };
-  if (change?.localOnly === true && change.membersUnchanged === true && change.baseUnchanged === true && history?.allArchived === true && Array.isArray(impact) && impact.every(i => ['reuse', 'rerun', 're-review-differential'].includes(i.decision))) return { mode: 'differential', reasons: ['local_repair'] };
+  if (change?.localOnly === true && change.complete === true && change.waveUnchanged === true && change.membersUnchanged === true && change.baseUnchanged === true && history?.allArchived === true && Array.isArray(impact) && impact.length > 0 && impact.every(i => ['reuse', 'rerun', 're-review-differential'].includes(i.decision))) return { mode: 'differential', reasons: ['local_repair'] };
   return { mode: 'blind-full', reasons: ['full_review_required'] };
 }
 export function canPromoteReview({ seats, verdicts, subject, findings, leadId, developers = [], integrators = [] }) {

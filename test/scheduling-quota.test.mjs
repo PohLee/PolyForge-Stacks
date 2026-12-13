@@ -18,11 +18,17 @@ test('F05 unknown balance permits one and known reserve protects finishing', () 
   p.observations=[{source:'provider',unit:'tokens',value:20,total:100,observedAt:now,ttlMs:10000}];
   const policy={finishReservePercent:20,costEstimate:{'other-ready':1,signoff:1}};
   assert.equal(poolAdmission(p,{role:'development',class:'other-ready'},{now,policy}).allowed,false);
-  assert.equal(poolAdmission(p,{role:'review',class:'signoff'},{now,policy}).allowed,true);
+  assert.equal(poolAdmission(p,{requestId:'r',role:'review',class:'signoff'},{now,policy,verifiedEligibility:{trusted:true,requestId:'r',role:'review',class:'signoff'}}).allowed,true);
 });
 test('F13 local budget retains starts and suspends on gaps', () => {
   const p={maxAgents:3,localBudget:{windowMinutes:300,maxStarts:8,finishReserveStarts:2},startLog:Array.from({length:6},()=>now)};
   assert.equal(poolAdmission(p,{role:'development'},{now}).cause,'local_budget');
-  assert.equal(poolAdmission(p,{role:'review'},{now}).allowed,true);
-  p.historyGap={from:now}; assert.equal(poolAdmission(p,{role:'review'},{now}).cause,'history_gap');
+  assert.equal(poolAdmission(p,{requestId:'r',role:'review'},{now,verifiedEligibility:{trusted:true,requestId:'r',role:'review'}}).allowed,true);
+  p.historyGap={from:now}; assert.equal(poolAdmission(p,{requestId:'r',role:'review'},{now,verifiedEligibility:{trusted:true,requestId:'r',role:'review'}}).cause,'history_gap');
+});
+
+test('invalid estimates never create spendable balance', () => {
+  const p = { observations: [{ source: 'provider', unit: 'tokens', value: 70, total: 100, observedAt: now, ttlMs: 10000 }] };
+  for (const cost of [-1, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, null, '1']) assert.throws(() => poolAdmission(p, {}, { now, policy: { costEstimate: { 'other-ready': cost } } }), /Invalid cost/);
+  assert.throws(() => poolAdmission({ ...p, settledCosts: { 'other-ready': [1, -1] } }, {}, { now }), /Invalid cost/);
 });

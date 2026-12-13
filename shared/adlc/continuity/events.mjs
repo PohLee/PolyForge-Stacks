@@ -8,7 +8,7 @@ export const eventDigest = event => {
 };
 export function createEvent({ binding, events, eventId, type, epoch, at, actor, body }) {
   const row = { schema: EVENT_SCHEMA, seq: events.length + 1, eventId, type, deliveryId: binding.deliveryId,
-    epoch, at, actor, body, prev: events.at(-1)?.digest ?? genesisDigest(binding) };
+    epoch, at: new Date(at).toISOString(), actor, body, prev: events.at(-1)?.digest ?? genesisDigest(binding) };
   if (!eventId || !type || !at || !actor || !body || !Number.isSafeInteger(epoch) || epoch < 1) throw new Error('Invalid continuity event');
   return { ...row, digest: eventDigest(row) };
 }

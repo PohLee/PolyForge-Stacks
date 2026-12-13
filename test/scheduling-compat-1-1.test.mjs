@@ -16,7 +16,7 @@ test('matrix starts charge only the independent matrix counter once', () => {
 
 test('browser jobs share one slot per pool without consuming agent capacity', () => {
   const requests = ['a', 'b', 'c'].map((id, i) => ({ requestId: id, projectId: 'p', kind: 'matrix', pool: i === 2 ? 'q' : 'p', resources: [{ kind: 'browserJob', mode: 'shared' }] }));
-  const result = planDispatch({ policy: { maxAgentsPerProject: 1 }, writerLease: true, legacyDispatchers: 'drained', ledger: [{ state: 'running', projectId: 'p', deliveryKey: 'd', pool: 'p' }], eligibility: Object.fromEntries(requests.map(r => [r.requestId, { trusted: true, dependenciesSatisfied: true, baselineReport: { status: 'accept' }, seatResolvable: true }])), requests });
+  const result = planDispatch({ now: '2026-01-01T00:00:00Z', policy: { maxAgentsPerProject: 1 }, writerLease: true, legacyDispatchers: 'drained', ledger: [{ state: 'running', projectId: 'p', deliveryKey: 'd', pool: 'p' }], eligibility: Object.fromEntries(requests.map(r => [r.requestId, { trusted: true, dependenciesSatisfied: true, baselineReport: { status: 'accept' }, seatResolvable: true }])), requests });
   assert.deepEqual(result.dispatched.map(item => item.requestId), ['a', 'c']);
   assert.equal(result.waits[0].cause, 'resource_unavailable');
 });

@@ -89,6 +89,14 @@ export function compareBaseline({ baseline, proposal, mappings = [] } = {}) {
   try { before = extractObligations(baseline); after = extractObligations(proposal); }
   catch (error) { findings.push({ verdict: 'unprovable', reason: error.message }); }
   if (before && after) {
+    const plan = proposal.plan;
+    const candidateTickets = (plan.tickets ?? []).filter(ticket => ticket.review?.scope === 'candidate');
+    const grouped = candidateTickets.length > 1 || (Array.isArray(plan.candidateReview?.grouped) && plan.candidateReview.grouped.length > 1);
+    if (grouped) {
+      const review = plan.candidateReview;
+      if (!review || review.independent !== true || review.blind !== true || review.seats !== 3 || review.exactSha !== true || review.binding?.kind !== 'internal')
+        findings.push({ verdict: review ? 'weaker' : 'missing', reason: 'grouped_candidate_review_required' });
+    }
     const target = new Map(after.map(item => [item.id, item]));
     const mapped = new Map(mappings.map(item => [item.baseline, item]));
     if (mapped.size !== mappings.length || new Set(mappings.map(item => item.target)).size !== mappings.length) findings.push({ verdict: 'unprovable', reason: 'non_injective_mapping' });

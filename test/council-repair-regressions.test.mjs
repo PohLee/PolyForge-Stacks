@@ -19,7 +19,7 @@ test('baseline rejects reused subjects and changed entry point', () => {
 });
 test('admission requires proofs and counts unknown pools', () => {
   const r = {requestId:'r',ticketId:'t',projectId:'p',deliveryKey:'d',role:'development',pool:'x',dependenciesSatisfied:true,baselineReport:{status:'accept'},seatResolvable:true};
-  const snapshot = {policy:{},writerLease:true,legacyDispatchers:'drained',ledger:[],requests:[r],pools:[],eligibility:{r:{trusted:true,dependenciesSatisfied:true,baselineReport:{status:'accept'},seatResolvable:true}}};
+  const snapshot = {now:'2026-01-01T00:00:00Z',policy:{},writerLease:true,legacyDispatchers:'drained',ledger:[],requests:[r],pools:[],eligibility:{r:{trusted:true,dependenciesSatisfied:true,baselineReport:{status:'accept'},seatResolvable:true}}};
   assert.equal(planDispatch(snapshot).dispatched.length,1);
   assert.equal(planDispatch({...snapshot,writerLease:undefined}).dispatched.length,0);
   assert.equal(planDispatch({...snapshot,eligibility:{r:{...snapshot.eligibility.r,baselineReport:undefined}}}).dispatched.length,0);
@@ -49,9 +49,14 @@ test('improvement requires comparable quality and at least 15 percent median ben
   assert.equal(claimsImprovement(a,{...a,allocatedMedian:90}),'not-established'); assert.equal(claimsImprovement(a,{...a,allocatedMedian:85}),'established');
 });
 test('independence validates complete named executed team', () => {
-  const seats = ['a','b','c'].map((seat,i)=>({seat,executed:{state:'verified',ref:`m${i}`,provider:`p${i}`,family:`f${i}`,version:'1'}}));
+  const seats = ['a','b','c'].map((seat,i)=>({seat,agentId:seat,executionId:`e${i}`,sessionId:`s${i}`,isolationEvidence:'host receipt',executed:{state:'verified',ref:`m${i}`,provider:`p${i}`,family:`f${i}`,version:'1'}}));
   const rules = [{name:'a',minSeats:3,judgeVendorNotIn:['b']}];
-  assert.equal(proveTeamIndependence(seats,rules).status,'proven');
+  const trusted = {executionReceiptsVerified:true,authorAgentId:'author',currentExecution:{agentId:'a',executionId:'e0'}};
+  assert.equal(proveTeamIndependence(seats,rules,trusted).status,'proven');
+  assert.notEqual(proveTeamIndependence(seats,rules).status,'proven');
+  assert.notEqual(proveTeamIndependence(seats.map(s=>({...s,agentId:'same',executionId:'same',sessionId:'same'})),rules,trusted).status,'proven');
+  assert.notEqual(proveTeamIndependence(seats,rules,{...trusted,currentExecution:{agentId:'outsider',executionId:'elsewhere'}}).status,'proven');
+  assert.notEqual(proveTeamIndependence(seats,rules,{...trusted,authorAgentId:'a'}).status,'proven');
   assert.notEqual(proveTeamIndependence(seats.slice(0,2),rules).status,'proven');
   assert.notEqual(proveTeamIndependence(seats,[{name:'missing',minSeats:3}]).status,'proven');
   assert.notEqual(proveTeamIndependence(seats,[]).status,'proven');

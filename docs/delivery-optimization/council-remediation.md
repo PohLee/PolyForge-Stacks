@@ -40,7 +40,29 @@ The required 65 scenarios on each host have not all been observed in live host
 runs. Empty fixture lists and in-memory reference comparisons are not evidence of
 that release condition. Keep those gaps visible in both PR descriptions.
 
-## Local validation
+## Second independent review and follow-up
+
+The second Astra review requested changes (6/10). It reproduced clean-CI
+configuration failures, historical dependency bypass, incomplete grouped review
+and execution-isolation proofs, quota batch oversubscription, nonterminal
+never-started proof, incomplete replay and inconsistent restricted projections.
+Passing the earlier focused suites did not establish that those boundaries were
+correct. Sonnet and Haiku did not produce a second-round verdict because their
+shared provider quota was exhausted; a failed invocation is not an approval.
+
+The follow-up adds adversarial checks for those exact cases. PostgreSQL tests
+use the same configured driver and URL as the existing CI helper, including
+timestamp round-trip and stale-revision quarantine checks. Windows owner
+confirmation compares the physical project when a junction or short path names
+the same directory. It still rejects unrelated projects.
+
+Unsupported authoritative continuity events are rejected instead of silently
+advancing the verified head. Recovery from a blocked job requires a trusted
+receipt verifier; stores without one cannot resume that transition. This is a
+visible operational limitation, not complete recovery support. The documented
+event catalog still requires full host integration and live trace coverage.
+
+## Validation scope
 
 Focused tests include adversarial regressions at actual shared-kernel and host
 boundaries, independent package import, and PostgreSQL migrations, ownership

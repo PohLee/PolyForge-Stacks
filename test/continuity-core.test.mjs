@@ -70,3 +70,10 @@ test('conflicting durable cost and unknown job references are rejected',()=>{
   const orphan=makeEvent([],{type:'job.running',body:{operationId:'missing'}});
   assert.throws(()=>foldDelivery([orphan],binding),/unknown_job/);
 });
+
+test('supported projections are deep copies and unsupported events fail closed', () => {
+ const a=makeEvent([],{type:'archive.receipt',body:{archiveId:'a',files:[{path:'x'}]}}), q=makeEvent([a],{eventId:'q',type:'ask.registered',body:{askId:'q',criteriaRefs:['c']}});
+ const state=foldDelivery([a,q],binding); assert.equal(state.archives.a.files[0].path,'x'); assert.deepEqual(state.asks.q.criteriaRefs,['c']); a.body.files[0].path='changed'; assert.equal(state.archives.a.files[0].path,'x');
+ assert.throws(()=>foldDelivery([makeEvent([],{type:'unsupported.event',body:{}})],binding),/unsupported_continuity_event/);
+});
+test('timestamps are normalized before hashing',()=>assert.equal(makeEvent([]).at,'2026-01-01T00:00:00.000Z'));

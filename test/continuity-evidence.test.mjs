@@ -32,7 +32,8 @@ test('R07 missing generated consumer and unrelated drift block', () => {
   assert.equal(verifyGenerated(state, { schema: { digest: 'x', secondDigest: 'x', expectedDigest: 'x', unaffected: true, baseDigest: 'y' } }).status, 'drift');
 });
 test('R10 review modes, current verdicts and independent closure', () => {
-  assert.equal(selectReviewMode({ change: { localOnly: true, membersUnchanged: true, baseUnchanged: true }, history: { allArchived: true }, impact: [] }).mode, 'differential');
+  assert.equal(selectReviewMode({ change: { localOnly: true, membersUnchanged: true, baseUnchanged: true, waveUnchanged: false, complete: true }, history: { allArchived: true }, impact: [] }).mode, 'blind-full');
+  assert.equal(selectReviewMode({ change: { localOnly: true, membersUnchanged: true, baseUnchanged: true, waveUnchanged: true, complete: true }, history: { allArchived: true }, impact: [{ decision: 'reuse' }] }).mode, 'differential');
   const seats = ['a', 'b', 'c'].map(id => ({ id, mode: id === 'a' ? 'replacement' : 'differential', bindingDigest: id }));
   const verdicts = seats.map(s => ({ seat: s.id, mode: s.mode, bindingDigest: s.bindingDigest, verdict: 'pass', subject: s2 }));
   const input = { seats, verdicts, subject: s2, findings: [{ status: 'closed', closureCheckedBy: 'lead' }], leadId: 'lead' };

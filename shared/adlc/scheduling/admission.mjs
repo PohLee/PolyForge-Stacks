@@ -18,6 +18,7 @@ export function nextAction(waits = [], blocks = [], reservations = []) {
   return { code, owner: item.owner, reason: item.cause };
 }
 export function planDispatch(snapshot) {
+  if ((typeof snapshot.now !== 'string' && typeof snapshot.now !== 'number') || !Number.isFinite(typeof snapshot.now === 'number' ? snapshot.now : Date.parse(snapshot.now))) throw new TypeError('Valid time required');
   const policy = normalizePolicy(snapshot.policy), active = (snapshot.ledger ?? []).filter(occupies).map(entry => ({ ...entry, scopes: entry.scopes ?? entry.holds ?? scopesFor(entry) }));
   const pools = snapshot.pools ?? [], waits = [], blocks = [], reservations = [], dispatched = [], ready = []; let bindingLimit = null;
   const requests = [...(snapshot.requests ?? [])].sort(compare);
@@ -48,10 +49,15 @@ export function planDispatch(snapshot) {
     if (r.kind !== 'matrix' && snapshot.capabilities?.sharedCounters === false && share) limits.push([`pool:${r.pool}`, 'maxAgents', share.maxAgents, 'pool_cap', 'share']);
     if (r.kind !== 'matrix' && snapshot.organizationLimit != null) limits.unshift(['company', 'maxAgents', snapshot.organizationLimit, 'project_cap', 'organization']);
     for (const [scope,key,value,cause,source] of limits) if (!Number.isSafeInteger(value) || count(scope) >= value) return { failure: fail(r, cause), binding: {scope,key,value,source} };
-    if (pool && snapshot.now && r.kind !== 'matrix') {
+    let estimatedCost = null;
+    if (r.pool && r.kind !== 'matrix') {
       const plannedStarts = working.filter(e => e.plannedPool === r.pool).map(() => snapshot.now);
-      const quota = poolAdmission({ ...pool, startLog: [...(pool.startLog ?? []), ...plannedStarts] }, r, { now: snapshot.now, policy, hostUnderway: active.some(e => e.ticketId === r.ticketId && e.deliveryKey === r.deliveryKey && e.state === 'running'), occupied: count(`pool:${r.pool}`), share });
+      const proof = snapshot.eligibility?.[r.requestId];
+      const verifiedEligibility = proof?.trusted === true ? { ...proof, requestId: r.requestId } : undefined;
+      const plannedCost = working.filter(e => e.plannedPool === r.pool).reduce((sum, e) => sum + (e.plannedCost ?? 0), 0);
+      const quota = poolAdmission({ ...pool, startLog: [...(pool?.startLog ?? []), ...plannedStarts] }, r, { now: snapshot.now, policy, occupied: count(`pool:${r.pool}`), share, verifiedEligibility, plannedCost });
       if (!quota.allowed) return { failure: { ...fail(r, quota.cause, 'quota-wait'), nextEligibleAt: quota.nextEligibleAt ?? null } };
+      estimatedCost = quota.estimatedCost;
     }
     if (r.role === 'development' && r.class === 'other-ready' && requests.some(other => other.requestId !== r.requestId && other.class === 'signoff' && other.awaitingFinalReview === true && !dispatched.some(item => item.requestId === other.requestId) && !eligibility(other) && scopesFor({ ...other, pool: other.pool ?? other.pools?.[0] }).some(scope => limits.some(([key,,value]) => key === scope && count(scope) === value - 1)))) return { failure: fail(r, 'reviewer_cap') };
     for (const resource of r.resources ?? []) {
@@ -59,7 +65,7 @@ export function planDispatch(snapshot) {
       const cap = resource.kind === 'databaseJob' ? Math.min(policy.maxDatabaseJobs, policy.legacy.testDatabases) : resource.kind === 'fullSuite' ? policy.maxFullSuites : resource.kind === 'browserJob' ? (pool?.maxBrowserJobs ?? policy.maxBrowserJobs ?? 1) : Infinity;
       if (holders.length && (resource.mode === 'exclusive' || holders.some(e => e.resources.some(x => x.kind === resource.kind && x.mode === 'exclusive'))) || holders.length >= cap) return { failure: fail(r, resource.mode === 'exclusive' ? 'resource_exclusive' : 'resource_unavailable') };
     }
-    return { request: r, scopes };
+    return { request: r, scopes, estimatedCost };
   };
   const consumed = new Set();
   for (const request of requests) {
@@ -68,9 +74,9 @@ export function planDispatch(snapshot) {
     const eligible = group.map(eligibility); if (eligible.some(Boolean)) { group.forEach((r,i) => { const failure = eligible[i] ?? fail(r,'coupled_incomplete','blocked'); (failure.state === 'blocked' ? blocks : waits).push(failure); }); continue; }
     group.forEach(r => ready.push({ id: r.ticketId ?? r.requestId, class: r.class, readyAt: r.readyAt }));
     const working = [...active], planned = []; let failure;
-    for (const r of group) { const attempt = tryOne(r, working); if (attempt.failure) { failure = attempt; break; } planned.push(attempt); working.push({ scopes: attempt.scopes, resources: r.resources ?? [], plannedPool: attempt.request.pool }); }
+    for (const r of group) { const attempt = tryOne(r, working); if (attempt.failure) { failure = attempt; break; } planned.push(attempt); working.push({ scopes: attempt.scopes, resources: r.resources ?? [], plannedPool: attempt.request.pool, plannedCost: attempt.estimatedCost }); }
     if (failure) { bindingLimit ??= failure.binding ?? null; group.forEach(r => waits.push({ ...failure.failure, id: r.ticketId ?? r.requestId, requestId: r.requestId })); continue; }
-    for (const {request:r,scopes} of planned) { const entry = { entryId: r.requestId, state: 'reserved', holds: scopes, scopes, resources: r.resources ?? [], ...(r.kind === 'matrix' ? { pool: r.pool } : {}) }; active.push({ ...entry, plannedPool: r.pool }); reservations.push(entry); dispatched.push({ requestId: r.requestId, ticketId: r.ticketId ?? null, role: r.role, pool: r.pool ?? null, scopes, resources: r.resources ?? [] }); }
+    for (const {request:r,scopes,estimatedCost} of planned) { const entry = { entryId: r.requestId, state: 'reserved', holds: scopes, scopes, resources: r.resources ?? [], ...(r.kind === 'matrix' ? { pool: r.pool } : {}) }; active.push({ ...entry, plannedPool: r.pool, plannedCost: estimatedCost }); reservations.push(entry); dispatched.push({ requestId: r.requestId, ticketId: r.ticketId ?? null, role: r.role, pool: r.pool ?? null, scopes, resources: r.resources ?? [] }); }
   }
   return { schema: 'polyforge.scheduling-decision/1', policyRevision: policy.revision, bindingLimit, ready, dispatched, waits, blocks, reservations, nextAction: nextAction(waits, blocks, reservations) };
 }

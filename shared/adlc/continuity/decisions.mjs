@@ -64,9 +64,11 @@ export function buildExport(rows, { deliveryId, scope, decisionChainDigest, gene
   if (scope.audience === 'blind') fail('access_required');
   if (typeof canView !== 'function') fail('access_required');
   if (scope.kind === 'owner' && scope.audience !== 'owner') fail('access_required');
-  rows = rows.filter(row => DECISION_COLUMNS.every(key => canView(scope.audience, row, key) === true));
-  const encoded = encodeDecisionsTsv(rows);
-  return { ...encoded, sidecar: { schema: 'polyforge.decisions-sync/1', deliveryId, scope, lastSeq: rows.reduce((n,r) => Math.max(n, Number(r.seq)), 0), decisionChainDigest, rowCount: rows.length, fileDigest: encoded.digest, generatedAt, status: 'in_sync' } };
+  rows.forEach(validateDecisionRow);
+  rows = filterRows(rows, scope.audience, canView);
+  const bytes = `${DECISION_COLUMNS.join('\t')}\n${rows.map(row => DECISION_COLUMNS.map(k => escapeCell(row[k])).join('\t')).join('\n')}${rows.length ? '\n' : ''}`;
+  const encoded = { bytes, digest: sha256(bytes) };
+  return { ...encoded, sidecar: { schema: 'polyforge.decisions-sync/1', deliveryId, scope, lastSeq: rows.reduce((n,r) => Math.max(n, Number.isSafeInteger(Number(r.seq)) ? Number(r.seq) : 0), 0), decisionChainDigest: scope.kind === 'owner' ? decisionChainDigest : null, rowCount: rows.length, fileDigest: encoded.digest, generatedAt, status: 'in_sync' } };
 }
 export function verifyExport(bytes, sidecar, regenerated) {
   return !!bytes && !!sidecar && sidecar.status === 'in_sync' && sha256(bytes) === sidecar.fileDigest && regenerated.digest === sidecar.fileDigest && JSON.stringify(sidecar) === JSON.stringify(regenerated.sidecar) ? { status: 'in_sync' } : { status: 'out_of_sync', reason: 'export_mismatch' };
@@ -74,5 +76,5 @@ export function verifyExport(bytes, sidecar, regenerated) {
 export function filterRows(rows, audience, canView) {
   if (audience === 'blind') return [];
   if (typeof canView !== 'function') fail('access_required');
-  return rows.map(row => Object.fromEntries(Object.entries(row).map(([key,value]) => [key, canView(audience, row, key) ? value : 'redacted'])));
+  return rows.map(row => { let visible = false; const cells = Object.entries(row).map(([key,value]) => { const allowed = canView(audience, row, key) === true; visible ||= allowed; return [key, allowed ? value : 'redacted']; }); return visible ? Object.fromEntries(cells) : null; }).filter(Boolean);
 }

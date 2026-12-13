@@ -30,6 +30,7 @@ test('the published dependency is pinned to its baseline release and graph bytes
 test('unrecognized historical children and altered published parent graphs are rejected', () => {
   for (const mutate of [
     n => { n.workflow.packVersion = '1.0.3'; },
+    n => { n.workflow.packVersion = '1.1.0'; },
     n => { n.workflow.graphVersion = '1.0.2'; },
     n => { n.inputMapping.system_id.path = ['other']; }
   ]) {

@@ -1,7 +1,7 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { DECISION_COLUMNS, encodeDecisionsTsv, buildExport, verifyExport, resolveAuthority } from '../shared/adlc/continuity/decisions.mjs';
+import { DECISION_COLUMNS, encodeDecisionsTsv, buildExport, verifyExport, resolveAuthority, filterRows } from '../shared/adlc/continuity/decisions.mjs';
 test('example TSV is encoded with the specified 21 columns', () => {
   const example=readFileSync(new URL('../docs/delivery-optimization/examples/decisions.tsv',import.meta.url),'utf8').replaceAll('\r\n','\n');
   const [header,...lines]=example.trimEnd().split('\n'); assert.deepEqual(header.split('\t'),DECISION_COLUMNS);
@@ -16,4 +16,11 @@ test('example TSV is encoded with the specified 21 columns', () => {
 test('cells escape control characters and spreadsheet formulas', () => {
   const row={schemaVersion:1,seq:1,eventId:'E',decisionId:'D',atUtc:'2026-01-01T00:00:00Z',projectId:'p',deliveryId:'d',actorRef:'a',role:'agent',modelRef:'unknown',action:'check-order',status:'proposed',choice:'  =1+1',reason:'a\tb\nc',alternative:''};
   const text=encodeDecisionsTsv([row]).bytes; assert.match(text,/'  =1\+1/); assert.ok(text.includes('a\\tb\\nc'));
+});
+
+test('access projection denies async callbacks and redacts individual cells',()=>{
+ const row={schemaVersion:1,seq:1,eventId:'E',decisionId:'D',atUtc:'2026-01-01T00:00:00Z',projectId:'p',deliveryId:'d',actorRef:'a',role:'agent',action:'scope',status:'proposed',reason:'secret'};
+ assert.deepEqual(filterRows([row],'reviewer',async()=>false),[]);
+ const out=buildExport([row],{deliveryId:'d',scope:{kind:'filtered',audience:'reviewer',filterDigest:'x'},decisionChainDigest:'d',generatedAt:'now',canView:(_a,_r,key)=>key!=='reason'});
+ assert.equal(out.sidecar.rowCount,1); assert.ok(!out.bytes.includes('secret')); assert.ok(out.bytes.includes('redacted'));
 });

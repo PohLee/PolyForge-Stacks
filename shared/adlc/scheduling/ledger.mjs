@@ -1,5 +1,5 @@
 ﻿import { canonical } from './canonical.mjs';
-export const OCCUPYING_STATES = Object.freeze(['reserved','sent','starting','running','cancel-pending','unknown','settled-abandoned']);
+export const OCCUPYING_STATES = Object.freeze(['reserved','sent','starting','running','cancel-pending','unknown','settled-abandoned','never-started-proved']);
 export const occupies = entry => OCCUPYING_STATES.includes(entry.state);
 export function importLegacyOccupancy(entries, legacyDispatchers) {
   if (legacyDispatchers !== 'drained' && !(Number.isSafeInteger(legacyDispatchers?.isolated?.maxAgents) && legacyDispatchers.isolated.maxAgents > 0)) return { entries: [], reason: 'legacy_snapshot_insufficient' };
@@ -29,10 +29,10 @@ export function reduce(state = {}, event) {
   else if (event.type === 'entry.released') {
     if (!entry) throw new TypeError('Unknown entry');
     if (entry.state === 'released') { if (entry.releaseCause !== event.cause) audit.push({ type: 'duplicate_release_rejected', entryId: entry.entryId }); }
-    else { const valid = event.cause === 'exit_confirmed' && entry.state === 'exited' || event.cause === 'never_started_proved' && entry.neverStartedProved || event.cause === 'termination_proof' && entry.state === 'settled-abandoned' && entry.terminationProof; if (!valid) throw new TypeError('Release proof required'); entry.state = 'released'; entry.releasedAt = event.at; entry.releaseCause = event.cause; entry.releaseCount = 1; }
+    else { const valid = event.cause === 'exit_confirmed' && entry.state === 'exited' || event.cause === 'never_started_proved' && entry.state === 'never-started-proved' && entry.neverStartedProved || event.cause === 'termination_proof' && entry.state === 'settled-abandoned' && entry.terminationProof; if (!valid) throw new TypeError('Release proof required'); entry.state = 'released'; entry.releasedAt = event.at; entry.releaseCause = event.cause; entry.releaseCount = 1; }
   } else if (transitions[event.type]) {
     if (!entry || !transitions[event.type].includes(entry.state)) throw new TypeError('Invalid entry transition');
-    if (event.type === 'entry.never_started_proved') { if (!event.proof) throw new TypeError('Proof required'); entry.neverStartedProved = true; }
+    if (event.type === 'entry.never_started_proved') { if (!event.proof) throw new TypeError('Proof required'); entry.neverStartedProved = true; entry.state = 'never-started-proved'; }
     else entry.state = ({ 'entry.sent': 'sent', 'entry.started': 'running', 'entry.exit_confirmed': 'exited', 'entry.cancel_requested': 'cancel-pending', 'entry.unknown': 'unknown' })[event.type];
   } else throw new TypeError(`Unsupported event: ${event.type}`);
   return { state: next, effects, audit };

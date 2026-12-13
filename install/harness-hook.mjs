@@ -141,6 +141,13 @@ function context() {
 const harness = process.argv[2];
 
 // This module also runs as a standalone project hook. Keep its dependencies built in.
+function sameConfirmationProject(requested, recorded) {
+  if (typeof requested !== 'string' || typeof recorded !== 'string') return false;
+  if (path.relative(requested, recorded) === '') return true;
+  if (process.platform !== 'win32') return false;
+  try { return path.relative(realpathSync.native(requested), realpathSync.native(recorded)) === ''; }
+  catch { return false; }
+}
 function lookupConfirmation(project, code, { listing = false, runId = process.env.POLYFORGE_RUN_ID } = {}) {
   if (!/^[0-9a-f]{20}$/.test(code)) throw new Error('Invalid confirmation code');
   const bytes = readRun(path.join(project, '.polyforge/local/confirmations', code + '.pending'));
@@ -148,7 +155,7 @@ function lookupConfirmation(project, code, { listing = false, runId = process.en
   const proposal = JSON.parse(bytes);
   const digest = createHash('sha256').update(bytes).digest('hex');
   if (digest.slice(0, 20) !== code || typeof proposal.runId !== 'string' ||
-      !runPattern.test(proposal.runId) || path.relative(project, proposal.project) !== '')
+      !runPattern.test(proposal.runId) || !sameConfirmationProject(project, proposal.project))
     throw new Error('Confirmation does not match this project or run');
   if (runId && runId !== proposal.runId) {
     if (listing) return null;

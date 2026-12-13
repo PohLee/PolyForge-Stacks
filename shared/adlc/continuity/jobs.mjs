@@ -10,18 +10,18 @@ export function jobIntent(body) {
   if (!body?.operationId || !kinds.has(body.kind) || !body.subject || !body.resources) throw new Error('invalid_job_intent');
   return { type: 'job.intent_written', body: structuredClone(body) };
 }
-export function transitionJob(job, next, proof) {
+export function transitionJob(job, next, proof, verifyReconciliationReceipt) {
   const from = order.indexOf(job.state), to = order.indexOf(next);
   const terminal = ['receipted', 'cancelled', 'conflict', 'historical', 'never_started_proved'].includes(job.state);
   const proved = next !== 'never_started_proved' || (proof?.neverStarted === true && proof.operationId === job.operationId && !!proof.receiptRef);
   const allowed = !terminal && ((from >= 0 && to === from + 1) ||
-    (['intent_written', 'reserved', 'sent', 'accepted', 'running', 'unknown', 'blocked', 'pending_reconciliation'].includes(job.state) && ['unknown', 'blocked', 'pending_reconciliation', 'conflict', 'historical'].includes(next)) ||
+    (['intent_written', 'reserved', 'sent', 'accepted', 'running', 'finished', 'verified', 'unknown', 'blocked', 'pending_reconciliation'].includes(job.state) && ['unknown', 'blocked', 'pending_reconciliation', 'conflict', 'historical'].includes(next)) ||
     (['intent_written', 'reserved', 'unknown'].includes(job.state) && next === 'cancelled') ||
     (['reserved', 'sent', 'accepted', 'unknown'].includes(job.state) && next === 'never_started_proved') ||
-    (['blocked', 'pending_reconciliation'].includes(job.state) && ['finished', 'verified'].includes(next)) ||
+    (['blocked', 'pending_reconciliation'].includes(job.state) && ['finished', 'verified'].includes(next) && order.indexOf(job.priorState) >= 0 && order.indexOf(job.priorState) >= order.indexOf(next) - 1 && proof?.operationId === job.operationId && proof?.observedState === next && !!proof.receiptRef && verifyJobReceipt(job, proof.observation) && typeof verifyReconciliationReceipt === 'function' && verifyReconciliationReceipt(proof, job, next) === true) ||
     (job.state === 'unknown' && ['accepted', 'running', 'finished'].includes(next) && proof?.operationId === job.operationId && proof?.observedState === next && !!proof.receiptRef));
   if (!allowed || !proved) throw new Error('invalid_job_transition');
-  return { ...job, state: next };
+  return { ...job, state: next, ...(['blocked', 'pending_reconciliation', 'unknown'].includes(next) && order.includes(job.state) ? { priorState: job.state } : {}) };
 }
 export function verifyJobReceipt(job, observation) {
   if (!observation || observation.exitStatus == null || canonical(job.subject) !== canonical(observation.subject)) return false;
@@ -61,17 +61,20 @@ export function recordLateResult(state, result) {
   if (job?.lateResult && (job.lateResult.resultDigest !== result.resultDigest || job.lateResult.originalAttemptId !== result.originalAttemptId || job.lateResult.usageEventId !== result.usageEventId)) return [{ type: 'job.conflict_quarantined', body: { operationId: result.operationId, reasonCode: 'result_conflict' } }];
   const key = costKey(result.originalAttemptId, result.usageEventId);
   const events = [{ type: 'job.late_result_recorded', body: { operationId: result.operationId, originalAttemptId: result.originalAttemptId, usageEventId: result.usageEventId, resultDigest: result.resultDigest } }];
+  const usage = result.hostReceipt?.usage;
+  const quota = usage && (usage.poolId != null || usage.entryRef != null || usage.units != null || usage.window != null);
+  if (quota && (!usage.poolId || !usage.entryRef || !Number.isSafeInteger(usage.units) || usage.units < 1 || !usage.window || typeof usage.window !== 'object' || !Number.isFinite(Date.parse(usage.window.start)) || !Number.isFinite(Date.parse(usage.window.end)) || Date.parse(usage.window.start) >= Date.parse(usage.window.end))) throw new Error('invalid_quota_usage');
+  const quotaIdentity = quota ? { poolId: usage.poolId, entryRef: usage.entryRef, units: usage.units, window: structuredClone(usage.window) } : null;
   if (state.costs?.[key]) {
-    const previous = state.costs[key], usage = result.hostReceipt?.usage;
-    if (usage && (previous.amount !== usage.amount || previous.unit !== usage.unit)) return [{ type: 'job.conflict_quarantined', body: { operationId: result.operationId, reasonCode: 'usage_conflict', costKey: key } }];
+    const previous = state.costs[key];
+    if (usage && (previous.amount !== usage.amount || previous.unit !== usage.unit || canonical(previous.quota ?? null) !== canonical(quotaIdentity))) return [{ type: 'job.conflict_quarantined', body: { operationId: result.operationId, reasonCode: 'usage_conflict', costKey: key } }];
     return events;
   }
-  const usage = result.hostReceipt?.usage;
   if (!usage || !Number.isFinite(usage.amount) || usage.amount < 0 || !usage.unit) {
     if (result.claimedUsage) events.push({ type: 'cost.claimed', body: { costKey: key, attemptId: result.originalAttemptId, usageEventId: result.usageEventId, ...structuredClone(result.claimedUsage), trusted: false } });
     return events;
   }
-  events.push({ type: 'cost.recorded', body: { costKey: key, attemptId: result.originalAttemptId, usageEventId: result.usageEventId, amount: usage.amount, unit: usage.unit, trusted: true } });
+  events.push({ type: 'cost.recorded', body: { costKey: key, attemptId: result.originalAttemptId, usageEventId: result.usageEventId, amount: usage.amount, unit: usage.unit, trusted: true, quota: quotaIdentity } });
   if (usage.poolId && usage.entryRef && Number.isSafeInteger(usage.units) && usage.units > 0 && usage.window != null) events.push({ type: 'pool.usage_recorded', body: { poolId: usage.poolId, entryRef: usage.entryRef, usageKey: key, units: usage.units, window: structuredClone(usage.window) } });
   return events;
 }

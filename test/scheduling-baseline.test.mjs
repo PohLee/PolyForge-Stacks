@@ -34,7 +34,7 @@ test('F27 rejects added exceptions and changed legacy counters', () => {
 });
 
 test('F27 preserves reachable gates, every obligation, unique subjects and independent grouped reviews', () => {
-  const input = { pack: { graphs: [{ id: 'g', version: '1', start: 'start', nodes: [{ id: 'start', type: 'task' }, { id: 'gate', type: 'decision', decisionType: 'approval', role: 'owner' }, { id: 'end', type: 'end' }], edges: [{ from: 'start', to: 'gate' }, { from: 'gate', to: 'end' }] }], decisionRules: [{ type: 'approval', mode: 'approve', requiresHuman: true }] }, graphId: 'g', graphVersion: '1', plan: { tickets: [{ id: 'one', review: { scope: 'ticket', beforeCandidateReview: true } }, { id: 'two', review: { scope: 'ticket', beforeCandidateReview: true } }], candidateReview: { grouped: ['one', 'two'], independent: true } } };
+  const input = { pack: { graphs: [{ id: 'g', version: '1', start: 'start', nodes: [{ id: 'start', type: 'task' }, { id: 'gate', type: 'decision', decisionType: 'approval', role: 'owner' }, { id: 'end', type: 'end' }], edges: [{ from: 'start', to: 'gate' }, { from: 'gate', to: 'end' }] }], decisionRules: [{ type: 'approval', mode: 'approve', requiresHuman: true }] }, graphId: 'g', graphVersion: '1', plan: { tickets: [{ id: 'one', review: { scope: 'ticket', beforeCandidateReview: true } }, { id: 'two', review: { scope: 'ticket', beforeCandidateReview: true } }], candidateReview: { grouped: ['one', 'two'], independent: true, blind: true, seats: 3, exactSha: true, binding: { kind: 'internal' } } } };
   const mappings = extractObligations(input).map(({ id }) => ({ baseline: id, target: id, claim: 'equal' }));
   assert.equal(compareBaseline({ baseline: input, proposal: structuredClone(input), mappings }).status, 'accept');
   assert.equal(compareBaseline({ baseline: input, proposal: input, mappings: mappings.slice(1) }).status, 'reject');
@@ -46,4 +46,15 @@ test('F27 preserves reachable gates, every obligation, unique subjects and indep
   assert.equal(compareBaseline({ baseline: input, proposal: duplicate, mappings }).status, 'reject');
   const grouped = structuredClone(input); delete grouped.plan.tickets[1].review;
   assert.equal(compareBaseline({ baseline: input, proposal: grouped, mappings }).status, 'reject');
+});
+
+
+test('F27 grouped candidate scope requires independent blind three-seat exact-SHA internal review', () => {
+  const input = { pack, graphId: 'implementation', graphVersion: '0.1.14', plan: { tickets: ['one', 'two'].map(id => ({ id, review: { scope: 'candidate', groupable: true } })) } };
+  const mappings = extractObligations(input).map(({ id }) => ({ baseline: id, target: id, claim: 'equal' }));
+  const review = { independent: true, seats: 3, blind: true, exactSha: true, binding: { kind: 'internal' } };
+  assert.equal(compareBaseline({ baseline: input, proposal: input, mappings }).status, 'reject');
+  for (const invalid of [{ independent: false, seats: 1, blind: false }, { ...review, exactSha: false }, { ...review, binding: { kind: 'pr_head' } }])
+    assert.equal(compareBaseline({ baseline: input, proposal: { ...input, plan: { ...input.plan, candidateReview: invalid } }, mappings }).status, 'reject');
+  assert.equal(compareBaseline({ baseline: input, proposal: { ...input, plan: { ...input.plan, candidateReview: review } }, mappings }).status, 'accept');
 });

@@ -30,10 +30,27 @@ test('R03 and R12 transfer collection and count trusted historical usage once', 
   assert.equal(resumePlan({ state: 'running' }, { agentFinished: true, checkRunning: true }).action, 'transfer-collection');
   const state = { jobs: { op: { subject } }, costs: {}, attempts: { current: 'new' }, seats: ['a'], signoff: 'yes', retries: 2 };
   const before = structuredClone(state);
-  const result = { operationId: 'op', originalAttemptId: 'old', usageEventId: 'u', resultDigest: 'd', subject, hostReceipt: { usage: { amount: 2, unit: 'token', poolId: 'p', entryRef: 'entry', units: 2, window: 1 } } };
+  const result = { operationId: 'op', originalAttemptId: 'old', usageEventId: 'u', resultDigest: 'd', subject, hostReceipt: { usage: { amount: 2, unit: 'token', poolId: 'p', entryRef: 'entry', units: 2, window: { start: '2026-01-01T00:00:00Z', end: '2026-01-02T00:00:00Z' } } } };
   const events = recordLateResult(state, result), cost = events.find(e => e.type === 'cost.recorded');
   assert.deepEqual(state, before); assert.equal(events.filter(e => e.type === 'pool.usage_recorded').length, 1);
   state.costs[cost.body.costKey] = cost.body;
   assert.equal(recordLateResult(state, result).length, 1);
   assert.equal(lifecycleOf({ paused: true, blocked: false }), 'paused');
+});
+
+test('recovery requires verified receipt and prior progress', () => {
+ const job={operationId:'op',state:'intent_written',subject,evidenceDigests:['d']};
+ const proof={operationId:'op',observedState:'verified',receiptRef:'r',observation:{subject,evidenceDigests:['d'],exitStatus:0}};
+ assert.throws(()=>transitionJob(transitionJob(job,'blocked'),'verified',proof),/invalid_job_transition/);
+ const blocked=transitionJob({...job,state:'finished'},'blocked');
+ assert.throws(()=>transitionJob(blocked,'verified'),/invalid_job_transition/);
+ assert.throws(()=>transitionJob(blocked,'verified',proof),/invalid_job_transition/);
+ assert.equal(transitionJob(blocked,'verified',proof,()=>true).state,'verified');
+});
+test('late quota identity and window are validated', () => {
+ const state={jobs:{op:{subject}},costs:{}}, usage={amount:2,unit:'token',poolId:'p',entryRef:'e',units:2,window:{start:'2026-01-01T00:00:00Z',end:'2026-01-02T00:00:00Z'}};
+ const result={operationId:'op',originalAttemptId:'a',usageEventId:'u',resultDigest:'d',hostReceipt:{usage}};
+ assert.throws(()=>recordLateResult(state,{...result,hostReceipt:{usage:{...usage,window:1}}}),/invalid_quota_usage/);
+ const cost=recordLateResult(state,result).find(e=>e.type==='cost.recorded').body; state.costs[cost.costKey]=cost;
+ assert.equal(recordLateResult(state,{...result,hostReceipt:{usage:{...usage,units:3}}})[0].type,'job.conflict_quarantined');
 });

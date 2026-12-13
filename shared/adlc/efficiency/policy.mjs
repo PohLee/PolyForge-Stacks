@@ -25,7 +25,7 @@ export function normalizeEfficiencyPolicy(administrator, project = {}) {
         out.models = project.models.flatMap(model => {
           const base = allowed.find(item => item.modelRef === model.modelRef);
           if (!base) return [];
-          const merged = { ...copy(base), ...copy(model), provider: base.provider, economical: base.economical };
+          const merged = { ...copy(base), ...copy(model), modelRef: base.modelRef, provider: base.provider, family: base.family, version: base.version, economical: base.economical };
           for (const f of ['tools', 'dataScope', 'provenFor', 'aliases']) if (model[f]) merged[f] = intersection(base[f] ?? [], model[f]);
           if (model.riskCeiling && risks.indexOf(model.riskCeiling) > risks.indexOf(base.riskCeiling)) merged.riskCeiling = base.riskCeiling;
           if (model.context && base.context) merged.context = { ...base.context, ...model.context, value: Math.min(base.context.value, model.context.value) };
