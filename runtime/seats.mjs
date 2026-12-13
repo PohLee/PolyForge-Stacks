@@ -116,7 +116,8 @@ export function proveSeatIndependence(state, group, capabilities = {}, declarati
   if (!seats.length) return { status: 'unproven', seats: [], team: { checkedWith: 'executed' }, canPromote: false };
   const proof = proveTeamIndependence(seats, declarations, {
     allowOperatorBinding: capabilities.acceptOperatorBinding === true,
-    executionReceiptsVerified: capabilities.executedModelReceipt === true || capabilities.acceptOperatorBinding === true,
+    executionReceiptsVerified: capabilities.executionReceiptsVerified === true,
+    currentExecution: capabilities.currentExecution,
     authorAgentId: capabilities.authorAgentId,
   });
   return isolated || proof.status !== 'proven' ? proof : { ...proof, status: 'unproven', canPromote: false }; 

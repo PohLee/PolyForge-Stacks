@@ -9,7 +9,7 @@ for (const id of ['F01','F02','F03','F11','F12','F15']) test(`${id}: determinist
   const decision = planDispatch(initial); assert.deepEqual(decision.dispatched.map(item => item.requestId), initial.expected); assert.deepEqual(planDispatch(initial), decision);
 });
 test('F03: releases are idempotent and conflicting causes audited', () => {
-  let state = { ledger: [{ entryId: 'e', state: 'exited' }] };
+  let state = { ledger: [{ entryId: 'e', state: 'exited', exitVerified: true }] };
   state = reduce(state, { type: 'entry.released', eventId: '1', entryId: 'e', cause: 'exit_confirmed', at: 'fixed' }).state;
   state = reduce(state, { type: 'entry.released', eventId: '2', entryId: 'e', cause: 'exit_confirmed', at: 'fixed' }).state;
   assert.equal(state.ledger[0].releaseCount, 1);
@@ -20,7 +20,7 @@ test('F17: unknown executions remain occupied until independent proof', () => {
   assert.throws(() => reduce(state, { eventId: 'x', type: 'entry.released', entryId: 'e', cause: 'timeout' }));
   state = reduce(state, { eventId: 'a', type: 'entry.settle_unknown', entryId: 'e', evidence: { lastHeartbeat: 'fixed', processChecks: ['checked'], revocationProof: 'proof', workspaceIsolationProof: 'proof', residualCostRisk: 'known' } }).state;
   assert.equal(occupies(state.ledger[0]), true);
-  state = reduce(state, { eventId: 'b', type: 'entry.termination_proof', entryId: 'e', proof: 'proof', independent: true }).state;
+  state = reduce(state, { eventId: 'b', type: 'entry.termination_proof', entryId: 'e', proof: { entryId: 'e', kind: 'termination' } }, { verifyEvidence: () => true }).state;
   state = reduce(state, { eventId: 'c', type: 'entry.released', entryId: 'e', cause: 'termination_proof' }).state;
   assert.equal(occupies(state.ledger[0]), false);
 });
@@ -58,10 +58,95 @@ test('unknown pool limits coupled requests to one', () => {
 test('never-started proof is terminal and cannot be supplied in a reservation', () => {
   let state = reduce({}, { eventId: '1', type: 'entry.reserved', entry: { entryId: 'e', neverStartedProved: true, settledVerified: true, terminationProof: 'fake' } }).state;
   for (const cause of ['never_started_proved', 'settled_verified', 'termination_proof']) assert.throws(() => reduce(state, { eventId: `bad-${cause}`, type: 'entry.released', entryId: 'e', cause }), /proof/i);
-  state = reduce(state, { eventId: '2', type: 'entry.never_started_proved', entryId: 'e', proof: 'receipt' }).state;
+  state = reduce(state, { eventId: '2', type: 'entry.never_started_proved', entryId: 'e', proof: { entryId: 'e', kind: 'never-started' } }, { verifyEvidence: () => true }).state;
   assert.equal(occupies(state.ledger[0]), true);
   assert.throws(() => reduce(state, { eventId: '3', type: 'entry.sent', entryId: 'e' }), /transition/);
   state = reduce(state, { eventId: '4', type: 'entry.released', entryId: 'e', cause: 'never_started_proved' }).state;
   assert.equal(occupies(state.ledger[0]), false);
   assert.throws(() => reduce({ ledger: [{ entryId: 'e', state: 'running', neverStartedProved: true }] }, { eventId: '5', type: 'entry.released', entryId: 'e', cause: 'never_started_proved' }), /proof/i);
+});
+
+
+test('commitments survive reducer, release and restart until independently reconciled', () => {
+  const snapshot = funded(); snapshot.requests = [request('a')];
+  const reservation = planDispatch(snapshot).reservations[0];
+  assert.deepEqual(reservation.commitment, { pool: 'a', amount: 50, unit: 'tokens', basis: 'provider', outstanding: true });
+  let state = reduce({}, { eventId:'reserve', type:'entry.reserved', entry:reservation }).state;
+  assert.throws(() => reduce(state, {eventId:'early', type:'entry.cost_reconciled', entryId:'a', proof:{entryId:'a',kind:'cost-reconciled'}}, {verifyEvidence: () => true}), /reconciliation proof/);
+  snapshot.requests = [request('b')]; snapshot.ledger = state.ledger;
+  assert.equal(planDispatch(snapshot).waits[0].cause, 'finish_reserve');
+  const proof = { entryId:'a', kind:'never-started' };
+  state = reduce(state, { eventId:'proof', type:'entry.never_started_proved', entryId:'a', proof }, { verifyEvidence: () => true }).state;
+  state = reduce(state, { eventId:'release', type:'entry.released', entryId:'a', cause:'never_started_proved' }).state;
+  state = JSON.parse(JSON.stringify(state)); snapshot.ledger = state.ledger;
+  assert.equal(planDispatch(snapshot).waits[0].cause, 'finish_reserve');
+  const event = { eventId:'settle', type:'entry.cost_reconciled', entryId:'a', proof:{entryId:'a',kind:'cost-reconciled',noCharge:true} };
+  assert.throws(() => reduce(state, event), /reconciliation proof/);
+  state = reduce(state, event, { verifyEvidence: () => true }).state;
+  assert.deepEqual(reduce(state, event).state, state);
+  snapshot.ledger = JSON.parse(JSON.stringify(state.ledger));
+  assert.equal(planDispatch(snapshot).dispatched.length, 1);
+  for (const commitment of [{...reservation.commitment, amount:-1}, {...reservation.commitment, unit:'other'}, {...reservation.commitment, outstanding:false}]) {
+    snapshot.ledger = [{ ...reservation, state:'released', commitment }];
+    assert.equal(planDispatch(snapshot).dispatched.length, 0);
+  }
+  assert.throws(() => reduce({}, {eventId:'fake',type:'entry.reserved',entry:{...reservation,commitment:{...reservation.commitment,outstanding:false}}}), /commitment/);
+  snapshot.ledger = [{...reservation, state:'released', commitment:undefined}];
+  assert.equal(planDispatch(snapshot).waits[0].cause, 'reconcile_required');
+});
+
+test('contradictory eligibility binding blocks instead of borrowing reserve', () => {
+  const snapshot = funded(); snapshot.requests = [request('a', {class:'signoff', role:'review'})];
+  snapshot.pools[0].observations[0].value = 20;
+  Object.assign(snapshot.eligibility.a, {requestId:'b', class:'signoff', role:'review'});
+  assert.equal(planDispatch(snapshot).blocks[0].cause, 'eligibility_unverified');
+  delete snapshot.eligibility.a.requestId;
+  assert.equal(planDispatch(snapshot).dispatched.length, 1);
+});
+
+test('charged reconciliation cannot authorize replay of an older or conflicting balance', () => {
+  const snapshot = funded(); snapshot.requests = [request('a')];
+  let state = reduce({}, {eventId:'r',type:'entry.reserved',entry:planDispatch(snapshot).reservations[0]}).state;
+  state = reduce(state,{eventId:'n',type:'entry.never_started_proved',entryId:'a',proof:{entryId:'a',kind:'never-started'}},{verifyEvidence:()=>true}).state;
+  state = reduce(state,{eventId:'release',type:'entry.released',entryId:'a',cause:'never_started_proved'}).state;
+  const observation={pool:'a',source:'provider',unit:'tokens',value:20,total:100,observedAt:'2026-01-01T00:00:01Z'};
+  const reconcile={eventId:'settle',type:'entry.cost_reconciled',entryId:'a',proof:{entryId:'a',kind:'cost-reconciled',observation}};
+  assert.throws(()=>reduce(state,{...reconcile,proof:{entryId:'a',kind:'cost-reconciled'}},{verifyEvidence:()=>true}),/observation/);
+  state=reduce(state,reconcile,{verifyEvidence:()=>true}).state;
+  snapshot.ledger=JSON.parse(JSON.stringify(state.ledger)); snapshot.requests=[request('b')]; snapshot.now='2026-01-01T00:00:02Z';
+  assert.equal(planDispatch(snapshot).waits[0].cause,'reconcile_required');
+  Object.assign(snapshot.pools[0].observations[0],observation);
+  assert.equal(planDispatch(snapshot).waits[0].cause,'finish_reserve');
+  snapshot.pools[0].observations[0].value=70;
+  assert.equal(planDispatch(snapshot).waits[0].cause,'reconcile_required');
+  snapshot.pools[0].observations[0].observedAt='2026-01-01T00:00:02Z';
+  assert.equal(planDispatch(snapshot).dispatched.length,1);
+});
+
+test('terminal proofs require host verification and cannot erase known execution', () => {
+  const verifyEvidence = ({proof}) => proof.receipt === 'host';
+  const options = { verifyEvidence };
+  let state = reduce({}, {eventId:'r',type:'entry.reserved',entry:{entryId:'e'}}).state;
+  for (const proof of ['host', {}, {entryId:'other',kind:'never-started',receipt:'host'}, {entryId:'e',kind:'never-started',receipt:'fake'}])
+    assert.throws(() => reduce(state,{eventId:'bad',type:'entry.never_started_proved',entryId:'e',proof},options), /proof/);
+  for (const [eventId,type] of [['s','entry.sent'],['start','entry.started'],['u','entry.unknown']]) state = reduce(state,{eventId,type,entryId:'e'}).state;
+  state = JSON.parse(JSON.stringify(state));
+  assert.throws(() => reduce(state,{eventId:'n',type:'entry.never_started_proved',entryId:'e',proof:{entryId:'e',kind:'never-started',receipt:'host'}},options), /proof/);
+  state = reduce(state,{eventId:'settle',type:'entry.settle_unknown',entryId:'e',evidence:{lastHeartbeat:'t',processChecks:['p'],revocationProof:'r',workspaceIsolationProof:'i',residualCostRisk:'known'}}).state;
+  assert.throws(() => reduce(state,{eventId:'n2',type:'entry.never_started_proved',entryId:'e',proof:{entryId:'e',kind:'never-started',receipt:'host'}},options), /transition/);
+  assert.throws(() => reduce(state,{eventId:'term',type:'entry.termination_proof',entryId:'e',proof:{entryId:'e',kind:'termination',receipt:'host'}}), /proof/);
+  state = reduce(state,{eventId:'term',type:'entry.termination_proof',entryId:'e',proof:{entryId:'e',kind:'termination',receipt:'host'}},options).state;
+  state = reduce(state,{eventId:'release',type:'entry.released',entryId:'e',cause:'termination_proof'}).state;
+  assert.equal(state.ledger[0].releaseCount,1);
+  let other = reduce({}, {eventId:'r2',type:'entry.reserved',entry:{entryId:'x'}}).state;
+  other = reduce(other,{eventId:'s2',type:'entry.sent',entryId:'x'}).state;
+  other = reduce(other,{eventId:'u2',type:'entry.unknown',entryId:'x'}).state;
+  const never = {eventId:'n3',type:'entry.never_started_proved',entryId:'x',proof:{entryId:'x',kind:'never-started',receipt:'host'}};
+  other = reduce(other,never,options).state;
+  assert.deepEqual(reduce(other,never).state,other);
+  other = reduce(other,{eventId:'rel2',type:'entry.released',entryId:'x',cause:'never_started_proved'}).state;
+  assert.equal(other.ledger[0].releaseCount,1);
+  assert.throws(() => reduce({ledger:[{entryId:'x',state:'unknown'}]},never,options), /proof/);
+  assert.throws(() => reduce({ledger:[{entryId:'x',state:'running'}]},{eventId:'exit',type:'entry.exit_confirmed',entryId:'x',proof:{}},options), /proof/);
+  assert.throws(() => reduce({ledger:[{entryId:'x',state:'exited'}]},{eventId:'release3',type:'entry.released',entryId:'x',cause:'exit_confirmed'}), /proof/);
 });

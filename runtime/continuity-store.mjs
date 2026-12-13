@@ -2,7 +2,7 @@ import path from 'node:path';
 import { commonRoot } from './project-path.mjs';
 import { withLocks, readDocument, writeDocument } from './scheduler-store.mjs';
 import { sha256 } from '../shared/adlc/scheduling/index.mjs';
-import { acquireOwner, advanceOwner, assertWriter, createEvent, eventDigest, foldDelivery, verifyEvents } from '../shared/adlc/continuity/index.mjs';
+import { acquireOwner, advanceOwner, assertWriter, createEvent, eventDigest, foldDelivery, verifyEvents, isCanonicalEventTime } from '../shared/adlc/continuity/index.mjs';
 
 export const continuityRoot = project => path.join(commonRoot(project), '.polyforge', 'local', 'continuity');
 export function deliveryDirectory(project, deliveryKey) {
@@ -25,14 +25,15 @@ export function initializeDelivery(dir, binding, contender) {
     return ledger;
   });
 }
-export function readDelivery(dir) {
+export function readDelivery(dir, policy = {}) {
   const ledger = readLedger(dir);
-  return { ...ledger, state: foldDelivery(ledger.events, ledger.binding) };
+  return { ...ledger, state: foldDelivery(ledger.events, ledger.binding, policy) };
 }
-export function appendContinuityEvent(dir, expected, instanceId, event) {
+export function appendContinuityEvent(dir, expected, instanceId, event, policy = {}) {
   return withLocks([dir], () => {
     const ledger = readLedger(dir);
     assertWriter(ledger.owner, expected, instanceId);
+    if (!isCanonicalEventTime(event.at)) throw new Error('Invalid continuity event timestamp');
     const prior = ledger.events.find(row => row.eventId === event.eventId);
     if (prior) {
       if (prior.digest === event.digest && eventDigest(event) === event.digest) return { status: 'duplicate', event: prior, owner: ledger.owner };
@@ -41,7 +42,7 @@ export function appendContinuityEvent(dir, expected, instanceId, event) {
       return { status: 'event_conflict', reasonCode: 'event_conflict', owner: ledger.owner };
     }
     if (event.epoch !== ledger.owner.epoch || event.type === 'owner.acquire') throw new Error('Invalid continuity event epoch or type');
-    foldDelivery([...ledger.events, event], ledger.binding);
+    foldDelivery([...ledger.events, event], ledger.binding, policy);
     const owner = advanceOwner(ledger.owner, expected, instanceId);
     writeDocument(ledgerFile(dir), { ...ledger, revision: ledger.revision + 1, owner, events: [...ledger.events, event] }, ledger.revision);
     return { status: 'appended', event, owner };
@@ -61,10 +62,10 @@ export function takeOwnership(dir, expected, contender, { eventId, at, actor, au
 }
 
 // These views are derived from the verified ledger; the TSV is never an authority.
-export async function continuityViews(dir, { scope, generatedAt, viewer, canView, snapshotState, matrixBundle, matrixTrust, matrixExpected } = {}) {
-  const ledger = readDelivery(dir);
+export async function continuityViews(dir, { scope, generatedAt, viewer, canView, snapshotState, matrixBundle, matrixTrust, matrixExpected, ...policy } = {}) {
+  const ledger = readDelivery(dir, policy);
   const { buildExport, decisionChain, buildSnapshot, verifyMatrixBundle } = await import('../shared/adlc/continuity/index.mjs');
-  const rows = ledger.events.filter(event => event.type === 'decision.recorded').map(event => event.body.row);
+  const rows = ledger.state.decisionHistory;
   const decisions = scope ? buildExport(rows, { deliveryId: ledger.binding.deliveryId, scope, decisionChainDigest: decisionChain(ledger.events).decisionChainDigest, generatedAt, canView }) : null;
   const matrix = matrixBundle ? verifyMatrixBundle(matrixBundle, matrixTrust, matrixExpected) : null;
   const snapshot = snapshotState ? buildSnapshot(snapshotState, viewer, generatedAt) : null;

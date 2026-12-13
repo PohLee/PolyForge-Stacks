@@ -34,18 +34,18 @@ export function normalizeEfficiencyPolicy(administrator, project = {}) {
       } else out[field] = intersection(allowed, project[field]);
     }
   }
-  for (const f of ['scope', 'revision', 'pins', 'defaultOrder', 'pilot', 'reporting', 'routing', 'authorityRef', 'supersedes']) if (project[f] !== undefined) out[f] = copy(project[f]);
+  for (const f of ['scope', 'revision', 'pins', 'defaultOrder', 'routing', 'authorityRef', 'supersedes']) if (project[f] !== undefined) out[f] = copy(project[f]);
   for (const [group, field] of [['routing', 'minSamples'], ['pilot', 'minCohortSize']]) {
     const minimum = administrator[group]?.[field] ?? 20;
-    out[group] = { ...copy(administrator[group] ?? {}), ...copy(project[group] ?? {}), [field]: Math.max(minimum, Number.isFinite(project[group]?.[field]) ? project[group][field] : minimum) };
+    out[group] = { ...copy(administrator[group] ?? {}), ...(group === 'routing' ? copy(project[group] ?? {}) : {}), [field]: Math.max(minimum, Number.isFinite(project[group]?.[field]) ? project[group][field] : minimum) };
   }
   if (administrator.pilot?.coverageFloor !== undefined) out.pilot.coverageFloor = Math.max(administrator.pilot.coverageFloor, Number.isFinite(project.pilot?.coverageFloor) ? project.pilot.coverageFloor : administrator.pilot.coverageFloor);
   if (administrator.pilot?.qualityWindow !== undefined) out.pilot.qualityWindow = administrator.pilot.qualityWindow;
-  out.reporting = { ...copy(administrator.reporting ?? {}), ...copy(project.reporting ?? {}), crossProject: administrator.reporting?.crossProject === true && project.reporting?.crossProject !== false };
+  out.reporting = { ...copy(administrator.reporting ?? {}), crossProject: administrator.reporting?.crossProject === true && project.reporting?.crossProject !== false };
   out.substitution = copy(administrator.substitution ?? { rules: [] });
   const adminAuto = administrator.automation ?? {};
   const projectAuto = project.automation ?? {};
-  out.automation = { ...copy(adminAuto), ...copy(projectAuto), allowedSeats: intersection(adminAuto.allowedSeats ?? [], projectAuto.allowedSeats ?? adminAuto.allowedSeats ?? []) };
+  out.automation = { ...copy(adminAuto), allowedSeats: intersection(adminAuto.allowedSeats ?? [], projectAuto.allowedSeats ?? adminAuto.allowedSeats ?? []) };
   out.automation.ceilings = { ...(adminAuto.ceilings ?? {}) };
   for (const [name, value] of Object.entries(projectAuto.ceilings ?? {})) out.automation.ceilings[name] = Math.min(adminAuto.ceilings?.[name] ?? 0, value);
   const aliases = new Map();

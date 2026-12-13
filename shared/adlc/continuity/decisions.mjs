@@ -28,8 +28,11 @@ export function decisionChain(events) {
 }
 export function resolveAuthority(ref, store, context) { return typeof store?.verify === 'function' && store.verify(ref, context) === true; }
 export function appendDecision(rows, row, { owner, expected, instanceId, authorityStore } = {}) {
-  validateDecisionRow(row);
   if (!owner || owner.state !== 'active' || owner.writerInstanceId !== instanceId || owner.epoch !== expected?.epoch || owner.revision !== expected?.revision) fail('stale_writer');
+  return reduceDecisionHistory(rows, row, { authorityStore });
+}
+export function reduceDecisionHistory(rows, row, { authorityStore } = {}) {
+  validateDecisionRow(row);
   const duplicate = rows.find(r => r.eventId === row.eventId);
   if (duplicate) { if (canonical(duplicate) !== canonical(row)) fail('event_conflict'); return rows; }
   if (Number(row.seq) !== rows.length + 1 || rows.some(r => r.deliveryId !== row.deliveryId || r.projectId !== row.projectId)) fail('decision_sequence');

@@ -1,6 +1,7 @@
 ﻿import { canonical } from './canonical.mjs';
 const ms = value => { const n = typeof value === 'number' ? value : Date.parse(value); if (!Number.isFinite(n)) throw new TypeError('Valid time required'); return n; };
 const iso = n => new Date(n).toISOString();
+export const observationIdentity = observation => canonical(Object.fromEntries(['source','unit','value','total','observedAt','resetAt'].map(key => [key, observation[key] ?? null])));
 const starts = (pool, now, window) => (pool.startLog ?? []).map(x => typeof x === 'object' ? x.at : x).filter(x => ms(x) > now - window && ms(x) <= now).sort((a,b) => ms(a)-ms(b));
 export function reduce(pool = {}, event) {
   if (!event?.eventId || !event.type) throw new TypeError('Event ID and type required');
@@ -36,6 +37,7 @@ export function reduce(pool = {}, event) {
 }
 export function balanceStatus(pool, now, tolerance = 0) {
   const observations = pool.observations ?? []; if (!observations.length) return { status: 'missing' };
+  if (observations.some(o => typeof o.unit !== 'string' || !o.unit || typeof o.value !== 'number' || !Number.isFinite(o.value) || o.value < 0 || typeof o.total !== 'number' || !Number.isFinite(o.total) || o.total <= 0 || typeof o.ttlMs !== 'number' || !Number.isFinite(o.ttlMs) || o.ttlMs < 0)) return { status: 'conflicting' };
   const fresh = observations.filter(o => ms(o.observedAt) + o.ttlMs > ms(now)); if (!fresh.length) return { status: 'stale' };
   if (fresh.some(o => o.unit !== fresh[0].unit || Math.abs(o.value / o.total - fresh[0].value / fresh[0].total) > tolerance)) return { status: 'conflicting' };
   const observation = fresh.reduce((a,b) => a.value / a.total <= b.value / b.total ? a : b); return { status: 'known', ...observation };

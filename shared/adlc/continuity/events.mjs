@@ -12,11 +12,16 @@ export function createEvent({ binding, events, eventId, type, epoch, at, actor, 
   if (!eventId || !type || !at || !actor || !body || !Number.isSafeInteger(epoch) || epoch < 1) throw new Error('Invalid continuity event');
   return { ...row, digest: eventDigest(row) };
 }
+export const isCanonicalEventTime = value => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString() === value;
+};
 export function verifyEvents(binding, events) {
   let prev = genesisDigest(binding);
   const ids = new Set();
   for (const [index, event] of events.entries()) {
-    if (event.schema !== EVENT_SCHEMA || event.deliveryId !== binding.deliveryId || event.seq !== index + 1 ||
+    if (!isCanonicalEventTime(event.at) || event.schema !== EVENT_SCHEMA || event.deliveryId !== binding.deliveryId || event.seq !== index + 1 ||
       event.prev !== prev || event.digest !== eventDigest(event) || ids.has(event.eventId)) throw new Error('Invalid continuity event chain');
     ids.add(event.eventId);
     prev = event.digest;

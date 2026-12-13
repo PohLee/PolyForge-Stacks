@@ -13,15 +13,25 @@ export function jobIntent(body) {
 export function transitionJob(job, next, proof, verifyReconciliationReceipt) {
   const from = order.indexOf(job.state), to = order.indexOf(next);
   const terminal = ['receipted', 'cancelled', 'conflict', 'historical', 'never_started_proved'].includes(job.state);
-  const proved = next !== 'never_started_proved' || (proof?.neverStarted === true && proof.operationId === job.operationId && !!proof.receiptRef);
+  const everStarted = job.everStarted === true || order.indexOf(job.state) >= order.indexOf('running') || order.indexOf(job.priorState) >= order.indexOf('running');
+  const proved = next !== 'never_started_proved' || (!everStarted && proof?.neverStarted === true && proof.operationId === job.operationId && !!proof.receiptRef);
+  const uncertain = ['unknown', 'blocked', 'pending_reconciliation'];
+  const leaving = uncertain.includes(job.state) && !uncertain.includes(next);
+  const verified = proof?.operationId === job.operationId && proof?.observedState === next && !!proof.receiptRef &&
+    typeof verifyReconciliationReceipt === 'function' && verifyReconciliationReceipt(proof, job, next) === true &&
+    (!['finished', 'verified', 'receipted'].includes(next) || verifyJobReceipt(job, proof.observation));
+  const progress = order.indexOf(job.priorState);
   const allowed = !terminal && ((from >= 0 && to === from + 1) ||
-    (['intent_written', 'reserved', 'sent', 'accepted', 'running', 'finished', 'verified', 'unknown', 'blocked', 'pending_reconciliation'].includes(job.state) && ['unknown', 'blocked', 'pending_reconciliation', 'conflict', 'historical'].includes(next)) ||
+    (['intent_written', 'reserved', 'sent', 'accepted', 'running', 'finished', 'verified', ...uncertain].includes(job.state) && [...uncertain, 'conflict', 'historical'].includes(next)) ||
     (['intent_written', 'reserved', 'unknown'].includes(job.state) && next === 'cancelled') ||
     (['reserved', 'sent', 'accepted', 'unknown'].includes(job.state) && next === 'never_started_proved') ||
-    (['blocked', 'pending_reconciliation'].includes(job.state) && ['finished', 'verified'].includes(next) && order.indexOf(job.priorState) >= 0 && order.indexOf(job.priorState) >= order.indexOf(next) - 1 && proof?.operationId === job.operationId && proof?.observedState === next && !!proof.receiptRef && verifyJobReceipt(job, proof.observation) && typeof verifyReconciliationReceipt === 'function' && verifyReconciliationReceipt(proof, job, next) === true) ||
-    (job.state === 'unknown' && ['accepted', 'running', 'finished'].includes(next) && proof?.operationId === job.operationId && proof?.observedState === next && !!proof.receiptRef));
-  if (!allowed || !proved) throw new Error('invalid_job_transition');
-  return { ...job, state: next, ...(['blocked', 'pending_reconciliation', 'unknown'].includes(next) && order.includes(job.state) ? { priorState: job.state } : {}) };
+    (uncertain.includes(job.state) && ['accepted', 'running', 'finished', 'verified'].includes(next) &&
+      (next !== 'verified' || progress >= order.indexOf('finished'))));
+  if (!allowed || !proved || (leaving && !verified)) throw new Error('invalid_job_transition');
+  const history = [...(job.reconciliationHistory ?? [])];
+  if (uncertain.includes(next)) history.push({ from: job.state, to: next });
+  return { ...job, state: next, everStarted: everStarted || order.indexOf(next) >= order.indexOf('running'), ...(history.length ? { reconciliationHistory: history } : {}),
+    ...(uncertain.includes(next) && order.includes(job.state) ? { priorState: job.state } : {}) };
 }
 export function verifyJobReceipt(job, observation) {
   if (!observation || observation.exitStatus == null || canonical(job.subject) !== canonical(observation.subject)) return false;

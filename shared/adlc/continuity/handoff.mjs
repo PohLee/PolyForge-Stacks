@@ -105,6 +105,6 @@ export function thawHandoff(owner, freeze, proof, trust, localAuthority) {
   if (!localAuthority) fail('local_authority_required');
   if (owner.state !== 'frozen' || owner.freeze?.handoffId !== freeze.handoffId || owner.epoch !== freeze.freezeKey.writeEpoch || owner.revision !== freeze.freezeKey.writeRevision) fail('stale_writer');
   const result = verifyRefusalProof(proof, freeze, trust); if (!result.valid) fail(result.reason);
-  return { owner: { ...owner, state: 'active', freeze: null, epoch: owner.epoch + 1, revision: owner.revision + 1 }, events: [{ type: 'handoff.voided', handoffId: freeze.handoffId, proofDigest: sha256(proof) }, { type: 'owner.thaw', epoch: owner.epoch + 1, revision: owner.revision + 1 }], voided: { handoffId: freeze.handoffId, freezeDigest: freeze.freezeDigest } };
+  fail('unsupported_thaw_persistence'); // Atomic durable thaw and its verified replay are not integrated.
 }
 export function reverseHandoff(owner, expected, receivingInstanceId, auditDigest, materialsDigest) { return freezeHandoff(owner, expected, receivingInstanceId, auditDigest, materialsDigest); }

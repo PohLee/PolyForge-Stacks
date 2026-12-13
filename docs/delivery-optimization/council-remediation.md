@@ -62,7 +62,46 @@ receipt verifier; stores without one cannot resume that transition. This is a
 visible operational limitation, not complete recovery support. The documented
 event catalog still requires full host integration and live trace coverage.
 
-## Validation scope
+## Third review and clean-runner findings
+
+The third repair review returned Request Changes from all three seats:
+Astra 6/10, Sonnet 6/10 and Haiku 5/10. These were independent reviews of
+Stacks `596db1e` and Graph `6bdf38d`; their earlier targeted test successes
+did not close the reproduced counterexamples.
+
+Stacks CI exposed a setup defect when the job changed from the portable subset
+to the full suite: all three operating systems lacked the Graph Core dependency,
+producing 40 module-resolution failures each. The revised job checks out an
+immutable Graph revision alongside Stacks, installs its locked dependencies and
+sets `PINNED_CORE_ARTIFACT`. The same layout was tested outside the original
+checkouts: 561 passed and one optional test skipped. The new remote result must
+still be observed after the combined repair is pushed.
+
+The next repair must cover persisted quota commitments between dispatch calls,
+contradictory request bindings, execution history before never-started proofs,
+independently verified execution evidence, prospective fallback eligibility,
+actual grouped-candidate enforcement, authoritative decision and quota reducers,
+all recovery exits through unknown states, and handcrafted event timestamps.
+Tests of a helper's happy path alone are insufficient evidence for these claims.
+
+Root-owned PostgreSQL regressions now check that raw, rehashed noncanonical
+timestamps cannot change any durable record and that an unverified receipt
+cannot advance a blocked job through unknown to a finished result. These checks
+are required in addition to the ordinary timestamp factory round-trip test.
+
+Cost commitments survive reservation, release and restart. Settlement needs an
+independently verified no-charge result or a provider observation that accounts
+for the charge. Admission rejects older observations and conflicting balances at
+the same observation time after that settlement; freeing occupancy alone never
+clears the cost commitment.
+
+F27 validates planned review obligations before development. Concrete candidate
+records are checked against their actual SHA after they exist; pre-development
+Waves do not need to invent a future SHA. Unknown review scope is rejected even
+when a caller supplies complete identity mappings. The existing queue API does
+not execute work and is not evidence of production apply-gate enforcement.
+
+## Test evidence
 
 Focused tests include adversarial regressions at actual shared-kernel and host
 boundaries, independent package import, and PostgreSQL migrations, ownership

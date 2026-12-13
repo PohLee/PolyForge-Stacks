@@ -90,12 +90,43 @@ export function compareBaseline({ baseline, proposal, mappings = [] } = {}) {
   catch (error) { findings.push({ verdict: 'unprovable', reason: error.message }); }
   if (before && after) {
     const plan = proposal.plan;
-    const candidateTickets = (plan.tickets ?? []).filter(ticket => ticket.review?.scope === 'candidate');
-    const grouped = candidateTickets.length > 1 || (Array.isArray(plan.candidateReview?.grouped) && plan.candidateReview.grouped.length > 1);
-    if (grouped) {
+    const tickets = plan.tickets;
+    const ids = Array.isArray(tickets) ? new Set(tickets.map(t => t.id ?? t.ticketId)) : null;
+    const collections = [plan.waves, plan.candidates, plan.inseparableGroups].filter(x => x !== undefined);
+    const groups = [];
+    let unknown = !ids || collections.some(x => !Array.isArray(x));
+    for (const collection of collections.filter(Array.isArray)) for (const item of collection) {
+      const members = item?.members ?? item?.tickets;
+      if (!Array.isArray(members) || members.some(id => typeof id !== 'string' || !ids?.has(id)) || new Set(members).size !== members.length) unknown = true;
+      else if (members.length > 1) groups.push(item);
+    }
+    if (Array.isArray(tickets) && tickets.some(t => t.review && !['ticket', 'candidate'].includes(t.review.scope))) unknown = true;
+    const candidateTickets = (tickets ?? []).filter(t => t.review?.scope === 'candidate');
+    if (candidateTickets.length > 1 && !groups.length) unknown = true;
+    if (Array.isArray(plan.candidateReview?.grouped) && plan.candidateReview.grouped.length > 1 && !groups.length) unknown = true;
+    if (unknown) findings.push({ verdict: 'unprovable', reason: 'candidate_grouping_unprovable' });
+    for (const group of groups) {
+      const members = group.members ?? group.tickets;
+      const candidates = (plan.candidates ?? []).filter(c => Array.isArray(c.members) && same([...c.members].sort(), [...members].sort()));
+      if (candidates.length > 1) {
+        findings.push({ verdict: 'unprovable', reason: 'candidate_grouping_unprovable' });
+        continue;
+      }
+      const candidate = candidates[0];
       const review = plan.candidateReview;
-      if (!review || review.independent !== true || review.blind !== true || review.seats !== 3 || review.exactSha !== true || review.binding?.kind !== 'internal')
-        findings.push({ verdict: review ? 'weaker' : 'missing', reason: 'grouped_candidate_review_required' });
+      const binding = review?.binding;
+      // A planned group commits to future review; execution identities and the
+      // candidate SHA cannot exist until the candidate has actually been sealed.
+      if (!candidate || !Object.hasOwn(candidate, 'sha')) {
+        if (review?.independent !== true || review?.blind !== true || review?.seats !== 3 || review?.exactSha !== true || binding?.kind !== 'internal')
+          findings.push({ verdict: 'unprovable', reason: 'grouped_candidate_review_required' });
+        continue;
+      }
+      const reviewers = review?.reviewers;
+      const validReviewers = Array.isArray(reviewers) && reviewers.length === 3 && reviewers.every(r => r?.independent === true && r?.blind === true && typeof r.seat === 'string' && r.seat && typeof r.agentId === 'string' && r.agentId) &&
+        new Set(reviewers.map(r => r.seat)).size === 3 && new Set(reviewers.map(r => r.agentId)).size === 3;
+      if (!candidate.candidateId || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(candidate.sha ?? '') || !validReviewers || binding?.kind !== 'internal' || binding.candidateId !== candidate.candidateId || binding.sha !== candidate.sha)
+        findings.push({ verdict: 'unprovable', reason: 'grouped_candidate_review_required' });
     }
     const target = new Map(after.map(item => [item.id, item]));
     const mapped = new Map(mappings.map(item => [item.baseline, item]));

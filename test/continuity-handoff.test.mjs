@@ -25,7 +25,7 @@ test('only designated trusted receiver refusal can thaw the bound freeze', () =>
   assert.equal(verifyRefusalProof(signRefusalProof(body,c.privateKey),freeze,trust).valid,false);
   const frozen={...owner,state:'frozen',freeze};
   assert.throws(() => thawHandoff(frozen,freeze,proof,trust,false));
-  assert.equal(thawHandoff(frozen,freeze,proof,trust,true).owner.epoch,2);
+  assert.throws(() => thawHandoff(frozen,freeze,proof,trust,true), /unsupported_thaw_persistence/);
   assert.equal(decideHandoff({decision:'refused'},'accepted',{},[],true).reason,'decision_exists');
 });
 

@@ -7,6 +7,7 @@ import { reduce } from '../shared/adlc/scheduling/ledger.mjs';
 import { releaseTwice } from '../shared/adlc/scheduling/controls/release-twice.mjs';
 
 const property = JSON.parse(readFileSync(new URL('../shared/adlc/scheduling/properties/duplicate-release.json', import.meta.url)));
+property.initial.ledger[0].exitVerified = true;
 const actions = state => [{ ...property.actions[0], eventId: `receipt-${Object.keys(state.events ?? {}).length + 1}` }];
 const kernel = (state, action) => reduce(state, action).state;
 const invariant = state => evaluateInvariants(state).filter(item => item.invId === property.invId);

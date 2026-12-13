@@ -46,7 +46,9 @@ export function proveSeatIndependence(seats, declarations = [], options = {}) {
   let violation = seats.some(x => x.unauthorized || x.quarantined);
   const executionKeys = ['agentId', 'executionId', 'sessionId'];
   const completeExecution = options.executionReceiptsVerified === true && known(options.authorAgentId) &&
-    seats.every(seat => executionKeys.every(key => known(seat[key])) && !!seat.isolationEvidence);
+    seats.every(seat => executionKeys.every(key => known(seat[key])) && !!seat.isolationEvidence) &&
+    known(options.currentExecution?.agentId) && known(options.currentExecution?.executionId) &&
+    seats.some(seat => seat.agentId === options.currentExecution.agentId && seat.executionId === options.currentExecution.executionId);
   for (const key of ['seat', ...executionKeys]) {
     const values = seats.map(seat => key === 'seat' ? seat.seat ?? seat.name : seat[key]).filter(known);
     if (new Set(values).size !== values.length) violation = true;
@@ -71,10 +73,18 @@ export function canFallback(from, to, seat, policy, identity, group = []) {
   if (!(policy.models ?? []).some(x => x.modelRef === to)) return { allowed: false, reason: 'not_allowlisted' };
   const rule = (policy.substitution?.rules ?? []).find(r => r.seat === seat && (r.allow ?? [r]).some(a => a.from === from && a.to === to && (!a.on || a.on.includes('infrastructure'))));
   if (!rule) return { allowed: false, reason: 'fallback_not_authorized' };
-  if (identity?.state !== 'verified') return { allowed: false, reason: 'identity_unreliable' };
+  if (identity?.state !== 'verified' || refOf(identity) !== to) return { allowed: false, reason: 'identity_unreliable' };
   if (!group.length) return { allowed: false, reason: 'team_unproven' };
-  const team = [...group, { seat, executed: identity }];
-  if (proveSeatIndependence(team, policy.declarations ?? []).status !== 'proven') return { allowed: false, reason: 'diversity_violation' };
+  const team = [...group, { seat, identity }];
+  const rules = Array.isArray(policy.declarations) ? policy.declarations : [];
+  if (!rules.length || team.some(x => !known(x.seat) || x.identity?.state !== 'verified') ||
+      new Set(team.map(x => x.seat)).size !== team.length ||
+      rules.some(rule => !team.some(x => x.seat === rule.name))) return { allowed: false, reason: 'team_unproven' };
+  try {
+    if (!diversityEligible(team.map(x => x.identity))) throw new Error('diversity');
+    const assignments = team.map(x => ({ name: x.seat, vendor: x.identity.provider }));
+    for (const rule of rules) checkSeatConstraints(assignments, rule);
+  } catch { return { allowed: false, reason: 'diversity_violation' }; }
   return { allowed: true, ruleRef: rule.ref ?? null };
 }
 
@@ -111,9 +121,22 @@ export function routeSeats({ task = {}, seats = [], candidates = [], policy = {}
     const pinAllowed = !pin || (policy.models ?? []).some(x => x.modelRef === pin);
     const reason = !pinAllowed ? 'pin_conflict' : pin && !candidates.some(x => x.modelRef === pin && x.available !== false) ? 'pin_absent' : 'no_eligible';
     const fallback = { used: false, available: [], blockedBy: [] };
-    for (const target of seat.fallback ?? []) { const c = candidates.find(x => x.modelRef === target); const result = canFallback(pin, target, name, policy, c?.identity); if (result.allowed) fallback.available.push(target); else if (!fallback.blockedBy.includes(result.reason)) fallback.blockedBy.push(result.reason); }
+    // Fallback eligibility is evaluated after all prospective team members are selected.
     return { seat: name, selected: selected ? { modelRef: selected.modelRef, agentId: selected.agentId, why: [pin ? 'pinned' : 'policy-order'] } : null, candidates: list, diversityEligible: !!selected, startup: selected?.startup ?? null, factors, fallback, noEligible: selected ? null : { reason, owner: 'project-owner', options: [{ kind: 'wait-pinned', needs: 'none' }, { kind: 'request-allowlist-addition', needs: 'administrator' }] }, assignment: policy.mode === 'automatic' && (policy.automation?.allowedSeats ?? []).includes(name) && selected?.startup.state === 'ready' ? 'eligible-for-assignment' : 'recommendation' };
   });
+  for (let i = 0; i < rows.length; i++) {
+    const spec = seats[i];
+    const pin = policy.pins?.[rows[i].seat] ?? spec.pin;
+    const team = rows.filter((_, j) => j !== i).map(row => ({ seat: row.seat, identity: row.candidates.find(c => c.modelRef === row.selected?.modelRef && c.agentId === row.selected?.agentId)?.identity }));
+    for (const target of spec.fallback ?? []) {
+      const candidate = rows[i].candidates.find(c => c.modelRef === target);
+      const eligible = candidate && candidate.exclusions.every(x => x.code === 'pin_other');
+      const result = canFallback(pin, target, rows[i].seat, policy, candidate?.identity, team);
+      if (result.allowed && !eligible) { result.allowed = false; result.reason = 'candidate_ineligible'; }
+      if (result.allowed) rows[i].fallback.available.push(target);
+      else if (!rows[i].fallback.blockedBy.includes(result.reason)) rows[i].fallback.blockedBy.push(result.reason);
+    }
+  }
   const chosenIdentities = rows.map(row => row.candidates.find(c => c.agentId === row.selected?.agentId && c.modelRef === row.selected?.modelRef)?.identity);
   if (rows.length > 1 && chosenIdentities.every(Boolean) && !diversityEligible(chosenIdentities, policy.declarations ?? {})) {
     for (const row of rows) { row.diversityEligible = false; row.selected = null; row.assignment = 'recommendation'; row.noEligible = { reason: 'diversity_violation', owner: 'PE', options: [{ kind: 'request-allowlist-addition', needs: 'administrator' }, { kind: 'wait-pinned', needs: 'none' }] }; }
