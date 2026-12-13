@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { differences, stopRules } from '../shared/targets.mjs';
+import { historicalWorkflowDependencies } from '../shared/adlc/historical-workflow-dependencies.mjs';
 
 export const root = new URL('../', import.meta.url);
 export const read = path => readFileSync(new URL(path, root), 'utf8').replace(/\r\n/g, '\n');
@@ -21,7 +22,7 @@ function exact(actual, expected, where) {
 
 export function validate(packs, map = mapping) {
   exact(packs.map(p => p.id), Object.keys(map), 'stack');
-  exact(differences.map(row => row.concern), ['execution','roles','approval','review','validation','state'], 'target difference');
+  exact(differences.map(row => row.concern), ['execution','roles','approval','review','validation','state','scheduling','capacity state','quota observation','efficiency policy storage','efficiency identity','efficiency trigger','efficiency facts','efficiency export','efficiency authority'], 'target difference');
   for (const p of packs) {
     const { workflows } = map[p.id];
     const contracts = checks[p.id].core;
@@ -56,7 +57,8 @@ export function validate(packs, map = mapping) {
       requireThat(nodes.size === g.nodes.length, 'Duplicate node ' + where);
       ref(g.start);
       for (const n of g.nodes) {
-        fields(n, 'id type role purpose produces decisionTraceRequired review requiredInputs outputContract deliveryMilestone decisionType outcomes candidateNodes candidateKinds decisionContract output mode reworkTarget reworkOutcome maxReworks requiredInputAny deliveryCheck independentOf shadow verificationReportSources freshContextRequired workflow inputMapping seat isolation', where+'/'+n.id);
+        fields(n, 'id type role purpose produces decisionTraceRequired review requiredInputs outputContract deliveryMilestone decisionType outcomes candidateNodes candidateKinds decisionContract output mode reworkTarget reworkOutcome maxReworks requiredInputAny deliveryCheck independentOf shadow verificationReportSources freshContextRequired workflow inputMapping seat isolation accessPhase', where+'/'+n.id);
+        if (n.accessPhase !== undefined) requireThat(n.type === 'task' && ['clean','diagnostics'].includes(n.accessPhase), 'Invalid access phase ' + where + '/' + n.id);
         requireThat(['task','decision','join','workflow','end'].includes(n.type), 'Unmapped node type ' + n.type);
         if (n.role) role(n.role);
         if (n.review?.supervisorRole) role(n.review.supervisorRole);
@@ -66,8 +68,14 @@ export function validate(packs, map = mapping) {
           requireThat(p.decisionRules.some(r => r.type === type), 'Missing authority rule ' + type);
         if (n.type === 'workflow') {
           const child = n.workflow;
-          requireThat(packs.some(q => q.id === child.packId && q.version === child.packVersion &&
-            q.graphs.some(h => h.id === child.graphId && h.version === child.graphVersion)), 'Unresolved child ' + where);
+          const local = packs.some(q => q.id === child.packId && q.version === child.packVersion &&
+            q.graphs.some(h => h.id === child.graphId && h.version === child.graphVersion));
+          const historical = historicalWorkflowDependencies.some(pin =>
+            pin.parentPackId === p.id && pin.parentGraphId === g.id && pin.parentGraphVersion === g.version &&
+            pin.parentGraphDigest === 'sha256:' + hash(g) && pin.nodeId === n.id &&
+            pin.packId === child.packId && pin.packVersion === child.packVersion &&
+            pin.graphId === child.graphId && pin.graphVersion === child.graphVersion);
+          requireThat(local || historical, 'Unresolved child ' + where);
         }
         if (n.id === 'g1') {
           const hold = g.edges.find(e => e.from === n.id && e.when === 'hold');

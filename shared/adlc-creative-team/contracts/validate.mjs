@@ -52,6 +52,8 @@ const required = {
   design_system_validation:['id','version','proposalRef','representativePages','findings'],
   design_system_review:['id','version','proposalRef','validationRef','disposition','findings'],
   design_baseline:['id','version','tokensRef','componentsRef','patternsRef','decisionRef','migrationRef'],
+  matrix_evidence:['id','version','subjectRef','manifestDigest','verificationReportDigest','accessPhases'],
+  visual_observation_record:['id','version','subjectRef','reviewerExecutionId','digest','persistedAt'],
   review_subject:['id','version','subjectRefs','subjectAuthorExecutionIds','scope'],
   visual_review_findings:['id','version','subjectRefs','reviewerExecutionId','subjectAuthorExecutionIds','findings'],
   behavior_review_findings:['id','version','subjectRefs','reviewerExecutionId','subjectAuthorExecutionIds','findings'],
@@ -166,6 +168,8 @@ export function validateCreativeArtifact(kind, payload, { requireContractPins = 
     } else if (['sources','claims','unknowns','questions','knownAnswers','comparisonCriteria','hypotheses','findings','invariants','pages','sections','states','permissions','ownerRefs','tokens','components','consumers','changes','representativePages','territories','rules','assetRefs','voice','messaging','factBoundaries','acceptanceCriteria','assets','channels','choices','needs','constraints','criteria','scores','rejectionReasons','evaluationTasks','baselineDelta','relationships','tradeoffs','candidates','checks','uses','concepts','options','measurements','sections','productRefs','structure','hierarchy','materials','sku','phases','dependencies','metrics'].includes(key)) {
       const mayBeEmpty=['claims','unknowns','knownAnswers','findings','questions','tokens','components','consumers','constraints','rejectionReasons','baselineDelta','tradeoffs','checks','productRefs','sku','dependencies'].includes(key);
       if (!Array.isArray(value)||(!mayBeEmpty&&!value.length)) errors.push(`${key} must be an ${mayBeEmpty?'array':'non-empty array'}`);
+    } else if (key==='accessPhases') {
+      if (!Array.isArray(value) || !value.length || value.some(v=>!['clean','diagnostics'].includes(v))) errors.push('accessPhases must list supported phases');
     } else if (key==='fields') {
       if (!object(value)) errors.push('fields must be a source-qualified object');
     } else if (['kind','type','disposition','setId','candidateId','candidateVersion','imageDigest','selectedBy','createdAt'].includes(key)) {

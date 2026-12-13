@@ -33,7 +33,8 @@
           "0.1.11",
           "0.1.12",
           "0.1.13",
-          "0.1.14"
+          "0.1.14",
+          "0.2.0"
         ],
         "skills": [
           "engineering-delivery",
@@ -181,7 +182,8 @@
       },
       "architecture-review-composed": {
         "versions": [
-          "1.0.13"
+          "1.0.13",
+          "1.0.14"
         ],
         "skills": [
           "architecture-baseline"
@@ -223,6 +225,16 @@
         "skills": [
           "correction-guardrails",
           "engineering-principles"
+        ]
+      },
+      "implementation-continue": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "engineering-delivery",
+          "ticket-planning",
+          "development-loop"
         ]
       }
     }

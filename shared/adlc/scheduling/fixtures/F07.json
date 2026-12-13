@@ -1,0 +1,24 @@
+{
+  "schema": "polyforge.scheduling-fixture/1",
+  "id": "F07",
+  "pins": {
+    "kernel": "1.0.0",
+    "policy": "deliveryScheduling@1"
+  },
+  "initial": {
+    "members": [
+      "T1",
+      "T2",
+      "T3",
+      "T4"
+    ],
+    "seats": [
+      "a",
+      "b",
+      "c"
+    ]
+  },
+  "steps": [],
+  "branches": [],
+  "controls": []
+}

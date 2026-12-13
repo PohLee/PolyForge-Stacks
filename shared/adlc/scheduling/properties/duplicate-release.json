@@ -1,0 +1,11 @@
+{
+  "invId": "INV-CAP-03",
+  "initial": { "ledger": [{ "entryId": "entry-1", "state": "exited", "releaseCount": 0 }] },
+  "actions": [{ "type": "entry.released", "entryId": "entry-1", "cause": "exit_confirmed", "at": "2026-01-01T00:00:00Z" }],
+  "preconditions": ["Exit is confirmed"],
+  "expected": "At most one release per entry",
+  "depth": 2,
+  "actors": ["coordinator-1", "coordinator-2"],
+  "revision": 1,
+  "assumptions": ["Receipt IDs differ"]
+}

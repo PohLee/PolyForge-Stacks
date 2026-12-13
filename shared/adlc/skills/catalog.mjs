@@ -5,6 +5,7 @@ const entry = (description, triggers, nonTriggers, inputs, outputs) => ({
 });
 
 export const skillCatalog = {
+  'delivery-scheduling': entry('Plan and execute scheduled delivery with pinned obligations and host-verified receipts.', ['scheduling-enabled delivery'], ['legacy delivery without a pinned scheduling policy'], ['approved baseline', 'policy', 'ticket plan'], ['scheduling plan', 'verified completion ledger']),
   'to-spec': entry('Synthesize confirmed product material into a PRD and BDD for independent council review.', ['PM drafting or revising approved intent'], ['unresolved discovery', 'technical SPEC or TDD'], ['accepted intent', 'product evidence', 'applicable design'], ['PRD', 'BDD scenarios', 'product_spec_basis']),
   'sandboxed-execution': entry('Isolate execution, preserve evidence and clean up task resources.', ['running tests or verification', 'installing dependencies or running third-party code', 'running mobile apps'], ['read-only review without execution'], ['candidate', 'commands', 'available runtime'], ['execution environment and evidence', 'cleanup outcome', 'reason for any unsandboxed run']),
   'engineering-principles': entry('Apply triggered engineering principles and check Clean Architecture and domain invariants.', ['technical decisions, implementation, review or retro'], ['product-only prioritization'], ['candidate or spec', 'context boundaries'], ['decision and scoped evidence']),

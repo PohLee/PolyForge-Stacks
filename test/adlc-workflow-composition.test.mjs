@@ -56,7 +56,7 @@ function makeHarness() {
 test('ADLC contracts use workflowInput business fields and leave legacy graph contracts unchanged', async () => {
   const engine = new GraphEngine({ store: new MemoryStore() });
   await engine.registerPack(pack);
-  assert.equal(pack.version, '1.0.4');
+  assert.equal(pack.version, '1.1.0');
   assert.equal(pack.compatibility.requiredCapabilities['workflow-composition'], '^1.0.0');
   assert.equal(pack.graphs.find(graph => graph.id === 'request-triage').workflowContract, undefined);
   assert.equal(pack.graphs.find(graph => graph.id === 'system-architecture').evidenceInputSource, undefined);
@@ -65,7 +65,8 @@ test('ADLC contracts use workflowInput business fields and leave legacy graph co
   const codeDelivery = pack.graphs.find(graph => graph.id === 'code-delivery-workflow');
   assert.equal(architecture.evidenceInputSource, 'workflowInput');
   assert.equal(codeDelivery.evidenceInputSource, 'workflowInput');
-  const composed = pack.graphs.find(graph => graph.id === 'architecture-review-composed');
+  assert.equal(pack.graphs.find(graph => graph.id === 'architecture-review-composed' && graph.version === '1.0.13').nodes.find(node => node.type === 'workflow').workflow.packVersion, '1.0.4');
+  const composed = pack.graphs.find(graph => graph.id === 'architecture-review-composed' && graph.version === '1.0.14');
   assert.deepEqual(composed.nodes.find(node => node.type === 'workflow').workflow,
     { packId: pack.id, packVersion: pack.version, graphId: architecture.id, graphVersion: architecture.version },
     'the composed child resolves inside the containing pack release');
@@ -93,7 +94,7 @@ test('ADLC contracts use workflowInput business fields and leave legacy graph co
 test('architecture-review-composed completes a real child through the trusted ADLC adapter and projects its validated artifact', async () => {
   const { raw, engine, api, startActorIds } = makeHarness();
   await raw.registerPack(pack);
-  const parentGraph = pack.graphs.find(graph => graph.id === 'architecture-review-composed');
+  const parentGraph = pack.graphs.find(graph => graph.id === 'architecture-review-composed' && graph.version === '1.0.14');
   const workflowNode = parentGraph.nodes.find(node => node.id === 'architecture-review');
   assert.equal(workflowNode.role, undefined, 'trusted system orchestration must not need a domain role');
   assert.deepEqual(pack.graphStartRoles['architecture-review-composed'], ['principal-engineer', 'cto-caio', 'human-owner']);

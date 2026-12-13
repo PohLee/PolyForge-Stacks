@@ -640,6 +640,33 @@ const profileSettings = {
 export const adlcProjectConfigSchema = {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   ...objectSchema({
+    delivery: { type: 'object', additionalProperties: true },
+    efficiency: objectSchema({
+      schema: { const: 'polyforge.efficiency-policy/1' },
+      revision: { type: 'integer', minimum: 1 },
+      mode: { enum: ['fixed', 'advisory', 'automatic'] },
+      scope: objectSchema({ companyId: nonemptyString, projectId: nonemptyString }, ['companyId', 'projectId']),
+      models: { type: 'array', items: objectSchema({ modelRef: nonemptyString, provider: nonemptyString,
+        family: nonemptyString, version: nonemptyString, aliases: { type: 'array', items: nonemptyString },
+        tools: { type: 'array', items: nonemptyString }, dataScope: { type: 'array', items: nonemptyString },
+        riskCeiling: { enum: ['low', 'medium', 'high'] },
+        context: objectSchema({ unit: nonemptyString, value: { type: 'number', minimum: 0 }, basis: nonemptyString }, []),
+        provenFor: { type: 'array', items: nonemptyString }, economical: { type: 'boolean' } }, []) },
+      adapters: { type: 'object', additionalProperties: objectSchema({ reportsModel: { enum: [true, false, 'unknown'] } }, []) },
+      pricing: objectSchema({ versions: { type: 'array', items: objectSchema({ version: nonemptyString,
+        effectiveFrom: nonemptyString, rates: { type: 'object', additionalProperties: objectSchema({ unit: nonemptyString,
+          input: { type: 'number', minimum: 0 }, output: { type: 'number', minimum: 0 } }, []) } }, []) } }, []),
+      substitution: objectSchema({ rules: { type: 'array', items: objectSchema({ seat: nonemptyString,
+        allow: { type: 'array', items: objectSchema({ from: nonemptyString, to: nonemptyString, kind: nonemptyString }, []) } }, []) } }, []),
+      routing: objectSchema({ minSamples: positiveIntegerSchema, factors: { type: 'array', items: nonemptyString }, newModel: nonemptyString }, []),
+      defaultOrder: { type: 'array', items: nonemptyString },
+      automation: objectSchema({ allowedSeats: { type: 'array', items: nonemptyString },
+        ceilings: objectSchema({ maxAssignmentsPerWave: positiveIntegerSchema }, []) }, []),
+      pilot: objectSchema({ minCohortSize: positiveIntegerSchema, coverageFloor: { type: 'number', minimum: 0, maximum: 1 }, qualityWindow: nonemptyString }, []),
+      reporting: objectSchema({ crossProject: { type: 'boolean' }, windowSource: { enum: ['fixed-observation-5h', 'provider-window', 'local-budget'] }, retention: nonemptyString }, []),
+      pins: { type: 'object', additionalProperties: nonemptyString }
+    }, []),
+    pools: { type: 'object', additionalProperties: { type: 'object' } },
     automationMode: { enum: ['manual', 'assisted', 'full-auto'], default: 'manual' },
     allowFullAuto: { type: 'boolean', default: false },
     ciPaths: { type: 'array', items: nonemptyString },
@@ -728,6 +755,12 @@ export function assessDeterministicRisk({ changes, dependencyChanges, ciPaths = 
 }
 
 export const metricDefinitions = Object.freeze({
+  dispatch: { formula: 'Dispatches started in the window', sourceEvents: ['dispatch.started'] },
+  checks: { formula: 'Checks completed in the window', sourceEvents: ['check.completed'] },
+  reviews: { formula: 'Reviews completed in the window', sourceEvents: ['review.completed'] },
+  rework: { formula: 'Rework events in the window', sourceEvents: ['rework.started'] },
+  integration: { formula: 'Integrations completed in the window', sourceEvents: ['integration.completed'] },
+  waits: { formula: 'Elapsed time spent waiting', sourceEvents: ['wait.started', 'wait.ended'] },
   gateWaitTime: { formula: 'Mean elapsed time from gate ready to decision, matched by gate attempt',
     sourceEvents: ['gate.ready', 'decision.recorded'] },
   reworkRate: { formula: 'Rework events / (rework events + node completions) in the window',

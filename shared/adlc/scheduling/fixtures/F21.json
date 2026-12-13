@@ -1,0 +1,51 @@
+{
+  "schema": "polyforge.scheduling-fixture/1",
+  "initial": {
+    "waves": [
+      {
+        "id": "w",
+        "tickets": [
+          {
+            "id": "t0",
+            "devMinutes": 15
+          },
+          {
+            "id": "t1",
+            "devMinutes": 15
+          },
+          {
+            "id": "t2",
+            "devMinutes": 15
+          },
+          {
+            "id": "t3",
+            "devMinutes": 15
+          }
+        ],
+        "repairReserve": [
+          {
+            "scope": "r0",
+            "returnAfterMinutes": 20,
+            "repairMinutes": 15,
+            "verification": {
+              "scheduled": true,
+              "receiptWithinMinutes": 0
+            }
+          },
+          {
+            "scope": "r1",
+            "returnAfterMinutes": 20,
+            "repairMinutes": 15,
+            "verification": {
+              "scheduled": true,
+              "receiptWithinMinutes": 0
+            }
+          }
+        ],
+        "promotionMinutes": 20
+      }
+    ]
+  },
+  "events": [],
+  "id": "F21"
+}

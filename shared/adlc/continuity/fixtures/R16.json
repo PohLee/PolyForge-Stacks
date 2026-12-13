@@ -1,0 +1,62 @@
+{
+  "id": "R16",
+  "schema": "polyforge.continuity-fixture/1",
+  "prd": [
+    "P2-08"
+  ],
+  "pins": {},
+  "capabilities": {},
+  "actors": [
+    {
+      "id": "A",
+      "kind": "portable",
+      "instance": "A"
+    },
+    {
+      "id": "B",
+      "kind": "graph-like",
+      "instance": "B"
+    }
+  ],
+  "initial": {},
+  "steps": [
+    {
+      "at": "2026-01-01T00:00:00Z",
+      "actor": "A",
+      "op": "freeze",
+      "args": {},
+      "expect": {}
+    },
+    {
+      "at": "2026-01-01T00:00:01Z",
+      "actor": "A",
+      "op": "refuse",
+      "args": {},
+      "expect": {}
+    },
+    {
+      "at": "2026-01-01T00:00:02Z",
+      "actor": "A",
+      "op": "thaw",
+      "args": {},
+      "expect": {}
+    },
+    {
+      "at": "2026-01-01T00:00:03Z",
+      "actor": "A",
+      "op": "lateReceipt",
+      "args": {},
+      "expect": {}
+    }
+  ],
+  "restarts": [],
+  "branches": [],
+  "controls": [
+    "thaw-without-proof",
+    "thaw-with-wrong-instance-proof",
+    "accept-after-refuse",
+    "old-host-appends-decisions",
+    "late-receipt-after-thaw",
+    "reissue-on-old-freeze"
+  ]
+}

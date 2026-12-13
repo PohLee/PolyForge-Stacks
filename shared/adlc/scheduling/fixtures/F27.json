@@ -1,0 +1,6 @@
+{
+  "description": "Unresolvable pinned graph must reject",
+  "graphId": "implementation",
+  "graphVersion": "0.1.99",
+  "expected": "reject"
+}

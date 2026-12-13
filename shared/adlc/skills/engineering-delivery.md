@@ -28,3 +28,7 @@ For complex or high-impact features, require `technical_design_context` at readi
 2. Define interfaces and tests in an accepted plan. Use ticket-planning to publish unique ticket IDs, independent deliverables, owners, verification and acyclic blocker edges in the `implementation-plan` output contract. For multi-agent work, use the ticket-planning guidance on integration evidence and write scope before making each delegation decision. Check shared mutable state, independent deliverables, tool conflicts and the integration check. Delegate through the authorized host when the work is independent or requires isolation. Retain the child execution ID, input, output and review evidence.
 3. Run the development loop on each slice. Build and test changed behavior, check protected behavior, and review code and test evidence. Record unresolved findings and a concrete rework target.
 4. Complete when all active branches and independent review cite the integrated candidate version, the gate decision is recorded, and retrospective observations are linked for future planning. Give the human owner one sourced observation and proposed change for the relevant attempt and candidate when a lesson is worth reusing. A rejected fix returns to classification and root-cause evidence.
+
+## Scheduled delivery
+
+For a scheduling-enabled run, use the approved plan and record each ticket once with its candidate, promotion receipt, execution identity and critical behavior proof. Preserve the existing integration and independent review gates.

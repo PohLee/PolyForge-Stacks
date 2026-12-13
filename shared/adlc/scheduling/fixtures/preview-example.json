@@ -1,0 +1,44 @@
+{
+  "schema": "polyforge.scheduling-fixture/1",
+  "id": "preview-example",
+  "prd": [
+    "P1-01"
+  ],
+  "pins": {
+    "kernel": "1.0.0",
+    "policy": "deliveryScheduling@1"
+  },
+  "capabilities": {},
+  "initial": {
+    "policy": {
+      "maxAgentsPerProject": 4,
+      "maxAgentsPerWave": 3
+    },
+    "pools": [
+      {
+        "poolId": "a",
+        "maxAgents": 3
+      },
+      {
+        "poolId": "b",
+        "maxAgents": 3
+      }
+    ],
+    "requests": [
+      {
+        "requestId": "a",
+        "ticketId": "a",
+        "projectId": "p1",
+        "waveId": "w1",
+        "deliveryKey": "d1",
+        "pool": "a",
+        "role": "development",
+        "class": "other-ready",
+        "readyAt": "2026-01-01T00:00:00Z"
+      }
+    ]
+  },
+  "steps": [],
+  "branches": [],
+  "controls": []
+}

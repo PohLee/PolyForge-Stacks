@@ -2,6 +2,7 @@ import { validateAdmissionPlan, checkAdmissionRoute } from '../admission.mjs';
 import { createHash } from 'node:crypto';
 import { councilGraph as implementationCouncil, councilSeats, opinionKind, publisher, checkOpinion,
   councilReport, checkReceipt, observedReceipt, publishCouncilReview, checkLivePull } from './code-council.mjs';
+import * as schedulingKernel from '../scheduling/index.mjs';
 import { pack } from '../index.mjs';
 import { acceptanceArtifacts, checkPlanRevision, checkTicketAcceptance, ticketAcceptanceEnabled } from './ticket-acceptance.mjs';
 import { readinessArtifacts, readinessIndex, checkReadinessArtifact } from './project-readiness.mjs';
@@ -722,6 +723,11 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     }];
   }
   return Object.freeze({
+    schedulingKernel,
+    async verifyUnitExecution(request) {
+      if (typeof services?.verifyUnitExecution !== 'function') throw new Error('Trusted verifyUnitExecution service is required');
+      return services.verifyUnitExecution(request);
+    },
     validateArtifact,
     validateRun,
     async startRun(args) {

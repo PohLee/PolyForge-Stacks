@@ -1,0 +1,23 @@
+{
+  "schema": "polyforge.continuity-fixture/1",
+  "id": "R21",
+  "prd": [
+    "P2-11"
+  ],
+  "pins": {},
+  "capabilities": {},
+  "actors": [
+    {
+      "id": "operator",
+      "kind": "portable",
+      "instance": "fixture"
+    }
+  ],
+  "initial": {
+    "scenario": "ask closure and reopening"
+  },
+  "steps": [],
+  "restarts": [],
+  "branches": [],
+  "controls": []
+}

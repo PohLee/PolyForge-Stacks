@@ -17,14 +17,14 @@ test('published pack registers with the core validator and has the lifecycle inv
     'request-triage', 'product-discovery', 'implementation', 'verification', 'small-change',
     'release-process', 'release-observation', 'production-monitoring', 'requirements-baseline', 'product-experiment', 'competitive-watch',
     'system-architecture', 'code-delivery', 'technical-design', 'design-drift',
-    'system-architecture-workflow', 'code-delivery-workflow', 'architecture-review-composed',
+    'system-architecture-workflow', 'code-delivery-workflow', 'architecture-review-composed', 'architecture-review-composed',
     'external-intel-rerank', 'requirements-baseline', 'requirements-baseline', 'requirements-baseline',
     'technical-design', 'implementation', 'verification', 'code-delivery', 'bug-fast-lane', 'verification',
     'architecture-improvement', 'technical-design', 'retro-correct', 'retro-correct', 'technical-design', 'technical-design', 'implementation', 'verification', 'bug-fast-lane',
-    'technical-design', 'technical-design', 'implementation', 'verification', 'technical-design', 'technical-design', 'implementation', 'implementation', 'technical-design', 'technical-design', 'verification', 'implementation', 'implementation'
+    'technical-design', 'technical-design', 'implementation', 'verification', 'technical-design', 'technical-design', 'implementation', 'implementation', 'technical-design', 'technical-design', 'verification', 'implementation', 'implementation', 'implementation', 'implementation-continue'
   ]);
   assert.equal(Object.keys(pack.roles).length, 10);
-  assert.equal(new Set(pack.graphs.map(graph => `${graph.id}@${graph.version}`)).size, 50);
+  assert.equal(new Set(pack.graphs.map(graph => `${graph.id}@${graph.version}`)).size, 53);
 });
 
 test('all ADLC roles reference the same bundled sandboxed execution skill', () => {
@@ -89,7 +89,7 @@ test('ADLC department heads report to the company CEO without changing review es
     'principal-engineer': 'cto-caio', 'lead-engineer': 'principal-engineer',
     'qa-engineer': 'cto-caio', 'security-engineer': 'cto-caio'
   };
-  assert.equal(pack.version, '1.0.4');
+  assert.equal(pack.version, '1.1.0');
   assert.deepEqual(Object.fromEntries(Object.values(pack.roles).map(role => [role.id, role.reportsToRole])), reportsTo);
   assert.deepEqual(Object.fromEntries(Object.values(pack.roles).map(role => [role.id, role.supervisorRole])), reviewEscalation);
   assert.deepEqual(Object.values(pack.roles).filter(role => role.reportsToRole === 'ceo').map(role => role.id).sort(), ['cpo', 'cto-caio']);
@@ -98,7 +98,7 @@ test('ADLC department heads report to the company CEO without changing review es
     assert.match(role.documents.role, /## Artifact review\n\nDefault review escalation role:/);
     assert.match(role.documents.instruction, /organizational reporting line.*Graph node/s);
   }
-  assert.deepEqual(pack.graphs.filter(graph => graph.id !== 'small-change').map(graph => graph.version), ['0.2.2', '0.2.3', '0.1.7', '0.1.7', '0.1.0', '0.1.0', '0.1.0', '0.1.1', '0.1.0', '0.1.0', '0.1.1', '0.1.0', '0.1.0', '0.1.0', '1.0.1', '1.0.0', '1.0.13', '0.1.0', '0.1.2', '0.1.3', '0.1.4', '0.1.1', '0.1.8', '0.1.8', '0.1.1', '0.1.0', '0.1.9', '0.1.0', '0.1.2', '0.1.1', '0.1.0', '0.1.3', '0.1.4', '0.1.9', '0.1.10', '0.1.1', '0.1.5', '0.1.6', '0.1.10', '0.1.11', '0.1.7', '0.1.8', '0.1.11', '0.1.12', '0.1.9', '0.1.10', '0.1.12', '0.1.13', '0.1.14']);
+  assert.deepEqual(pack.graphs.filter(graph => graph.id !== 'small-change').map(graph => graph.version), ['0.2.2', '0.2.3', '0.1.7', '0.1.7', '0.1.0', '0.1.0', '0.1.0', '0.1.1', '0.1.0', '0.1.0', '0.1.1', '0.1.0', '0.1.0', '0.1.0', '1.0.1', '1.0.0', '1.0.13', '1.0.14', '0.1.0', '0.1.2', '0.1.3', '0.1.4', '0.1.1', '0.1.8', '0.1.8', '0.1.1', '0.1.0', '0.1.9', '0.1.0', '0.1.2', '0.1.1', '0.1.0', '0.1.3', '0.1.4', '0.1.9', '0.1.10', '0.1.1', '0.1.5', '0.1.6', '0.1.10', '0.1.11', '0.1.7', '0.1.8', '0.1.11', '0.1.12', '0.1.9', '0.1.10', '0.1.12', '0.1.13', '0.1.14', '0.2.0', '0.1.0']);
   assert.equal(pack.policies.cpoCtoConflict.protocolVersion, 2);
 });
 
@@ -170,7 +170,7 @@ test('important artifact tasks self review and hand off to an independent review
       assert.equal(node.review, undefined);
       continue;
     }
-    if (graph.id === 'implementation' && graph.version === '0.1.14' &&
+    if (['implementation', 'implementation-continue'].includes(graph.id) && ['0.1.14', '0.2.0', '0.1.0'].includes(graph.version) &&
         ['council-a', 'council-b', 'council-c', 'publish-code-council'].includes(node.id)) {
       assert.equal(node.review, undefined, 'Council positions and their publication receipt go directly to implementation acceptance');
       continue;

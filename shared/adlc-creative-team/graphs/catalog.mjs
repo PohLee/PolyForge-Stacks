@@ -155,6 +155,7 @@ export const graphs = [
     decision('assurance-disposition','design-director','design-assurance-disposition',['verified','revision-required','incomplete']),end('verified','design_verified'),end('revision','revision_required'),end('incomplete','verification_incomplete')
   ],[edge('pin-review-subject','visual-review'),edge('pin-review-subject','behavior-review'),edge('visual-review','assurance-reviews-ready'),edge('behavior-review','assurance-reviews-ready'),edge('assurance-reviews-ready','disposition'),edge('disposition','assurance-disposition'),edge('assurance-disposition','verified','verified'),edge('assurance-disposition','revision','revision-required'),edge('assurance-disposition','incomplete','incomplete')]),
 
+  // Design assurance 0.2 remains unavailable until both hosts enforce observation and matrix proof.
   graph('brand-campaign-assets','read-campaign-brief',[
     task('read-campaign-brief','brand-voice-content','Pin campaign objective, audience, claims, channels, language, and accepted brand baseline.',{requiredInputs:['creative_brief','brand_baseline'],produces:['campaign_brief']}),
     task('campaign-concept','art-director','Create a campaign concept grounded in brand strategy and substantiated claims.',{requiredInputs:['campaign_brief'],produces:['campaign_concept']}),

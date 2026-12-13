@@ -8,7 +8,7 @@ const definition = JSON.parse(
   readFileSync(new URL('../dist/portable/adlc/definition.json', import.meta.url)),
 );
 const graph = (id, version) => definition.graphs.find((item) => item.id === id && item.version === version);
-const parent = graph('architecture-review-composed', '1.0.13');
+const parent = graph('architecture-review-composed', '1.0.14');
 const child = graph('system-architecture-workflow', '1.0.1');
 const input = { system_id: 'orders', architecture_brief: 'Define bounded write access.' };
 const baseline = {

@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { PILOT_DEFAULTS, HARD_BOUNDS } from './scheduling/policy.mjs';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -35,6 +36,7 @@ for (const role of ['cto-caio', 'principal-engineer', 'lead-engineer', 'product-
 for (const role of ['cto-caio', 'principal-engineer', 'lead-engineer', 'qa-engineer']) roleSkills[role].push('code-delivery', 'check-execution');
 for (const role of ['cto-caio', 'principal-engineer', 'lead-engineer', 'qa-engineer']) roleSkills[role].push('technical-design-review');
 for (const role of ['cto-caio', 'principal-engineer', 'lead-engineer']) roleSkills[role].push('design-drift');
+for (const role of ['principal-engineer', 'lead-engineer']) roleSkills[role].push('delivery-scheduling');
 roleSkills.cpo.push('verification-review');
 for (const role of ['product-owner', 'product-manager']) roleSkills[role].push('incoming-request-advisor', 'requirements-handoff');
 for (const role of ['cpo', 'internal-product-analyst', 'external-product-analyst', 'product-manager', 'product-owner']) roleSkills[role].push('autonomous-investigation');
@@ -78,7 +80,8 @@ function loadRole(spec, skillProfile = spec.id) {
 }
 
 const roles = Object.fromEntries(roleCatalog.map(spec => [spec.id, loadRole(spec)]));
-const packVersion = '1.0.4';
+const packVersion = '1.1.0';
+const kernelDigest = `sha256:${digest(['scheduling', 'continuity', 'efficiency'].flatMap(dir => readdirSync(resolve(root, dir)).filter(name => name.endsWith('.mjs')).sort().map(name => `${dir}/${name}\n${readText(resolve(root, dir, name))}`)).join('\n'))}`;
 // The source templates for intake and discovery lack G1. Only expose their admission-aware forms.
 const otherLifecycleGraphs = lifecycleGraphs.filter(g => !admissionGraphs.some(current => current.id === g.id));
 const graphs = [...admissionGraphs, ...engineeringGraphs, ...otherLifecycleGraphs, ...architectureDeliveryGraphs, ...designAssuranceGraphs, ...workflowCompositionGraphs, ...targetWorkflowGraphs, ...targetTechnicalGraphs];
@@ -99,7 +102,7 @@ export const pack = {
     coreRange: '>=0.8.12 <0.9.0',
     contracts: { graph: 1, decision: 1, evidence: 1 },
     requiredCapabilities: { 'company-control': '>=1.0.0 <2.0.0', 'cross-pack-plans': '>=1.0.0 <2.0.0', 'cross-pack-handoff': '>=1.0.0 <2.0.0', 'workflow-composition': '^1.0.0' },
-    optionalCapabilities: { 'temporary-agents': '>=1.0.0 <2.0.0', 'temporary-agent-snapshot': '>=1.0.0 <2.0.0', 'shadow-review-execution': '>=1.0.0 <2.0.0', 'verified-release-event': '>=1.0.0 <2.0.0', 'dashboard-read-model': '>=1.0.0 <2.0.0' }
+    optionalCapabilities: { 'delivery-scheduling': '^1.0.0', 'temporary-agents': '>=1.0.0 <2.0.0', 'temporary-agent-snapshot': '>=1.0.0 <2.0.0', 'shadow-review-execution': '>=1.0.0 <2.0.0', 'verified-release-event': '>=1.0.0 <2.0.0', 'dashboard-read-model': '>=1.0.0 <2.0.0' }
   },
   organization: { executiveRole: 'ceo', roleScope: 'company', packRolesNamespace: 'adlc' },
   dashboard: {
@@ -110,7 +113,7 @@ export const pack = {
       { id: 'unresolved-reviews', label: 'Unresolved severe reviews', source: 'reviews.severeOpen' }
     ],
     views: [
-      { id: 'delivery', label: 'Delivery work', kind: 'run-list', graphIds: ['request-triage', 'product-discovery', 'product-experiment', 'requirements-baseline', 'technical-design', 'implementation', 'bug-fast-lane', 'architecture-improvement', 'retro-correct', 'small-change', 'verification', 'design-drift', 'system-architecture', 'code-delivery', 'system-architecture-workflow', 'architecture-review-composed', 'code-delivery-workflow'] },
+      { id: 'delivery', label: 'Delivery work', kind: 'run-list', graphIds: ['request-triage', 'product-discovery', 'product-experiment', 'requirements-baseline', 'technical-design', 'implementation', 'implementation-continue', 'bug-fast-lane', 'architecture-improvement', 'retro-correct', 'small-change', 'verification', 'design-drift', 'system-architecture', 'code-delivery', 'system-architecture-workflow', 'architecture-review-composed', 'code-delivery-workflow'] },
       { id: 'product-learning', label: 'Product learning', kind: 'run-list', graphIds: ['product-experiment', 'competitive-watch', 'external-intel-rerank'] },
       { id: 'release', label: 'Release and observation', kind: 'run-list', graphIds: ['release-process', 'release-observation', 'production-monitoring'] },
       { id: 'decisions', label: 'Product decisions and history', kind: 'decision-history' }
@@ -142,6 +145,7 @@ export const pack = {
     'competitive-watch': ['external-product-analyst', 'product-manager', 'cpo', 'human-owner'],
     'small-change': ['human-owner'],
     'bug-fast-lane': ['product-owner', 'principal-engineer', 'human-owner'],
+    'implementation-continue': ['product-owner', 'principal-engineer', 'cto-caio', 'human-owner'],
     implementation: ['product-owner', 'principal-engineer', 'cto-caio', 'human-owner'],
     verification: ['product-owner', 'cpo', 'cto-caio', 'human-owner'],
     'release-process': ['product-owner', 'cto-caio', 'human-owner'],
@@ -154,6 +158,7 @@ export const pack = {
   policyDocuments: { operatingPolicies, evidenceContracts },
   policyDocumentDigests: { operatingPolicies: digest(operatingPolicies), evidenceContracts: digest(evidenceContracts) },
   runtimeRequirements: {
+    deliveryScheduling: 'Hosts must verify the baseline and scheduling policy before dispatch, authenticate independent execution receipts, and enforce the pinned scheduling contracts.',
     coreContracts: 'Requires pinned Core 0.8.x with the declared graph, decision, and evidence contracts. Host check runner is an explicit capability; verify external evidence authenticity and select current approved baselines before dispatch.',
     binding: 'Bind every role to a runtime actor at deployment. An agent may hold several roles where permitted. Provision one Chief Technology Officer under cto-caio.',
     independentReview: 'The review execution/session identity must differ from every author execution named by independentOf; one Agent may hold both roles in separate executions.',
@@ -162,6 +167,7 @@ export const pack = {
     capabilities: 'Resolve each role capabilityRequirement to a real tool, permission or harness before dispatch. Bundled skills are prompt instructions, not claims about installed tools.',
     releaseExecution: 'The host must verify that the acceptance decision covers the exact candidate, enforce the named human release-start decision on its exact plan and candidate before any production action, and validate the execution event against that authorization. Start release-observation only from that verified event; the Graph never invokes a pipeline or certifies a release.',
     monitoringInput: 'The host supplies a versioned monitoring plan and sourced observations with freshness. Scheduling, telemetry collection, paging and automatic recovery are external capabilities; absence of an alert is not health evidence.',
+    historicalWorkflowDependency: 'For architecture-review-composed@1.0.13, the host must install and enable adlc@1.0.4 with release digest sha256:ff551498e871552d6de90965514411f3ed6f073bfc12ca930c71a9f0caad75e1 and system-architecture-workflow@1.0.1 with graph digest sha256:7b4f4d464b3a4d867f08e333f6a4921b621b411100ba65d7179596cfa4c60fd4. Pin a trusted compatible ADLC adapter for that release using canonical Pack digest sha256:b40c161e354f7afa0ed14f3131b458f4ae642e41672c68b222b7af064c5383fc and enforce all workflow composition requirements. architecture-review-composed@1.0.14 uses adlc@1.1.0.',
     workflowComposition: 'The additive system-architecture-workflow@1.0.1 and code-delivery-workflow@1.0.0 entry graphs accept business fields only in input.workflowInput and return a validated projection of the completed evidence-producing task output only after governed completion. They declare evidenceInputSource=workflowInput so existing architecture/delivery validators consume those business fields without copying them into trusted host fields. Legacy Graph contracts and trusted input envelope behavior are unchanged. architecture-review-composed@1.0.2 maps system_id and architecture_brief from parent workflowInput to the exact child workflowInput and starts through Core atomic child binding as the original root actor with no business input enrichment. The Host must install and pin the exact Pack digest, authorize the parent graph start, enforce exact installed/enabled child versions and child graphStartRoles, pin the same ADLC adapter before dispatch, and reconcile via trusted system orchestration. Retain existing evidence validators, product-decision checks, actor/execution provenance and human decision rules; do not expose raw child start as an Agent operation.',
     triageSources: 'The host verifies issue/PR history, duplicate checks and reporter updates; it may pass a recorded ready triage report into discovery or implementation.',
     ticketTracker: 'The host retains completed ticket IDs and evidence, computes the ready frontier, and dispatches only unblocked work.',
@@ -192,6 +198,7 @@ export const pack = {
     productManagerSkills: 'https://github.com/deanpeters/Product-Manager-Skills/tree/cfcb697'
   },
   policies: {
+    deliveryScheduling: { policyVersion: '1', kernel: '1.1.0', kernelDigest, defaults: PILOT_DEFAULTS, hardBounds: HARD_BOUNDS },
     reviewDiversity: { primary: 'distinctVendor', fallback: 'family-or-version', require: 'trusted-model-identity-and-independent-execution', unavailable: 'stop', judgeVendorNotIn: 'mandatory' },
     acceptanceProof: { coverage: 'every-criterion-once', fail: 'blocks-accept', unverified: 'human-owner-exception-with-reason-risk-and-matrix-version' },
     requestTriage: { outcomes: ['ready', 'needs-info', 'closed'], followUp: 'prior-needs-info-report-and-reporter-update', route: 'optional-ready-handoff', hold: 'stop-automatic-progression' },
