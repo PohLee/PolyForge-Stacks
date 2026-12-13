@@ -1,16 +1,17 @@
 ﻿import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
+import { verifyHostReleaseRecord } from './host-release-evidence.mjs';
 
 // A release is ready only when each scenario has one passing record from each host
 // and the independently normalized traces agree. Missing evidence stays visible.
-export function aggregateSchedulingRelease(records) {
-  return aggregateRelease(records, [['F', 27]]);
+export function aggregateSchedulingRelease(records, authority) {
+  return aggregateRelease(records, [['F', 27]], authority);
 }
-export function aggregateDeliveryRelease(records) {
-  return aggregateRelease(records, [['F', 27], ['R', 26], ['E', 12]]);
+export function aggregateDeliveryRelease(records, authority) {
+  return aggregateRelease(records, [['F', 27], ['R', 26], ['E', 12]], authority);
 }
-function aggregateRelease(records, groups) {
+function aggregateRelease(records, groups, authority) {
   if (!Array.isArray(records)) throw new TypeError('Expected an array of result records');
   const mismatches = [];
   const digest = /^sha256:[a-f0-9]{64}$/;
@@ -23,6 +24,7 @@ function aggregateRelease(records, groups) {
   }
   for (const scenario of scenarios) {
     const pair = [];
+    const producers = [];
     for (const host of hosts) {
       const matches = records.filter(record => record?.scenario === scenario && record?.host === host);
       if (matches.length !== 1) {
@@ -35,11 +37,18 @@ function aggregateRelease(records, groups) {
           !record.rawEvidence || !record.capabilities || typeof record.capabilities !== 'object' || Array.isArray(record.capabilities)) {
         mismatches.push({ scenario, host, reason: 'invalid_or_failed_record' });
       }
+      const verification = verifyHostReleaseRecord(record, authority);
+      if (!verification.valid) mismatches.push({ scenario, host, reason: verification.reason });
+      else producers.push(verification);
       pair.push(record);
     }
     if (pair.length === 2 && (pair[0].normalizedTraceDigest !== pair[1].normalizedTraceDigest ||
         pair[0].definitionDigest !== pair[1].definitionDigest || pair[0].stacksCommit !== pair[1].stacksCommit)) {
       mismatches.push({ scenario, reason: 'host_mismatch' });
+    }
+    if (producers.length === 2 && (producers[0].producerId === producers[1].producerId ||
+        producers[0].instanceId === producers[1].instanceId || producers[0].keyFingerprint === producers[1].keyFingerprint)) {
+      mismatches.push({ scenario, reason: 'host_producers_not_independent' });
     }
   }
   const releases = new Set(records.filter(record => scenarios.includes(record?.scenario) && hosts.includes(record?.host))

@@ -18,7 +18,7 @@ test('release records require exactly two passing, matching host traces per scen
     definitionDigest: digest, hostBuild: 'build', capabilities: {}, observed: 'pass',
     rawEvidence: 'evidence', normalizedTraceDigest: digest,
   }))).flat();
-  assert.equal(aggregateSchedulingRelease(records).status, 'ready');
+  assert.equal(aggregateSchedulingRelease(records).status, 'blocked', 'plain JSON is not live-host proof');
   assert.equal(aggregateSchedulingRelease(records.slice(1)).status, 'blocked');
   assert.equal(aggregateSchedulingRelease([...records, records[0]]).status, 'blocked');
   const divergent = structuredClone(records);

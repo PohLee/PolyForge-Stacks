@@ -43,6 +43,7 @@ const usage = `PolyForge portable runtime
   submit|review|decide --run ID --data FILE [--project DIR]
   schedule preview [--run ID] [--policy FILE] [--project DIR]
   schedule request|checkpoint|resume --run ID --data FILE [--project DIR]
+  schedule enable|plan|confirm-start|confirm-exit|confirm-never-started|reconcile --run ID --data FILE [--project DIR]
 
 Inputs and data are JSON files. Personal manual reviews and decisions return a chat confirmation request.
 See docs/running.md for harness replies and signed operator setup.`;
@@ -64,7 +65,13 @@ try {
   const common = { project: opts.project, runId: opts.run };
   let result;
   if (command === 'schedule') {
-    if (['request', 'checkpoint', 'resume'].includes(scheduleCommand)) {
+    if (['enable', 'plan', 'confirm-start', 'confirm-exit', 'confirm-never-started', 'reconcile'].includes(scheduleCommand)) {
+      if (!opts.run || !opts.data || Object.keys(opts).some(option => !['run', 'data', 'project'].includes(option)))
+        throw new Error('schedule command requires --run and --data; accepts --project');
+      // A path, environment variable or JSON claim cannot establish protected
+      // broker custody or an authenticated idempotent harness spawn API.
+      throw new Error('scheduler_host_unavailable: authenticated broker and idempotent harness dispatch required');
+    } else if (['request', 'checkpoint', 'resume'].includes(scheduleCommand)) {
       if (!opts.run || !opts.data || Object.keys(opts).some(option => !['run', 'data', 'project'].includes(option)))
         throw new Error('schedule command requires --run and --data; accepts --project');
       result = { request: requestSchedule, checkpoint: checkpointSchedule, resume: resumeSchedule }[scheduleCommand](

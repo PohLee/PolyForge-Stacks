@@ -101,7 +101,63 @@ Waves do not need to invent a future SHA. Unknown review scope is rejected even
 when a caller supplies complete identity mappings. The existing queue API does
 not execute work and is not evidence of production apply-gate enforcement.
 
-## Test evidence
+## Host-completion integration in progress
+
+Remote CI passed for the committed repair pair: all four Stacks checks on
+`b8cca31` and the Graph check on `373a739`. Those results do not cover the newer,
+uncommitted host-completion source described below, or replace Council approval.
+
+The current source adds a host-authenticated Graph `verify-unit-execution`
+command backed by native dispatch, heartbeat, assignment and checkout facts.
+Caller JSON does not establish company, actor or reservation-fence authority.
+Terminal execution verification links the preceding native observations through
+the host-persisted terminal transition proof after that transition advances the
+fence. Review session isolation still requires independent native evidence; a
+heartbeat run ID does not provide it.
+
+Portable and Graph freeze/thaw adapters now persist control events and owner
+state together. Isolated PostgreSQL coverage uses the complete migration chain
+and exercises signed refusal, stale epochs, competing operations, outstanding
+cost and a reservation race. These adapter tests do not establish production
+worker or CLI integration, receiver-store rollback protection or live acceptance.
+
+Shared admission now distinguishes a host-identified foreign company's pool
+occupancy from local organization and project occupancy. It counts the foreign
+entry's shared pool hold and outstanding cost. Missing company identity and
+contradictory scope projections still block admission.
+
+Matrix measurements reject missing or nonfinite target dimensions, malformed
+geometry and invalid thresholds instead of silently passing. A console exemption
+must reference the pinned rule set, and malformed bundles return rejection. The
+matrix workflow remains unavailable pending its authoritative job journal and
+host integration.
+
+Portable has a private versioned TSV projection service and an after-commit
+continuity wrapper. The isolation-canary tests use simulated principals; actual
+protected storage, rollback anchoring and engine integration remain required.
+Graph now has private plugin-table projection storage, current-access filtered
+views and owner-authorized rebuild with transactional preservation of replaced
+projections. Its four isolated PostgreSQL tests exercise the actual export and
+continuity-store APIs. Worker-route and native access-policy wiring are still
+needed. PostgreSQL JSONB changes object key order, so sidecar verification now
+uses canonical content comparison rather than insertion order.
+
+[Host release evidence](design/host-release-evidence.md) now requires protected
+producer anchors, independent host signatures and retained raw trace bytes.
+Synthetic signature fixtures validate the protocol only. Live Paperclip testing
+is paused at the owner's request, and the required 130 live records remain an
+open acceptance condition.
+
+## Validation evidence
+
+The host-foundation candidate passed 624 Stacks tests with one optional skip,
+plus snapshot/build/check and offline ADLC, Creative and combined archive runs.
+The Graph full suite passed 1,235 tests with one optional skip and actual
+disposable PostgreSQL enabled. A subsequent two-test compiled-artifact check
+verified the embedded immutable baseline and private export factories after the
+worker packaging addition. The final paired build is checked separately against
+the committed source identities. These results do not replace a new Council
+verdict or any live-host acceptance record.
 
 Focused tests include adversarial regressions at actual shared-kernel and host
 boundaries, independent package import, and PostgreSQL migrations, ownership

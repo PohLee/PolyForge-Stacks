@@ -1,0 +1,153 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign, verify } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createMatrixHost, createMatrixJournal } from '../runtime/matrix-host.mjs';
+import { readDocument, writeDocument } from '../runtime/scheduler-store.mjs';
+import { canonical } from '../shared/adlc/scheduling/index.mjs';
+import { verifyMatrixBundle } from '../shared/adlc/continuity/matrix.mjs';
+
+// Fake custody, capture, attestation, and resource services test protocol only.
+// They do not establish real browser capture, isolation, or host evidence.
+function fixture(t,options={}) {
+ const directory=mkdtempSync(path.join(os.tmpdir(),'matrix-host-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));
+ const journalKey=generateKeyPairSync('ed25519'),executorKey=generateKeyPairSync('ed25519');
+ const signer={sign:data=>sign(null,data,journalKey.privateKey).toString('base64'),verify:(data,sig)=>verify(null,data,journalKey.publicKey,Buffer.from(sig,'base64'))};
+ const custody={attest:x=>({...x,fixture:'only'}),verify:e=>e.fixture==='only'};
+ const journal=createMatrixJournal({directory,projectId:'p',deliveryId:'d',custody,signer});
+ const comparison={projectId:'p',deliveryId:'d',base:'a',candidate:'b',buildDigest:'build',subjectVersion:'sha-b',diff:['ui/page']};
+ const impact={approvedBy:'owner',digest:'impact',rules:[{glob:'ui/**',class:'frontend',surfaces:['app']},{glob:'src/**',class:'backend'}]};
+ const plan={matrixId:'matrix',approvedProviders:['host'],rows:[{rowId:'row1',viewport:{w:10,h:20},dpr:1}],rules:{}};
+ const factsService={readComparison:async()=>structuredClone(comparison)};
+ const impactService={readApproved:async()=>structuredClone(impact),verifyApproval:()=>true};
+ const planService={readApproved:async()=>structuredClone(plan),verifyApproval:()=>true};
+ const signingService={keyId:'executor',sign:data=>sign(null,data,executorKey.privateKey).toString('base64'),verify:(data,sig)=>verify(null,data,executorKey.publicKey,Buffer.from(sig,'base64'))};
+ const counts={capture:0,reserve:0,release:0,probe:0};
+ const result=(binding,fail=false)=>({files:{png:Buffer.from('fixture-png'),geometry:Buffer.from('fixture-geometry'),events:Buffer.from('fixture-events')},facts:{document:{scrollWidth:fail?20:10,clientWidth:10},clipChecks:[],measurementReliable:true,controls:[],collection:{startedBeforeNavigation:true,completedAtReadiness:true},entries:[]},sessionEvidence:{echoedContextId:binding.contextId,echoedObservationId:binding.observationId,navigationId:binding.navigationId,checkpoint0:'x',checkpoint1:'x',buildDigestObserved:binding.buildDigest,width:binding.viewport.w*binding.dpr,height:binding.viewport.h*binding.dpr}});
+ const adapters={host:{probe:async()=>{counts.probe++;return {usable:true}},capture:async({binding})=>{counts.capture++;return result(binding)}}};
+ const reservationService={reserve:async c=>{counts.reserve++;return {id:'r-'+c.attemptId}},verifyReservation:(r,c)=>r.id==='r-'+c.attemptId,release:async c=>{counts.release++;return {id:c.reservation.id}},verifyRelease:(r,c)=>r.id===c.reservation.id,reconcile:async()=>null,verifyReconciliation:()=>false};
+ const config={journal,factsService,impactService,planService,adapters,reservationService,signingService,budget:{matrixRuns:2,maxPerBuild:2},projectId:'p',deliveryId:'d',...options};
+ return {directory,journal,journalKey,executorKey,comparison,impact,plan,config,adapters,reservationService,signingService,counts,result,host:createMatrixHost(config)};
+}
+test('fixture protocol: backend and unknown diff never capture or charge',async t=>{
+ const f=fixture(t);f.comparison.diff=['src/file'];
+ assert.equal((await f.host.run({operationId:'back'})).status,'not-applicable');
+ f.comparison.diff=['unknown/file'];assert.equal((await f.host.run({operationId:'unknown'})).status,'hold-pe');
+ assert.equal(f.counts.capture,0);assert.equal(f.counts.reserve,0);assert.equal(f.journal.read().starts.length,0);
+});
+test('fixture protocol: journaled, signed attempts require reservations and finite starts',async t=>{
+ const f=fixture(t),result=await f.host.run({operationId:'one'});
+ assert.equal(result.status,'completed');assert.equal(result.verdict,'captured');assert.equal(result.certification,'incomplete');
+ const state=f.journal.read();assert.equal(state.starts.length,1);assert.equal(state.jobs.length,1);assert.equal(state.attempts[0].state,'completed');assert.equal(state.attempts[0].started,true);assert.ok(state.attempts[0].signature);assert.ok(state.attempts[0].releaseReceipt);assert.equal(f.counts.reserve,1);assert.equal(f.counts.release,1);
+ const signed=f.journal.signedSnapshot();assert.equal(verify(null,Buffer.from(`polyforge.matrix-journal/1\n${canonical(signed.body)}`),f.journalKey.publicKey,Buffer.from(signed.signature,'base64')),true);
+ assert.equal((await f.host.resume({operationId:'one'})).status,'completed');assert.equal(f.journal.read().starts.length,1);
+ assert.equal((await f.host.run({operationId:'two'})).status,'completed');
+ assert.equal((await f.host.run({operationId:'three'})).reasonCode,'matrix_budget_exhausted');assert.equal(f.counts.capture,2);
+});
+test('fixture protocol: a JSON authoritative flag cannot certify even a valid signed bundle',async t=>{
+ const f=fixture(t);await f.host.run({operationId:'op'});
+ const state=f.journal.read(),job=state.jobs[0],a=state.attempts[0];
+ const manifest={schema:'polyforge.matrix-manifest/1',timestamp:a.record.timestamp,executor:{keyId:'executor'},planDigest:job.planDigest,matrixDigest:job.matrixDigest,buildDigest:job.buildDigest,subjectVersion:job.subjectVersion,expectedRows:['row1'],attempts:[a.attemptId],selected:[{rowId:'row1',attemptId:a.attemptId}],rowSignatureRefs:[{attemptId:a.attemptId,signature:a.signature}]};
+ const signature=f.signingService.sign(Buffer.from(`polyforge.matrix-manifest/1\n${canonical(manifest)}`));
+ const files=Object.fromEntries(Object.entries(a.files).map(([key,value])=>[key,Buffer.from(value.base64,'base64')]));
+ const bundle={manifest,signature,attempts:[{record:a.record,signature:a.signature,files,facts:a.facts,binding:a.binding,sessionEvidence:a.sessionEvidence}],authoritativeJournalVerified:true};
+ const expected={planDigest:job.planDigest,matrixDigest:job.matrixDigest,buildDigest:job.buildDigest,subjectVersion:job.subjectVersion,rows:['row1'],startedAttemptIds:[a.attemptId],rules:job.plan.rules,authoritativeJournalVerified:true};
+ const trust={anchors:[{keyId:'executor',spki:f.executorKey.publicKey,role:'executor',principal:'fixture',validFrom:'2000-01-01T00:00:00Z',validTo:'2100-01-01T00:00:00Z'}]};
+ assert.equal(verifyMatrixBundle(bundle,trust,expected).status,'incomplete');
+});
+test('fixture protocol: same-build retries preserve a correlated failure',async t=>{
+ const f=fixture(t);f.adapters.host.capture=async({binding})=>{f.counts.capture++;return f.result(binding,f.counts.capture===1)};
+ assert.equal((await f.host.run({operationId:'first'})).verdict,'fail');
+ const second=await f.host.run({operationId:'second'});assert.equal(second.verdict,'fail');
+ const history=f.journal.read().attempts;assert.equal(history.length,2);assert.equal(second.rows[0].selectedAttemptId,history[0].attemptId);
+});
+
+test('fixture protocol: changed plan ID cannot wash a failure; a new approved build is rechecked',async t=>{
+ const f=fixture(t);let failure=true;
+ f.adapters.host.capture=async({binding})=>f.result(binding,failure);
+ assert.equal((await f.host.run({operationId:'failed-build'})).verdict,'fail');
+ failure=false;f.plan.matrixId='new-plan-id';
+ assert.equal((await f.host.run({operationId:'same-build'})).verdict,'fail');
+ f.comparison.buildDigest='fixed-build';f.comparison.candidate='fixed-sha';f.comparison.subjectVersion='fixed-version';
+ const host=createMatrixHost({...f.config,budget:{matrixRuns:3,maxPerBuild:2}});
+ assert.equal((await host.run({operationId:'fixed-build'})).verdict,'captured');
+ const history=f.journal.read().attempts;
+ assert.equal(history.length,3);assert.equal(history[0].record.checkResults[0].result,'fail');
+ assert.equal(f.host.status({operationId:'failed-build'}).verdict,'fail');
+});
+test('fixture protocol: capability loss after capture never falls back; resume keeps charge and history',async t=>{
+ const f=fixture(t);let first=true;f.adapters.host.capture=async({binding})=>{f.counts.capture++;if(first){first=false;throw Error('fixture lost');}return f.result(binding)};
+ const initial=await f.host.run({operationId:'op'});assert.equal(initial.status,'interrupted');
+ const resumed=await f.host.resume({operationId:'op'});assert.equal(resumed.status,'completed');assert.equal(resumed.verdict,'unverified');
+ const state=f.journal.read();assert.equal(state.starts.length,1);assert.deepEqual(state.attempts.map(a=>a.state),['unknown','completed']);
+});
+test('fixture protocol: locks end before async capture and competing calls do not recapture',async t=>{
+ const f=fixture(t);let started,release;const begun=new Promise(r=>started=r),gate=new Promise(r=>release=r);
+ f.adapters.host.capture=async({binding})=>{f.counts.capture++;started();await gate;return f.result(binding)};
+ const running=f.host.run({operationId:'op'});await begun;
+ assert.equal(f.journal.read().attempts[0].state,'capturing');
+ assert.equal((await f.host.run({operationId:'op'})).status,'in_progress');
+ release();assert.equal((await running).status,'completed');assert.equal(f.counts.capture,1);
+});
+test('fixture protocol: a changed build after reservation releases without capturing',async t=>{
+ const f=fixture(t);let begun,release;const ready=new Promise(r=>begun=r),gate=new Promise(r=>release=r);
+ f.reservationService.reserve=async c=>{begun();await gate;return {id:'r-'+c.attemptId}};
+ const running=f.host.run({operationId:'op'});await ready;f.comparison.candidate='changed';release();
+ const result=await running;assert.equal(result.status,'interrupted');assert.equal(f.counts.capture,0);assert.equal(f.counts.release,1);
+ assert.equal(f.journal.read().attempts[0].state,'cancelled');assert.equal(f.journal.read().starts.length,1);
+});
+test('fixture protocol: unverified release blocks resume until independent reconciliation',async t=>{
+ const f=fixture(t);f.reservationService.verifyRelease=()=>false;
+ const result=await f.host.run({operationId:'op'});assert.equal(result.status,'interrupted');assert.equal(f.counts.capture,1);
+ assert.equal((await f.host.run({operationId:'other'})).reasonCode,'resource_unsettled');assert.equal(f.journal.read().starts.length,1);
+ assert.equal((await f.host.resume({operationId:'op',reconcile:true})).reasonCode,'reconciliation_unverified');
+ f.reservationService.reconcile=async()=>({disposition:'settled',executionStopped:true,reservationReleased:true,ref:'fixture-receipt'});f.reservationService.verifyReconciliation=proof=>proof.ref==='fixture-receipt';
+ const resumed=await f.host.resume({operationId:'op',reconcile:true});assert.equal(resumed.status,'completed');assert.equal(f.counts.capture,1);
+ assert.equal(f.journal.read().starts.length,1);assert.equal(f.journal.read().attempts[0].reconciliation.ref,'fixture-receipt');
+});
+test('fixture protocol: a late same-build failure stays visible after a retry passes',async t=>{
+ const f=fixture(t);let started,release;const begun=new Promise(r=>started=r),gate=new Promise(r=>release=r);let count=0;
+ f.adapters.host.capture=async({binding})=>{count++;if(count===1){started();await gate;return f.result(binding,true);}return f.result(binding,false)};
+ f.reservationService.reconcile=async()=>({disposition:'stopped',executionStopped:true,reservationReleased:true,ref:'fixture'});f.reservationService.verifyReconciliation=proof=>proof.ref==='fixture';
+ const first=f.host.run({operationId:'op'});await begun;
+ assert.equal((await f.host.resume({operationId:'op',reconcile:true})).status,'completed');
+ release();assert.equal((await first).status,'stale_attempt');
+ assert.equal(f.host.status({operationId:'op'}).verdict,'fail');
+ assert.equal(f.journal.read().late[0].payload.record.checkResults[0].result,'fail');
+});
+test('fixture protocol: missing signing, resource proof, or changed basis fail closed',async t=>{
+ const f=fixture(t);assert.throws(()=>createMatrixHost({...f.config,reservationService:null}),/matrix_host_unavailable/);
+ f.reservationService.verifyReservation=()=>false;
+ const denied=await f.host.run({operationId:'denied'});assert.equal(denied.status,'interrupted');assert.equal(f.counts.capture,0);
+ f.reservationService.verifyReservation=()=>true;f.comparison.candidate='different';
+ assert.equal((await f.host.resume({operationId:'denied'})).status,'in_progress');
+ f.reservationService.reconcile=async()=>({disposition:'stopped',executionStopped:true,reservationReleased:true,receipt:'fixture'});f.reservationService.verifyReconciliation=proof=>proof.receipt==='fixture';
+ const resumed=await f.host.resume({operationId:'denied',reconcile:true});assert.equal(resumed.status,'interrupted');assert.equal(f.counts.capture,0);
+});
+test('fixture protocol: failed signing retains correlated failure across a later pass',async t=>{
+ const f=fixture(t);let first=true;
+ f.adapters.host.capture=async({binding})=>f.result(binding,first);
+ const goodSigner=f.signingService.sign;f.signingService.sign=()=>{throw Error('fixture signing lost')};
+ assert.equal((await f.host.run({operationId:'one'})).verdict,'fail');
+ first=false;f.signingService.sign=goodSigner;
+ assert.equal((await f.host.run({operationId:'two'})).verdict,'fail');
+ assert.equal(f.journal.read().attempts[0].state,'unknown');
+});
+test('fixture protocol: edited checksummed journal is rejected by independent signature',async t=>{
+ const f=fixture(t);await f.host.run({operationId:'op'});
+ const file=path.join(f.directory,'matrix-journal.json'),doc=readDocument(file);doc.starts=[];doc.revision++;writeDocument(file,doc,doc.revision-1);
+ assert.throws(()=>f.host.status({operationId:'op'}),/journal_tampered/);
+});
+test('fixture protocol: fallback needs approval and happens before capture only',async t=>{
+ const f=fixture(t);f.plan.approvedProviders=['host','codex-capture'];f.plan.capture={provider:'codex-capture',fallback:'host'};
+ f.adapters['codex-capture']={probe:async()=>({reason:'not_installed'}),capture:async()=>{throw Error('never')}};
+ // Adapter registry is fixed at construction; install a new host with the approved fixtures.
+ const host=createMatrixHost(f.config);const r=await host.run({operationId:'fallback'});assert.equal(r.provider,'host');assert.equal(r.status,'completed');
+});
+test('fixture protocol: model-per-row plans and forged map approval are rejected',async t=>{
+ const f=fixture(t);f.plan.rows[0].model='claimed-model';assert.equal((await f.host.run({operationId:'bad'})).reasonCode,'invalid_plan');
+ delete f.plan.rows[0].model;f.config.impactService.verifyApproval=()=>false;
+ assert.equal((await f.host.run({operationId:'forged'})).reasonCode,'impact_map_unverified');assert.equal(f.counts.capture,0);assert.equal(f.journal.read().starts.length,0);
+});

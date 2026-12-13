@@ -148,6 +148,15 @@ export function readCheckpoint({ project, runId, releaseRoot } = {}) {
   const graph = graphFor(definition, state.graphId, state.graphVersion);
   return { state, definition, graph, releaseRoot };
 }
+// A checksummed local file does not make a scheduled run executable. Until an
+// authenticated broker can reserve and dispatch the graph, no engine path may
+// turn a manufactured checkpoint into legacy instructions or side effects.
+function requireSchedulingHost(c) {
+  if (c.graph.id === 'implementation-continue' && c.graph.version === '0.1.0')
+    fail('parent_obligation_state_and_inherited_budgets_required');
+  if (c.graph.id === 'implementation' && c.graph.version === '0.2.0' || c.state.inputs?.delivery_scheduling)
+    fail('scheduler_host_unavailable: authenticated broker and idempotent harness dispatch required');
+}
 function event(state, type, details) {
   state.events.push({ sequence: state.events.length + 1, time: new Date().toISOString(), type, ...details });
   state.revision++;
@@ -182,6 +191,7 @@ function mutation(opts, action, fn, proposal) {
   guard();
   return lock(opts.project, opts.runId, () => {
     const c = readCheckpoint(opts);
+    requireSchedulingHost(c);
     if (c.state.handoff) fail('Run is frozen for handoff');
     checkDomain({ ...c, action: 'recover', node: null, payload: {} });
     let receipt, localActor;
@@ -354,8 +364,9 @@ export function start({
         childOf || !(personal || assisted))
       fail('Reviewed initial baselines require local implementation@0.1.11, 0.1.12, 0.1.13 or 0.1.14 in personal manual or signed assisted mode');
   }
-  if ((graph.id === 'implementation' && graph.version === '0.2.0') ||
-      (graph.id === 'implementation-continue' && graph.version === '0.1.0') || inputs.delivery_scheduling)
+  if (graph.id === 'implementation-continue' && graph.version === '0.1.0')
+    fail('parent_obligation_state_and_inherited_budgets_required');
+  if ((graph.id === 'implementation' && graph.version === '0.2.0') || inputs.delivery_scheduling)
     fail('baseline_unprovable: portable scheduling admission is not yet available');
   const state = {
     schemaVersion: 1,
@@ -497,6 +508,7 @@ export function portableReviewSummary(state) {
 
 export function status(opts) {
   const c = readCheckpoint(opts);
+  requireSchedulingHost(c);
   return {
     ...c.state,
     ...(c.state.scheduling ? { scheduler: schedulerStatus({ project: c.state.project, deliveryKey: c.state.runId }) } : {}),
@@ -548,7 +560,9 @@ export function next(opts) {
 // A first-pass reviewer must not inherit the coordinator's checkpoint or author narrative.
 export function reviewBrief(opts, nodeId, { observations = false } = {}) {
   guard();
-  const { state, graph } = readCheckpoint(opts);
+  const c = readCheckpoint(opts);
+  requireSchedulingHost(c);
+  const { state, graph } = c;
   const attempt = state.pendingReview?.[nodeId]?.attempt;
   if (state.handoff || !state.active.includes(nodeId) || !attempt)
     fail('Select an active node with a pending review');
@@ -890,7 +904,9 @@ export function publishCouncil(opts) {
 export function confirmAndApply(opts, code) {
   guard();
   if (!/^[0-9a-f]{20}$/.test(code)) fail('Invalid confirmation code');
-  const { state, graph } = readCheckpoint(opts);
+  const c = readCheckpoint(opts);
+  requireSchedulingHost(c);
+  const { state, graph } = c;
   if (!state.confirmationReplay || state.approvalMode !== 'harness') fail('Start a new personal run with confirmationReplay enabled');
   const prior = [...state.reviews, ...state.decisions].find(row =>
     row.authority?.method === 'harness' && row.authority.digest.startsWith(code));
@@ -1068,12 +1084,16 @@ function decisionBytes(state, node, payload, checkpoint) {
   });
 }
 export function decisionSigningMessage(opts, payload) {
-  const { state, graph } = readCheckpoint(opts);
+  const c = readCheckpoint(opts);
+  requireSchedulingHost(c);
+  const { state, graph } = c;
   const node = current({ state, graph }, payload.nodeId);
   return decisionBytes(state, node, payload);
 }
 export function attestationSigningMessage(opts, payload) {
-  const { state, graph } = readCheckpoint(opts);
+  const c = readCheckpoint(opts);
+  requireSchedulingHost(c);
+  const { state, graph } = c;
   const node = current({ state, graph }, payload.nodeId);
   return attestationBytes(state, node, payload);
 }
@@ -1454,6 +1474,7 @@ export async function freezeForHandoff(opts, stage) {
   if (!isRunId(opts.transferId)) fail('Invalid transfer ID');
   return lock(opts.project, opts.runId, () => {
     const c = readCheckpoint(opts);
+    requireSchedulingHost(c);
     const freeze = () => {
     if (opts.expectedRevision !== undefined && opts.expectedRevision !== c.state.revision)
       fail('Checkpoint changed during transfer');

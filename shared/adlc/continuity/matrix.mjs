@@ -36,7 +36,8 @@ export function decideProvider({requested='host',fallback='none',approvedProvide
   return {status:'unverified',actual:null,reasonCode:phase !== 'before-capture' ? 'capability_lost' : reason};
 }
 export function classifyImage(image, binding) {
-  const valid = image && binding && image.echoedObservationId === binding.observationId && image.echoedContextId === binding.contextId && image.navigationId === binding.navigationId && image.checkpoint0 && image.checkpoint0 === image.checkpoint1 && image.buildDigestObserved === binding.buildDigest && image.width === binding.viewport?.w * binding.dpr && image.height === binding.viewport?.h * binding.dpr;
+  const positive = value => typeof value === 'number' && Number.isFinite(value) && value > 0;
+  const valid = image && binding && [binding.viewport?.w,binding.viewport?.h,binding.dpr,image.width,image.height].every(positive) && ['observationId','contextId','navigationId','buildDigest'].every(key => typeof binding[key] === 'string' && binding[key].length > 0) && image.echoedObservationId === binding.observationId && image.echoedContextId === binding.contextId && image.navigationId === binding.navigationId && image.checkpoint0 && image.checkpoint0 === image.checkpoint1 && image.buildDigestObserved === binding.buildDigest && image.width === binding.viewport?.w * binding.dpr && image.height === binding.viewport?.h * binding.dpr;
   return valid ? 'correlated' : 'diagnostic_only';
 }
 export function chargeMatrixStart(state, {matrixId,operationId,buildDigest}, policy={}) {
@@ -47,10 +48,18 @@ export function chargeMatrixStart(state, {matrixId,operationId,buildDigest}, pol
   return {status:'charged',state:{...state,starts:[...starts,{key,buildDigest}]}};
 }
 export function evaluateRules(facts, rules={}) {
-  const tolerance=rules.overflow?.tolerancePx ?? 1, min=Math.max(24,rules.smallTarget?.minPx ?? 24);
-  const overflow = !Number.isFinite(facts?.document?.scrollWidth) || !Number.isFinite(facts?.document?.clientWidth) || !Array.isArray(facts?.clipChecks) ? 'unverified' : facts.document.scrollWidth - facts.document.clientWidth > tolerance || facts.clipChecks.some(c => c.clipped === true && !c.approvedLocalScroll) ? 'fail' : 'pass';
-  const targets = facts?.measurementReliable !== true || !Array.isArray(facts?.controls) ? 'unverified' : facts.controls.some(c => c.enabled && c.visible && (c.width < min || c.height < min)) ? 'fail' : 'pass';
-  const consoleResult = facts?.collection?.startedBeforeNavigation !== true || facts?.collection?.completedAtReadiness !== true || !Array.isArray(facts?.entries) ? 'unverified' : facts.entries.some(e => ['console.error','uncaught','unhandledrejection'].includes(e.type) && !e.exempt) ? 'fail' : 'pass';
+  const tolerance=rules?.overflow?.tolerancePx ?? 1, configuredMin=rules?.smallTarget?.minPx ?? 24;
+  const measured = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+  const validTolerance = measured(tolerance), validMinimum = measured(configuredMin) && configuredMin >= 24;
+  const documentValid = measured(facts?.document?.scrollWidth) && measured(facts?.document?.clientWidth) && facts.document.clientWidth > 0;
+  const clipsValid = Array.isArray(facts?.clipChecks) && facts.clipChecks.every(c => c && typeof c.clipped === 'boolean' && (c.approvedLocalScroll === undefined || typeof c.approvedLocalScroll === 'boolean'));
+  const overflow = !validTolerance || !documentValid || !clipsValid ? 'unverified' : facts.document.scrollWidth - facts.document.clientWidth > tolerance || facts.clipChecks.some(c => c.clipped && !c.approvedLocalScroll) ? 'fail' : 'pass';
+  const controlsValid = Array.isArray(facts?.controls) && facts.controls.every(c => c && typeof c.enabled === 'boolean' && typeof c.visible === 'boolean' && (!(c.enabled && c.visible) || measured(c.width) && measured(c.height)));
+  const targets = !validMinimum || facts?.measurementReliable !== true || !controlsValid ? 'unverified' : facts.controls.some(c => c.enabled && c.visible && (c.width < configuredMin || c.height < configuredMin)) ? 'fail' : 'pass';
+  const entriesValid = Array.isArray(facts?.entries) && facts.entries.every(e => e && typeof e.type === 'string' && e.type.length > 0 && (e.exempt === undefined || typeof e.exempt === 'boolean'));
+  const exceptions = rules?.consoleErrors?.approvedExceptionIds;
+  const exempt = entry => entry.exempt === true && typeof entry.exceptionRef === 'string' && Array.isArray(exceptions) && exceptions.includes(entry.exceptionRef);
+  const consoleResult = facts?.collection?.startedBeforeNavigation !== true || facts?.collection?.completedAtReadiness !== true || !entriesValid ? 'unverified' : facts.entries.some(e => ['console.error','uncaught','unhandledrejection'].includes(e.type) && !exempt(e)) ? 'fail' : 'pass';
   return [{rule:'overflow-clipping',result:overflow},{rule:'small-target',result:targets},{rule:'console-errors',result:consoleResult}];
 }
 export function selectAttempt(attempts, builds=[]) {
@@ -62,10 +71,14 @@ export function selectAttempt(attempts, builds=[]) {
 }
 export function signRecord(domain, record, privateKey) { return sign(null, Buffer.from(`${domain}\n${canonical(record)}`), privateKey).toString('base64'); }
 export function verifyMatrixBundle(bundle, trust, expected) {
+  try { return inspectMatrixBundle(bundle, trust, expected); }
+  catch { return {status:'rejected',perRow:[],quarantined:[{ref:'bundle',reasonCode:'malformed_bundle',explain:'malformed_bundle'}],diagnostics:[]}; }
+}
+function inspectMatrixBundle(bundle, trust, expected) {
   const quarantined=[], perRow=[]; const bad=(ref,reasonCode) => quarantined.push({ref,reasonCode,explain:reasonCode});
   const manifest=bundle?.manifest; if (manifest?.schema !== 'polyforge.matrix-manifest/1') return {status:'rejected',perRow,quarantined:[{ref:'manifest',reasonCode:'wrong_version',explain:'wrong_version'}],diagnostics:[]};
   const checkSig=(record, signature, keyId, domain, ref) => {
-    const anchor=trust?.anchors?.find(a => a.keyId === keyId && !a.revoked && a.role && Number.isFinite(Date.parse(record.timestamp)) && Number.isFinite(Date.parse(a.validFrom)) && Number.isFinite(Date.parse(a.validTo)) && Date.parse(a.validFrom) <= Date.parse(record.timestamp) && Date.parse(record.timestamp) <= Date.parse(a.validTo));
+    const anchor=trust?.anchors?.find(a => a.keyId === keyId && !a.revoked && a.role === 'executor' && typeof a.principal === 'string' && a.principal.length > 0 && Number.isFinite(Date.parse(record.timestamp)) && Number.isFinite(Date.parse(a.validFrom)) && Number.isFinite(Date.parse(a.validTo)) && Date.parse(a.validFrom) <= Date.parse(record.timestamp) && Date.parse(record.timestamp) <= Date.parse(a.validTo));
     if (!anchor) { bad(ref,'unknown_signer'); return false; }
     if ((expected.authorExecutionIds ?? []).includes(anchor.principal)) { bad(ref,'author_signed_independent'); return false; }
     try { if (verify(null,Buffer.from(`${domain}\n${canonical(record)}`),anchor.spki,Buffer.from(signature ?? '', 'base64'))) return true; } catch {}

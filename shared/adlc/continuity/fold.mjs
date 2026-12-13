@@ -3,13 +3,17 @@ import { canonical } from '../scheduling/canonical.mjs';
 import { transitionJob } from './jobs.mjs';
 import { reduceDecisionHistory } from './decisions.mjs';
 import { reduce as reduceQuota } from '../scheduling/quota.mjs';
+import { freezeHandoff, thawHandoff } from './handoff.mjs';
 
-export function foldDelivery(events, binding, { verifyReconciliationReceipt, authorityStore } = {}) {
+export function foldDelivery(events, binding, { verifyReconciliationReceipt, authorityStore, handoffPolicy } = {}) {
   const head = verifyEvents(binding, events);
   const state = { schema: 'polyforge.delivery-state/1', delivery: { ref: structuredClone(binding) }, tickets: {}, waves: {}, attempts: {}, checks: {},
     evidence: {}, decisions: {}, blockers: {}, jobs: {}, costs: {}, archives: {}, reviews: {}, matrix: {}, asks: {}, exports: {}, handoff: {}, delegations: {}, pools: {}, decisionHistory: [], head };
   for (const event of events) {
     const b = event.body;
+    const writer = state.delivery.writer;
+    if (writer?.mode === 'frozen' && event.type !== 'owner.thaw') throw new Error('writer_frozen');
+    if (writer && event.type !== 'owner.acquire' && event.epoch !== writer.epoch) throw new Error('stale_writer');
     let handled = false;
     const singleton = (collection, id, value) => {
       if (typeof id !== 'string' || !id || ['__proto__', 'prototype', 'constructor'].includes(id)) throw new Error('invalid_projection_id');
@@ -49,8 +53,30 @@ export function foldDelivery(events, binding, { verifyReconciliationReceipt, aut
       if (!b.handoffId || ['__proto__', 'prototype', 'constructor'].includes(b.handoffId)) throw new Error('invalid_projection_id');
       const prior = state.handoff[b.handoffId] ?? {};
       const key = event.type.slice(8);
+      if (prior.voided || ((key === 'accepted' && prior.refused) || (key === 'refused' && prior.accepted))) throw new Error('handoff_decision_conflict');
       if (prior[key] && canonical(prior[key]) !== canonical(b)) throw new Error('projection_conflict');
       state.handoff[b.handoffId] = { ...prior, [key]: structuredClone(b) }; handled = true;
+    }
+    if (event.type === 'owner.freeze') {
+      const owner = b.owner;
+      if (!handoffPolicy || !owner || owner.state !== 'active' || event.epoch !== owner.epoch || owner.writerInstanceId !== event.actor?.ref || (writer && (writer.instanceId !== owner.writerInstanceId || writer.epoch !== owner.epoch || writer.mode !== 'active'))) throw new Error('invalid_freeze');
+      const f = freezeHandoff(owner, { instanceId: owner.writerInstanceId, epoch: owner.epoch, revision: owner.revision, projectId: binding.projectId, deliveryId: binding.deliveryId }, b.freeze?.receivingInstanceId, b.freeze?.frozenAuditReceiptDigest, b.freeze?.materialsDigest);
+      if (canonical(f) !== canonical(b.freeze) || state.handoff[f.handoffId] || !handoffPolicy.verifyControl?.('freeze', b.authorization, owner, f)) throw new Error('invalid_freeze');
+      if (Object.values(state.jobs).some(job => !['receipted','cancelled','never_started_proved'].includes(job.state))) throw new Error('jobs_unsettled');
+      if (Object.values(state.costs).some(cost => cost.type === 'cost.claimed')) throw new Error('cost_unsettled');
+      state.handoff[f.handoffId] = { frozen: structuredClone(f) };
+      state.delivery.writer = { instanceId: owner.writerInstanceId, epoch: owner.epoch, revision: owner.revision + 1, mode: 'frozen', freeze: structuredClone(f) };
+      handled = true;
+    }
+    if (event.type === 'owner.thaw') {
+      const f = b.freeze, prior = state.handoff[f?.handoffId], owner = b.owner;
+      if (!writer || writer.mode !== 'frozen' || !prior?.frozen || prior.voided || canonical(prior.frozen) !== canonical(f) || canonical(owner.freeze) !== canonical(f) || owner.writerInstanceId !== writer.instanceId || owner.epoch !== writer.epoch || owner.revision !== writer.revision || event.actor?.ref !== owner.writerInstanceId) throw new Error('invalid_thaw');
+      const identity = handoffPolicy?.verifyControl?.('thaw', b.authorization, owner, f);
+      const next = thawHandoff(owner, f, b.proof, handoffPolicy?.receiverTrust, identity);
+      if (!handoffPolicy?.verifyReceiverProof?.(b.proof, f)) throw new Error('invalid_receiver_proof');
+      state.handoff[f.handoffId] = { ...prior, voided: { handoffId:f.handoffId, proof:structuredClone(b.proof), authorization:structuredClone(b.authorization) } };
+      state.delivery.writer = { instanceId: next.writerInstanceId, epoch: next.epoch, revision: next.revision, mode: 'active' };
+      handled = true;
     }
     if (['archive.verified', 'archive.mismatch', 'review.opinion_isolated', 'review.repeated', 'cost.claimed'].includes(event.type)) {
       const collection = event.type.startsWith('review.') ? state.reviews : event.type.startsWith('archive.') ? state.archives : state.costs;
@@ -60,7 +86,10 @@ export function foldDelivery(events, binding, { verifyReconciliationReceipt, aut
     if (!handled) throw new Error(`unsupported_continuity_event:${event.type}`);
     if (event.type === 'delivery.started') { state.delivery.started = structuredClone(b); handled = true; }
     if (event.type === 'delivery.bound') state.delivery.ref = structuredClone(b.ref);
-    if (event.type === 'owner.acquire') state.delivery.writer = { instanceId: b.contender.instanceId, epoch: b.epoch, revision: b.revision, mode: 'active' };
+    if (event.type === 'owner.acquire') {
+      if (!b.contender?.instanceId || !b.contender?.sessionId || !Number.isSafeInteger(b.expected?.epoch) || !Number.isSafeInteger(b.expected?.revision) || b.epoch !== b.expected.epoch + 1 || b.revision !== b.expected.revision + 1 || event.epoch !== b.epoch || (writer && (writer.mode !== 'active' || writer.epoch !== b.expected.epoch || writer.revision > b.expected.revision))) throw new Error('invalid_owner_acquire');
+      state.delivery.writer = { instanceId: b.contender.instanceId, epoch: b.epoch, revision: b.revision, mode: 'active' };
+    }
     if (event.type === 'job.intent_written') { if (!b.operationId || state.jobs[b.operationId]) throw new Error('job_intent_conflict'); const { state: ignoredState, priorState, everStarted, reconciliationHistory, ...intent } = b; state.jobs[b.operationId] = { ...structuredClone(intent), state: 'intent_written', everStarted: false }; }
     if (event.type.startsWith('job.') && event.type !== 'job.intent_written' && (!b.operationId || !state.jobs[b.operationId])) throw new Error('unknown_job');
     if (event.type.startsWith('job.') && event.type !== 'job.intent_written' && b.operationId && state.jobs[b.operationId]) {

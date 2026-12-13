@@ -1,0 +1,247 @@
+import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { readDocument, withLocks, writeDocument } from './scheduler-store.mjs';
+import { canonical, sha256 } from '../shared/adlc/scheduling/index.mjs';
+import { decideApplicability, createRunPlan, decideProvider, chargeMatrixStart, classifyImage, evaluateRules, selectAttempt } from '../shared/adlc/continuity/matrix.mjs';
+
+const fail=code=>{const error=new Error(code);error.code=code;throw error;};
+const bytes=(domain,body)=>Buffer.from(`${domain}\n${canonical(body)}`);
+const digestBytes=buffer=>`sha256:${createHash('sha256').update(buffer).digest('hex')}`;
+const safeId=value=>typeof value==='string' && /^[A-Za-z0-9_.:-]{1,160}$/.test(value);
+const finitePositive=value=>typeof value==='number' && Number.isFinite(value) && value>0;
+const clone=value=>structuredClone(value);
+function noRowModel(value) {
+  if (Array.isArray(value)) return value.every(noRowModel);
+  return !value || typeof value!=='object' || Object.entries(value).every(([key,v])=>!/^models?(?:id|ref|name|provider)?$/i.test(key) && noRowModel(v));
+}
+
+// Synchronous locked transitions only. Custody and signer are protected host
+// services; neither their functions nor their assertions come from request JSON.
+export function createMatrixJournal({directory,projectId,deliveryId,custody,signer}) {
+  if (!path.isAbsolute(directory ?? '') || !projectId || !deliveryId || typeof custody?.attest !== 'function' || typeof custody?.verify !== 'function' || typeof signer?.sign !== 'function' || typeof signer?.verify !== 'function') fail('journal_unavailable');
+  const file=path.join(directory,'matrix-journal.json');
+  function protect() {
+    const evidence=custody.attest({directory,projectId,deliveryId});
+    if (!evidence || typeof evidence!=='object' || evidence.directory!==directory || evidence.projectId!==projectId || evidence.deliveryId!==deliveryId || custody.verify(evidence)!==true) fail('journal_unavailable');
+  }
+  function load() {
+    protect();
+    const stored=readDocument(file);
+    if (!stored) return {schema:'polyforge.matrix-journal/1',projectId,deliveryId,revision:0,starts:[],jobs:[],attempts:[],late:[]};
+    const {signature,...body}=stored;
+    if (body.schema!=='polyforge.matrix-journal/1' || body.projectId!==projectId || body.deliveryId!==deliveryId || !Number.isSafeInteger(body.revision) || body.revision<1 || !Array.isArray(body.starts) || !Array.isArray(body.jobs) || !Array.isArray(body.attempts) || !Array.isArray(body.late) || typeof signature!=='string' || signer.verify(bytes('polyforge.matrix-journal/1',body),signature)!==true) fail('journal_tampered');
+    return body;
+  }
+  function read() {return withLocks([directory],()=>clone(load()));}
+  function signedSnapshot() {
+    return withLocks([directory],()=>{
+      const body=load(), stored=readDocument(file);
+      return stored ? {body:clone(body),signature:stored.signature} : null;
+    });
+  }
+  function transact(change) {
+    return withLocks([directory],()=>{
+      const current=load(), next=clone(current), result=change(next);
+      if (result && typeof result.then==='function') fail('async_journal_transition');
+      if (canonical(current)!==canonical(next)) {
+        next.revision=current.revision+1;
+        const signature=signer.sign(bytes('polyforge.matrix-journal/1',next));
+        if (typeof signature!=='string' || signer.verify(bytes('polyforge.matrix-journal/1',next),signature)!==true) fail('journal_signing_unavailable');
+        writeDocument(file,{...next,signature},current.revision);
+      }
+      return clone(result);
+    });
+  }
+  return Object.freeze({read,signedSnapshot,transact,projectId,deliveryId});
+}
+
+// Facts, approval, runners, reservations, custody and signing are trusted host
+// services installed at construction. Requests contain only an operation ID.
+// Reservation reconciliation must fence the old lease at the resource service:
+// an in-flight reserve may not succeed after its lease is declared stopped.
+export function createMatrixHost({journal,factsService,impactService,planService,adapters={},reservationService,signingService,budget,projectId,deliveryId}) {
+  if (!journal || journal.projectId!==projectId || journal.deliveryId!==deliveryId || typeof factsService?.readComparison!=='function' || typeof impactService?.readApproved!=='function' || typeof impactService?.verifyApproval!=='function' || typeof planService?.readApproved!=='function' || typeof planService?.verifyApproval!=='function' || typeof reservationService?.reserve!=='function' || typeof reservationService?.verifyReservation!=='function' || typeof reservationService?.release!=='function' || typeof reservationService?.verifyRelease!=='function' || typeof reservationService?.reconcile!=='function' || typeof reservationService?.verifyReconciliation!=='function' || typeof signingService?.sign!=='function' || typeof signingService?.verify!=='function' || !signingService?.keyId || !Number.isSafeInteger(budget?.matrixRuns) || budget.matrixRuns<1 || !Number.isSafeInteger(budget?.maxPerBuild ?? 3) || (budget.maxPerBuild ?? 3)<1) fail('matrix_host_unavailable');
+  const maxRuns=budget.matrixRuns, maxPerBuild=budget.maxPerBuild ?? 3;
+  const allowedAdapters=Object.freeze({...adapters});
+  const jobs=s=>s.jobs;
+  const find=(s,id)=>jobs(s).find(j=>j.operationId===id);
+  const attemptsFor=(s,id)=>s.attempts.filter(a=>a.jobId===id);
+  async function preview() {
+    const comparison=await factsService.readComparison({projectId,deliveryId});
+    if (!comparison || comparison.projectId!==projectId || comparison.deliveryId!==deliveryId || !comparison.base || !comparison.candidate || !comparison.buildDigest || !comparison.subjectVersion || !Array.isArray(comparison.diff)) return {status:'hold-pe',reasonCode:'comparison_unverified'};
+    const impact=await impactService.readApproved({projectId,deliveryId,comparison:clone(comparison)});
+    if (!impact || await impactService.verifyApproval({projectId,deliveryId,comparison:clone(comparison),impactMap:clone(impact)})!==true) return {status:'hold-pe',reasonCode:'impact_map_unverified'};
+    const inputs={base:comparison.base,candidate:comparison.candidate,diff:comparison.diff,impactMap:impact};
+    let applicability;
+    try {applicability=decideApplicability(inputs);} catch {return {status:'hold-pe',reasonCode:'impact_map_invalid'};}
+    if (applicability.decision!=='applicable') return {status:applicability.decision,applicability};
+    const plan=await planService.readApproved({projectId,deliveryId,comparison:clone(comparison),applicability:clone(applicability)});
+    if (!plan || await planService.verifyApproval({projectId,deliveryId,comparison:clone(comparison),applicability:clone(applicability),plan:clone(plan)})!==true) return {status:'hold-pe',reasonCode:'plan_unverified'};
+    if (!safeId(plan.matrixId) || !Array.isArray(plan.rows) || !plan.rows.length || !Array.isArray(plan.approvedProviders) || plan.rows.some(r=>!r || !safeId(r.rowId) || !noRowModel(r) || !finitePositive(r.viewport?.w) || !finitePositive(r.viewport?.h) || !finitePositive(r.dpr)) || new Set(plan.rows.map(r=>r.rowId)).size!==plan.rows.length) return {status:'hold-pe',reasonCode:'invalid_plan'};
+    let resolved;
+    try {resolved=createRunPlan(applicability,inputs,plan);} catch {return {status:'hold-pe',reasonCode:'invalid_plan'};}
+    return {status:'ready',comparison:clone(comparison),applicability,plan:resolved,planDigest:sha256(resolved)};
+  }
+  async function probe(provider) {
+    const adapter=allowedAdapters[provider];
+    if (!adapter || typeof adapter.probe!=='function' || typeof adapter.capture!=='function') return provider==='host'?{usable:false}:{reason:'not_installed'};
+    try {const value=await adapter.probe();return value && typeof value==='object' && !Array.isArray(value)?{...value}:provider==='host'?{usable:false}:{reason:'worker_lacks_adapter'};} catch {return provider==='host'?{usable:false}:{reason:'worker_lacks_adapter'};}
+  }
+  async function choose(plan) {
+    const requested=plan.capture?.provider ?? 'host', fallback=plan.capture?.fallback ?? 'none';
+    const result=await probe(requested);
+    if (requested==='codex-capture' && fallback==='host') result.hostUsable=(await probe('host')).usable===true;
+    try {return decideProvider({requested,fallback,approvedProviders:plan.approvedProviders,probe:result,phase:'before-capture'});} catch {return {status:'unverified',reasonCode:'invalid_capture_settings'};}
+  }
+  function rowOutcomes(state,job) {
+    return job.plan.rows.map(row=>{
+      // A new plan ID cannot erase a product failure on the same immutable
+      // build and stable row. A newly approved build is checked independently;
+      // the old build's attempts remain in the journal for audit.
+      const all=state.attempts.filter(a=>a.buildDigest===job.buildDigest && a.rowId===row.rowId && a.record).map(a=>({...a.record,correlated:a.correlated}));
+      for (const item of state.late) if (item.payload?.record?.buildDigest===job.buildDigest && item.payload.record.rowId===row.rowId) all.push({...item.payload.record,correlated:item.payload.correlated});
+      const selected=selectAttempt(all,[]);
+      return {rowId:row.rowId,selectedAttemptId:selected?.attemptId ?? null,result:!selected?'unverified':selected.checkResults.some(r=>r.result==='fail')?'fail':selected.correlated && selected.checkResults.every(r=>r.result==='pass')?'pass':'unverified'};
+    });
+  }
+  function publicStatus(state,job) {
+    const history=attemptsFor(state,job.jobId).map(a=>({attemptId:a.attemptId,rowId:a.rowId,state:a.state,started:a.started===true,correlated:a.correlated===true,checkResults:a.record?.checkResults ?? null,reasonCode:a.reasonCode ?? null}));
+    const rows=rowOutcomes(state,job), unknown=state.attempts.some(a=>a.buildDigest===job.buildDigest && job.plan.rows.some(row=>row.rowId===a.rowId) && a.started && ['unknown','unsettled','capturing'].includes(a.state));
+    return {status:job.state,jobId:job.jobId,operationId:job.operationId,provider:job.provider,buildDigest:job.buildDigest,...(job.reasonCode?{reasonCode:job.reasonCode}:{}),rows,attempts:history,verdict:rows.some(r=>r.result==='fail')?'fail':job.state==='completed' && !unknown && rows.every(r=>r.result==='pass')?'captured':'unverified',certification:'incomplete'};
+  }
+  function status({operationId}) {
+    if (!safeId(operationId)) fail('invalid_operation');
+    const state=journal.read(),job=find(state,operationId);
+    return job?publicStatus(state,job):{status:'not_found'};
+  }
+  function mutateJob(jobId,lease,change) {
+    return journal.transact(state=>{
+      const job=state.jobs.find(j=>j.jobId===jobId);
+      if (!job || job.lease!==lease) return {status:'stale_attempt'};
+      return change(state,job);
+    });
+  }
+  async function execute(jobId) {
+    const lease=randomUUID();
+    const acquired=journal.transact(state=>{
+      const job=state.jobs.find(j=>j.jobId===jobId);
+      if (!job) fail('job_missing');
+      if (job.state==='completed') return {status:'complete',operationId:job.operationId};
+      if (job.lease) return {status:'in_progress'};
+      if (state.attempts.some(a=>a.state==='unsettled') || state.late.some(item=>item.reasonCode==='late_reservation' && item.releaseVerified!==true)) return {status:'waiting',reasonCode:'resource_unsettled'};
+      job.lease=lease;job.state='running';delete job.reasonCode;return {status:'acquired'};
+    });
+    if (acquired.status==='complete') return status({operationId:acquired.operationId});
+    if (acquired.status!=='acquired') return acquired;
+    while (true) {
+      const state=journal.read(),job=state.jobs.find(j=>j.jobId===jobId);
+      if (!job || job.lease!==lease) return {status:'stale_attempt'};
+      const completed=new Set(attemptsFor(state,jobId).filter(a=>a.state==='completed').map(a=>a.rowId));
+      const row=job.plan.rows.find(r=>!completed.has(r.rowId));
+      if (!row) {mutateJob(jobId,lease,(_s,j)=>{j.state='completed';j.lease=null;return {status:'completed'};});return status({operationId:job.operationId});}
+      let fresh;
+      try { fresh=await preview(); } catch { fresh=null; }
+      if (fresh?.status!=='ready' || fresh.planDigest!==job.planDigest || sha256(fresh.comparison)!==sha256(job.comparison)) {mutateJob(jobId,lease,(_s,j)=>{j.state='interrupted';j.lease=null;j.reasonCode='matrix_basis_stale';return null;});return status({operationId:job.operationId});}
+      const capability=await probe(job.provider);
+      const ready=decideProvider({requested:job.provider,fallback:'none',approvedProviders:job.plan.approvedProviders,probe:capability,phase:'before-capture'});
+      if (ready.status!=='ready') {mutateJob(jobId,lease,(_s,j)=>{j.state='interrupted';j.lease=null;j.reasonCode='capability_lost';return null;});return status({operationId:job.operationId});}
+      const attemptId=`ma_${randomUUID()}`;
+      const attempt=mutateJob(jobId,lease,(s,j)=>{
+        const count=attemptsFor(s,jobId).filter(a=>a.rowId===row.rowId).length;
+        const a={attemptId,jobId,matrixId:j.matrixId,rowId:row.rowId,attemptNo:count+1,buildDigest:j.buildDigest,state:'reserving',started:false,lease};s.attempts.push(a);return a;
+      });
+      if (attempt?.status==='stale_attempt') return attempt;
+      let reservation;
+      try {
+        reservation=await reservationService.reserve({projectId,deliveryId,jobId,attemptId,lease,row:clone(row),provider:job.provider});
+        if (!reservation?.id || reservationService.verifyReservation(reservation,{projectId,deliveryId,jobId,attemptId,lease,row:clone(row)})!==true) throw new Error('reservation_unverified');
+      } catch {
+        mutateJob(jobId,lease,(s,j)=>{const a=s.attempts.find(x=>x.attemptId===attemptId);a.state='unsettled';a.reasonCode='reservation_unsettled';if(reservation?.id)a.reservationId=reservation.id;j.state='interrupted';return null;});
+        return status({operationId:job.operationId});
+      }
+      let stillFresh;
+      try {stillFresh=await preview();} catch {stillFresh=null;}
+      if (stillFresh?.status!=='ready' || stillFresh.planDigest!==job.planDigest || sha256(stillFresh.comparison)!==sha256(job.comparison)) {
+        let receipt,settled=false;
+        try {receipt=await reservationService.release({projectId,deliveryId,jobId,attemptId,reservation:clone(reservation)});settled=reservationService.verifyRelease(receipt,{projectId,deliveryId,jobId,attemptId,reservation:clone(reservation)})===true;} catch {}
+        mutateJob(jobId,lease,(s,j)=>{const a=s.attempts.find(x=>x.attemptId===attemptId);a.reservationId=reservation.id;a.reasonCode=settled?'matrix_basis_stale':'reservation_unsettled';a.state=settled?'cancelled':'unsettled';if(settled){a.releaseReceipt=clone(receipt);j.lease=null;}j.state='interrupted';return null;});
+        return status({operationId:job.operationId});
+      }
+      const binding={rowId:row.rowId,attemptId,contextId:`ctx_${randomUUID()}`,observationId:`obs_${randomUUID()}`,navigationId:`nav_${randomUUID()}`,buildDigest:job.buildDigest,viewport:clone(row.viewport),dpr:row.dpr};
+      const started=mutateJob(jobId,lease,(s)=>{const a=s.attempts.find(x=>x.attemptId===attemptId);a.state='capturing';a.started=true;a.reservationId=reservation.id;a.binding=binding;return {status:'started'};});
+      if (started?.status==='stale_attempt') {
+        let receipt,verified=false;
+        try {receipt=await reservationService.release({projectId,deliveryId,jobId,attemptId,reservation:clone(reservation)});verified=reservationService.verifyRelease(receipt,{projectId,deliveryId,jobId,attemptId,reservation:clone(reservation)})===true;} catch {}
+        journal.transact(s=>{s.late.push({jobId,matrixId:job.matrixId,attemptId,lease,reservationId:reservation.id,releaseVerified:verified,releaseReceipt:verified?clone(receipt):null,reasonCode:'late_reservation'});return null;});
+        return started;
+      }
+      let captured=null, captureError=null;
+      try {captured=await allowedAdapters[job.provider].capture({row:clone(row),binding:clone(binding),reservation:clone(reservation)});} catch {captureError='capability_lost';}
+      let payload=null;
+      if (!captureError) {
+        try {
+          if (!captured?.facts || !captured?.sessionEvidence) fail('capture_incomplete');
+          const correlated=classifyImage(captured.sessionEvidence,binding)==='correlated';
+          const record={schema:'polyforge.matrix-row/1',rowId:row.rowId,attemptId,attemptNo:attempt.attemptNo,buildDigest:job.buildDigest,matrixDigest:job.matrixDigest,subjectVersion:job.subjectVersion,timestamp:new Date().toISOString(),executor:{keyId:signingService.keyId},sessionEvidenceDigest:sha256(captured.sessionEvidence),checkResults:evaluateRules(captured.facts,job.plan.rules)};
+          payload={record,signature:null,files:{},facts:captured.facts,binding,sessionEvidence:captured.sessionEvidence,correlated};
+          const files={};
+          for (const name of ['png','geometry','events','log']) {
+            if (captured?.files?.[name] != null) {
+              const b=Buffer.from(captured.files[name]); if (!b.length || b.length>10*1024*1024) fail('capture_file_invalid');
+              files[name]={digest:digestBytes(b),base64:b.toString('base64')};
+            }
+          }
+          payload.files=files;
+          if (!files.png || !files.geometry || !files.events) fail('capture_incomplete');
+          Object.assign(record,{pngDigest:files.png.digest,geometryDigest:files.geometry.digest,eventsDigest:files.events.digest,...(files.log?{logDigest:files.log.digest}:{})});
+          const signature=signingService.sign(bytes('polyforge.matrix-row/1',record));
+          if (typeof signature!=='string' || signingService.verify(bytes('polyforge.matrix-row/1',record),signature)!==true) fail('signing_unavailable');
+          payload.signature=signature;
+        } catch {captureError='capture_unverified';}
+      }
+      const saved=mutateJob(jobId,lease,(s)=>{const a=s.attempts.find(x=>x.attemptId===attemptId);a.state='settling';if(payload)Object.assign(a,clone(payload));if(captureError)a.reasonCode=captureError;return {status:'saved'};});
+      if (saved?.status==='stale_attempt') {
+        journal.transact(s=>{s.late.push({jobId,matrixId:job.matrixId,attemptId,lease,payload:clone(payload),payloadDigest:sha256(payload),reasonCode:captureError ?? 'late_capture'});return null;});
+        return saved;
+      }
+      let settled=false, releaseReceipt;
+      try {releaseReceipt=await reservationService.release({projectId,deliveryId,jobId,attemptId,reservation:clone(reservation)});settled=reservationService.verifyRelease(releaseReceipt,{projectId,deliveryId,jobId,attemptId,reservation:clone(reservation)})===true;} catch {}
+      const outcome=mutateJob(jobId,lease,(s,j)=>{const a=s.attempts.find(x=>x.attemptId===attemptId);if (!settled){a.state='unsettled';a.reasonCode='reservation_unsettled';j.state='interrupted';return {status:'unsettled'};} a.releaseReceipt=clone(releaseReceipt);if(captureError){a.state='unknown';j.state='interrupted';j.lease=null;return {status:'interrupted'};} a.state='completed';return {status:'completed'};});
+      if (outcome?.status!=='completed') return status({operationId:job.operationId});
+    }
+  }
+  async function run({operationId}) {
+    if (!safeId(operationId)) fail('invalid_operation');
+    const existing=journal.read(), previous=find(existing,operationId);
+    if (previous) return execute(previous.jobId);
+    const p=await preview(); if(p.status!=='ready')return p;
+    const provider=await choose(p.plan); if(provider.status!=='ready') return provider;
+    const id=`mj_${sha256([projectId,deliveryId,operationId]).slice(7,39)}`;
+    const created=journal.transact(state=>{
+      const existingJob=find(state,operationId); if(existingJob)return {jobId:existingJob.jobId};
+      if (state.attempts.some(a=>a.state==='unsettled') || state.late.some(item=>item.reasonCode==='late_reservation' && item.releaseVerified!==true)) return {status:'waiting',reasonCode:'resource_unsettled'};
+      const charged=chargeMatrixStart({starts:state.starts},{matrixId:p.plan.matrixId,operationId,buildDigest:p.comparison.buildDigest},{maxStartsPerDelivery:maxRuns,maxStartsPerBuild:maxPerBuild});
+      if(charged.status!=='charged')return {status:charged.status,reasonCode:charged.reasonCode};
+      state.starts=charged.state.starts;
+      state.jobs.push({jobId:id,operationId,matrixId:p.plan.matrixId,planDigest:p.planDigest,matrixDigest:sha256(p.plan.rows),buildDigest:p.comparison.buildDigest,subjectVersion:p.comparison.subjectVersion,comparison:p.comparison,applicability:p.applicability,plan:p.plan,provider:provider.actual,state:'queued',lease:null});
+      return {jobId:id};
+    });
+    return created.jobId?execute(created.jobId):created;
+  }
+  async function resume({operationId,reconcile=false}) {
+    if (!safeId(operationId)) fail('invalid_operation');
+    const initial=journal.read(), job=find(initial,operationId);
+    if(!job)return {status:'not_found'};
+    if(job.lease) {
+      if(!reconcile)return {status:'in_progress'};
+      const a=attemptsFor(initial,job.jobId).findLast(x=>x.lease===job.lease && ['reserving','capturing','settling','unsettled'].includes(x.state));
+      const context={projectId,deliveryId,jobId:job.jobId,lease:job.lease,attemptId:a?.attemptId ?? null,reservationId:a?.reservationId ?? null};
+      let proof;try {proof=await reservationService.reconcile(clone(context));} catch {return {status:'in_progress',reasonCode:'reconciliation_unavailable'};}
+      if (!proof || !['stopped','never_started','settled'].includes(proof.disposition) || proof.executionStopped!==true || proof.reservationReleased!==true || reservationService.verifyReconciliation(proof,context)!==true) return {status:'in_progress',reasonCode:'reconciliation_unverified'};
+      const changed=mutateJob(job.jobId,job.lease,(s,j)=>{const row=a && s.attempts.find(x=>x.attemptId===a.attemptId);if(row){row.reconciliation=clone(proof);row.state=row.record && proof.disposition==='settled'?'completed':'unknown';}j.lease=null;j.state='interrupted';return {status:'reconciled'};});
+      if(changed?.status!=='reconciled')return changed;
+    }
+    return execute(job.jobId);
+  }
+  return Object.freeze({preview,run,status,resume});
+}

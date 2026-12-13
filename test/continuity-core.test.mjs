@@ -52,6 +52,14 @@ test('conflicting event IDs are quarantined without changing the ledger', t => {
   assert.equal(readdirSync(path.join(dir, 'quarantine')).length, 1);
   assert.deepEqual(readDelivery(dir).events, [event]);
 });
+test('generic portable append cannot forge handoff or owner control events', t => {
+  const dir = setup(t);
+  for (const type of ['handoff.frozen', 'handoff.voided', 'handoff.accepted', 'owner.freeze', 'owner.thaw', 'owner.acquire']) {
+    const event = makeEvent([], { type, body: { handoffId: 'h' } });
+    assert.throws(() => appendContinuityEvent(dir, { epoch: 1, revision: 1 }, 'a', event), /epoch or type/);
+  }
+  assert.equal(readDelivery(dir).events.length, 0);
+});
 test('empty parity fixture set succeeds', () => assert.deepEqual(runParity([]), []));
 
 test('portable export uses current access checks and fails closed without them', async t => {

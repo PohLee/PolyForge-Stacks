@@ -87,6 +87,7 @@ export function decideHandoff(existing, decision, packet, checks, localAuthority
   return { decision: { handoffId: packet.handoffId, decision, packetDigest: sha256(packet) }, reason: 'created' };
 }
 export function signReceipt(receipt, privateKey) { return { ...receipt, sig: signObject('polyforge.handoff-decision/1', receipt, privateKey) }; }
+export function verifyReceipt(receipt, publicKey) { if (!receipt || typeof receipt !== 'object') return false; const { sig, ...body } = receipt; return verifyObject('polyforge.handoff-decision/1', body, sig, publicKey); }
 export function signRefusalProof(proof, privateKey) { return { ...proof, sig: signObject('polyforge.refusal-proof/1', proof, privateKey) }; }
 export function verifyRefusalProof(proof, freeze, trust) {
   try {
@@ -102,9 +103,9 @@ export function verifyRefusalProof(proof, freeze, trust) {
 }
 export function thawHandoff(owner, freeze, proof, trust, localAuthority) {
   if (!proof) fail('refusal_proof_missing');
-  if (!localAuthority) fail('local_authority_required');
-  if (owner.state !== 'frozen' || owner.freeze?.handoffId !== freeze.handoffId || owner.epoch !== freeze.freezeKey.writeEpoch || owner.revision !== freeze.freezeKey.writeRevision) fail('stale_writer');
+  if (localAuthority?.kind !== 'human' || !localAuthority.id || !localAuthority.roles?.includes('human-owner')) fail('local_authority_required');
+  if (owner.state !== 'frozen' || canonical(owner.freeze) !== canonical(freeze) || owner.epoch !== freeze.freezeKey.writeEpoch || owner.revision !== freeze.freezeKey.writeRevision + 1) fail('stale_writer');
   const result = verifyRefusalProof(proof, freeze, trust); if (!result.valid) fail(result.reason);
-  fail('unsupported_thaw_persistence'); // Atomic durable thaw and its verified replay are not integrated.
+  return { ...owner, state: 'active', freeze: null, epoch: owner.epoch + 1, revision: owner.revision + 1 };
 }
 export function reverseHandoff(owner, expected, receivingInstanceId, auditDigest, materialsDigest) { return freezeHandoff(owner, expected, receivingInstanceId, auditDigest, materialsDigest); }

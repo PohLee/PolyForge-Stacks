@@ -11,6 +11,18 @@ export function scopesFor(request) {
   return scopes;
 }
 const compare = (a, b) => ((a.skips ?? 0) >= 2 ? 0 : 1) - ((b.skips ?? 0) >= 2 ? 0 : 1) || ({ 'blocking-repair': 0, signoff: 0, 'unlocks-dependencies': 1, 'other-ready': 2 }[a.class] ?? 2) - ({ 'blocking-repair': 0, signoff: 0, 'unlocks-dependencies': 1, 'other-ready': 2 }[b.class] ?? 2) || String(a.readyAt ?? '').localeCompare(String(b.readyAt ?? ''), 'en') || String(a.ticketId ?? '').localeCompare(String(b.ticketId ?? ''), 'en') || String(a.requestId).localeCompare(String(b.requestId), 'en');
+function incompleteEntry(entry, companyId) {
+  const scopes = entry.holds ?? entry.scopes;
+  // Graph reads other companies' occupancy for a shared provider pool. These
+  // entries consume that pool, but cannot consume the requesting company's
+  // project, delivery or organization limits. Only a host-scoped snapshot can
+  // distinguish them; missing company identity must retain the stricter rule.
+  if (typeof companyId === 'string' && companyId && typeof entry.companyId === 'string' && entry.companyId && entry.companyId !== companyId) {
+    return !entry.pool || !Array.isArray(scopes) || scopes.length !== 1 || scopes[0] !== `pool:${entry.pool}` ||
+      !Array.isArray(entry.resources) || entry.resources.length !== 0;
+  }
+  return Array.isArray(scopes) ? !scopes.includes('company') || !scopes.some(scope => scope.startsWith('project:')) || !scopes.some(scope => scope.startsWith('pool:')) : (!entry.projectId || !entry.pool || !entry.deliveryKey);
+}
 export function nextAction(waits = [], blocks = [], reservations = []) {
   if (reservations.length) return { code: 'confirm-start', owner: 'scheduler', reason: null };
   const item = waits[0] ?? blocks[0]; if (!item) return { code: 'stop', owner: 'scheduler', reason: null };
@@ -22,7 +34,7 @@ export function planDispatch(snapshot) {
   const policy = normalizePolicy(snapshot.policy), active = (snapshot.ledger ?? []).filter(occupies).map(({ plannedPool, plannedCost, ...entry }) => ({ ...entry, scopes: entry.scopes ?? entry.holds ?? scopesFor(entry) }));
   const pools = snapshot.pools ?? [], waits = [], blocks = [], reservations = [], dispatched = [], ready = []; let bindingLimit = null;
   const requests = [...(snapshot.requests ?? [])].sort(compare);
-  const incompleteOccupancy = !Array.isArray(snapshot.ledger) || (snapshot.ledger ?? []).filter(occupies).some(e => Array.isArray(e.holds ?? e.scopes) ? !(e.holds ?? e.scopes).includes('company') || !(e.holds ?? e.scopes).some(scope => scope.startsWith('project:')) || !(e.holds ?? e.scopes).some(scope => scope.startsWith('pool:')) : (!e.projectId || !e.pool || !e.deliveryKey));
+  const incompleteOccupancy = !Array.isArray(snapshot.ledger) || (snapshot.ledger ?? []).filter(occupies).some(entry => incompleteEntry(entry, snapshot.companyId));
   const gate = !snapshot.policy || incompleteOccupancy ? 'policy_unverifiable' : policy.paused ? 'policy_paused' : snapshot.policyUnverifiable ? 'policy_unverifiable' : snapshot.writerLease !== true ? 'policy_unverifiable' : snapshot.legacyDispatchers !== 'drained' && !(Number.isSafeInteger(snapshot.legacyDispatchers?.isolated?.maxAgents) && snapshot.legacyDispatchers.isolated.maxAgents > 0) ? 'legacy_snapshot_insufficient' : null;
   const fail = (r, cause, state = 'resource-wait', owner = 'scheduler') => ({ id: r.ticketId ?? r.requestId, requestId: r.requestId, state, cause, owner, release: { kind: 'event', event: cause === 'reconcile_required' ? 'entry.reconciled' : 'capacity.changed' } });
   const eligibility = r => {

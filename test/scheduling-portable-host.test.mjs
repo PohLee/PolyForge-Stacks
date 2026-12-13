@@ -80,8 +80,13 @@ test('scheduler reports only this delivery\'s unsettled executions', async () =>
     writeDocument(path.join(entries, 'a.json'), { entryId: 'a', deliveryKey: 'd', state: 'running' });
     writeDocument(path.join(entries, 'b.json'), { entryId: 'b', deliveryKey: 'other', state: 'unknown' });
     writeDocument(path.join(entries, 'c.json'), { entryId: 'c', deliveryKey: 'd', state: 'released' });
+    writeDocument(path.join(entries, 'd.json'), { entryId: 'd', deliveryKey: 'd', state: 'reserved' });
+    writeDocument(path.join(entries, 'e.json'), { entryId: 'e', deliveryKey: 'd', state: 'exited' });
+    writeDocument(path.join(entries, 'f.json'), { entryId: 'f', deliveryKey: 'd', state: 'released', commitment: { outstanding: true } });
+    writeDocument(path.join(entries, 'g.json'), { entryId: 'g', deliveryKey: 'd', state: 'released', commitment: { outstanding: false } });
+    writeDocument(path.join(entries, 'h.json'), { entryId: 'h', deliveryKey: 'd', state: 'released', commitment: { outstanding: false }, costReconciled: true, costSettlement: { kind: 'no-charge' } });
     const result = schedulerStatus({ project: dir, deliveryKey: 'd' });
-    assert.deepEqual(result.unsettled.map(entry => entry.entryId), ['a']);
+    assert.deepEqual(result.unsettled.map(entry => entry.entryId), ['a', 'd', 'e', 'f', 'g', 'h']);
     assert.match(result.stateDigest, /^sha256:[a-f0-9]{64}$/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

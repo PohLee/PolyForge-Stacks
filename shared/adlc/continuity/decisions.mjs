@@ -74,7 +74,7 @@ export function buildExport(rows, { deliveryId, scope, decisionChainDigest, gene
   return { ...encoded, sidecar: { schema: 'polyforge.decisions-sync/1', deliveryId, scope, lastSeq: rows.reduce((n,r) => Math.max(n, Number.isSafeInteger(Number(r.seq)) ? Number(r.seq) : 0), 0), decisionChainDigest: scope.kind === 'owner' ? decisionChainDigest : null, rowCount: rows.length, fileDigest: encoded.digest, generatedAt, status: 'in_sync' } };
 }
 export function verifyExport(bytes, sidecar, regenerated) {
-  return !!bytes && !!sidecar && sidecar.status === 'in_sync' && sha256(bytes) === sidecar.fileDigest && regenerated.digest === sidecar.fileDigest && JSON.stringify(sidecar) === JSON.stringify(regenerated.sidecar) ? { status: 'in_sync' } : { status: 'out_of_sync', reason: 'export_mismatch' };
+  return !!bytes && !!sidecar && sidecar.status === 'in_sync' && sha256(bytes) === sidecar.fileDigest && regenerated.digest === sidecar.fileDigest && canonical(sidecar) === canonical(regenerated.sidecar) ? { status: 'in_sync' } : { status: 'out_of_sync', reason: 'export_mismatch' };
 }
 export function filterRows(rows, audience, canView) {
   if (audience === 'blind') return [];

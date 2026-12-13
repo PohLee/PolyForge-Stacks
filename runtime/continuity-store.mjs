@@ -41,14 +41,14 @@ export function appendContinuityEvent(dir, expected, instanceId, event, policy =
       writeDocument(path.join(dir, 'quarantine', `${key}.json`), { revision: 1, reasonCode: 'event_conflict', prior, incoming: event });
       return { status: 'event_conflict', reasonCode: 'event_conflict', owner: ledger.owner };
     }
-    if (event.epoch !== ledger.owner.epoch || event.type === 'owner.acquire') throw new Error('Invalid continuity event epoch or type');
+    if (event.epoch !== ledger.owner.epoch || typeof event.type !== 'string' || event.type.startsWith('owner.') || event.type.startsWith('handoff.')) throw new Error('Invalid continuity event epoch or type');
     foldDelivery([...ledger.events, event], ledger.binding, policy);
     const owner = advanceOwner(ledger.owner, expected, instanceId);
     writeDocument(ledgerFile(dir), { ...ledger, revision: ledger.revision + 1, owner, events: [...ledger.events, event] }, ledger.revision);
     return { status: 'appended', event, owner };
   });
 }
-export function takeOwnership(dir, expected, contender, { eventId, at, actor, authorizeTakeover }) {
+export function takeOwnership(dir, expected, contender, { eventId, at, actor, authorizeTakeover, ...policy }) {
   return withLocks([dir], () => {
     const ledger = readLedger(dir);
     const owner = acquireOwner(ledger.owner, expected, contender, authorizeTakeover);
@@ -56,8 +56,33 @@ export function takeOwnership(dir, expected, contender, { eventId, at, actor, au
     if (ledger.events.some(event => event.eventId === eventId)) throw new Error('event_conflict');
     const event = createEvent({ binding: ledger.binding, events: ledger.events, eventId, type: 'owner.acquire', epoch: owner.epoch, at, actor,
       body: { contender, expected, epoch: owner.epoch, revision: owner.revision } });
+    foldDelivery([...ledger.events, event], ledger.binding, policy);
     writeDocument(ledgerFile(dir), { ...ledger, revision: ledger.revision + 1, owner, events: [...ledger.events, event] }, ledger.revision);
     return { status: 'acquired', owner, event };
+  });
+}
+
+// Constructed by the host, with export and verification services outside the
+// request. Projection failures never turn a committed ledger action into a
+// reported failure that callers might retry as a new action.
+export function createContinuityHost({ dir, exportService, policy = {}, authorizeTakeover }) {
+  if (!dir) throw new Error('Continuity directory required');
+  function exportAfter(result) {
+    if (!['appended', 'duplicate', 'acquired', 'confirmed'].includes(result.status)) return result;
+    let exportStatus;
+    try {
+      exportStatus = typeof exportService?.publish === 'function'
+        ? exportService.publish({ epoch:result.owner.epoch, revision:result.owner.revision })
+        : { status:'unavailable', reason:'private_vault_unavailable' };
+      if (!exportStatus || typeof exportStatus.then === 'function' || !['in_sync','out_of_sync','unavailable'].includes(exportStatus.status)) exportStatus = { status:'out_of_sync', reason:'invalid_export_service' };
+    } catch (error) { exportStatus = { status:error.code === 'private_vault_unavailable' ? 'unavailable' : 'out_of_sync', reason:error.code ?? 'export_failed' }; }
+    return { ...result, exportStatus };
+  }
+  return Object.freeze({
+    append(expected, instanceId, event) { return exportAfter(appendContinuityEvent(dir, expected, instanceId, event, policy)); },
+    takeover(expected, contender, { eventId, at, actor }) {
+      return exportAfter(takeOwnership(dir, expected, contender, { eventId, at, actor, authorizeTakeover, ...policy }));
+    },
   });
 }
 

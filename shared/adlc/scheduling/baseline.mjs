@@ -61,8 +61,28 @@ export function extractObligations({ pack, graphId, graphVersion, plan, planDige
 
 const same = (a, b) => canonical(a) === canonical(b);
 const subset = (a, b) => Array.isArray(a) && Array.isArray(b) && a.every(x => b.some(y => same(x, y)));
+// Recognize only the published transition, then verify its graph structure. The
+// checkpoint is a suspension, never an accepting terminal; hosts must block
+// checkpoint continuation until parent state and budgets are proven.
+function scheduledTopology(before, after) {
+  if (sha256(before) !== 'sha256:1dabba3eacfdbcdd081b2745c5d9212b874966875b5e6c1ea7c49bdd4e5f6b4e' || sha256(after) !== 'sha256:fa243a6977aa88fe5a6b527f2c4656fb18e6f376dc4bf090bb88231b0aad5382') return false;
+  const oldEdges = before.edges.filter(e => !(e.from === 'plan-tickets' && e.to === 'build-tickets'));
+  const added = [
+    { from: 'plan-tickets', to: 'schedule-gate' },
+    { from: 'schedule-gate', to: 'build-tickets', when: 'approve' },
+    { from: 'schedule-gate', to: 'schedule-infeasible', when: 'infeasible' },
+    { from: 'ticket-route', to: 'segment-complete', when: 'segment' }
+  ];
+  if (after.edges.length !== oldEdges.length + added.length || !oldEdges.concat(added).every(edge => after.edges.some(x => same(edge, x)))) return false;
+  const end = after.nodes.find(n => n.id === 'segment-complete');
+  const gate = after.nodes.find(n => n.id === 'schedule-gate');
+  return end?.type === 'end' && end.output === 'segment_checkpoint' && gate?.type === 'decision' && gate.decisionType === 'scheduling-plan-approval' && !after.edges.some(e => e.from === end.id);
+}
 function strength(kind, before, after) {
   if (same(before, after)) return 'equal';
+  // The published scheduled graph has one additional approval and an explicitly
+  // non-delivery checkpoint. Its continuation remains separately gated.
+  if (kind === 'contract' && before.value?.id === 'implementation' && after.value?.id === 'implementation' && scheduledTopology(before.value, after.value)) return 'stronger';
   const checks = [];
   const test = (condition) => checks.push(condition);
   const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
@@ -140,6 +160,6 @@ export function compareBaseline({ baseline, proposal, mappings = [] } = {}) {
     for (const item of after.filter(x => x.kind === 'exception')) if (!before.some(x => x.id === item.id)) findings.push({ target: item.id, verdict: 'weaker', reason: 'new exception' });
     for (const item of before.filter(x => x.kind === 'counter')) if (!target.has(item.id) || !same(item.params, target.get(item.id).params)) findings.push({ baseline: item.id, verdict: 'weaker', reason: 'counterRelabel' });
   }
-  const report = { status: findings.every(item => ['equal', 'stronger'].includes(item.verdict)) ? 'accept' : 'reject', findings, baselineDigest: before ? sha256(before) : null, proposalDigest: after ? sha256(after) : null, comparatorVersion: '1' };
+  const report = { status: findings.every(item => ['equal', 'stronger'].includes(item.verdict)) ? 'accept' : 'reject', findings, baselineDigest: before ? sha256(before) : null, proposalDigest: after ? sha256(after) : null, checkpointPrerequisite: proposal?.graphId === 'implementation' && proposal?.graphVersion === '0.2.0' ? 'linked_continuation_with_parent_obligations_and_budgets' : null, comparatorVersion: '1' };
   return { ...report, reportDigest: sha256(report) };
 }

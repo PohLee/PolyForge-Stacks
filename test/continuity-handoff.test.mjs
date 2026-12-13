@@ -23,9 +23,10 @@ test('only designated trusted receiver refusal can thaw the bound freeze', () =>
   const proof=signRefusalProof(body,b.privateKey); const trust={[bid]:{publicKey:b.publicKey,spkiDigest:digestKey(b.publicKey),ledgerHeadSeen:{seq:0,digest:null}},[cid]:{publicKey:c.publicKey,spkiDigest:digestKey(c.publicKey),ledgerHeadSeen:{seq:0,digest:null}}};
   assert.equal(verifyRefusalProof(proof,freeze,trust).valid,true);
   assert.equal(verifyRefusalProof(signRefusalProof(body,c.privateKey),freeze,trust).valid,false);
-  const frozen={...owner,state:'frozen',freeze};
+  const frozen={...owner,state:'frozen',revision:5,freeze};
   assert.throws(() => thawHandoff(frozen,freeze,proof,trust,false));
-  assert.throws(() => thawHandoff(frozen,freeze,proof,trust,true), /unsupported_thaw_persistence/);
+  assert.throws(() => thawHandoff(frozen,freeze,proof,trust,true), /local_authority_required/);
+  assert.equal(thawHandoff(frozen,freeze,proof,trust,{id:'owner',kind:'human',roles:['human-owner']}).epoch,2);
   assert.equal(decideHandoff({decision:'refused'},'accepted',{},[],true).reason,'decision_exists');
 });
 
