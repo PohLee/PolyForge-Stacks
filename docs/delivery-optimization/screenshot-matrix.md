@@ -1,0 +1,70 @@
+# Screenshot matrix tool · P2-10
+
+v0.5 · [Phase 02](02-continuity.md) · Proposed contract for runnable web interfaces on Portable and Graph.
+
+Design QA needs to know which version failed, on which screen, in which state and after which action. The tool captures rendered evidence. The design director owns the verdict.
+
+## Trigger only for frontend changes
+
+Run this matrix only for confirmed changes to rendered web UI or browser interaction. Compare the candidate with the approved base, including components, routes, CSS, client behavior, visible assets, generated UI and affected consumers of shared UI packages. Use the actual diff and an approved impact map. A UI label on a ticket alone is insufficient. Record the base, candidate, affected surfaces, evidence and applicability decision. Recompute before dispatch on any change to those inputs.
+
+Backend-only, API-only, documentation-only, test-only and infrastructure-only changes with no frontend change produce a scoped not-applicable record. Do not start a browser, invoke Capture, reserve a slot or charge a matrix run. If impact is uncertain, hold matrix dispatch for PE confirmation. For mixed changes, test the affected frontend scope and required dependents. No runnable target for a confirmed required UI change means unverified. This trigger applies only to the new matrix. Never drop existing UI, integration, regression, manual or contract checks, even when the matrix is inapplicable.
+
+## 1. Freeze the scope
+
+At Creative's [pin-review-subject](../../shared/adlc-creative-team/graphs/catalog.mjs), pin the subject, revision, acceptance IDs, entry point, test data, UI states, steps and expected outcomes. Link the engineering SHA and build digest. Require proof of the build actually served. Record why a backend-only change or a static design without runtime requirements is out of scope. A static mockup cannot satisfy a runtime requirement.
+
+- Start with 390×844, 768×1024 and 1440×900 CSS pixels. Freeze supported viewports, orientation, zoom, device pixel ratio, input, browser version, locale, theme, fonts and data. Add both sides of affected breakpoints. Label emulation explicitly.
+- Expand each applicable page, state and environment into stable row IDs. Include before and after the primary action, plus empty, long-content and error states when applicable. Pin steps, readiness, timeout, rules, approved exceptions and capture policy per row. The authorized owner approves the expected set and its digest before execution. Changing scope requires a new plan version.
+- Both hosts support preview, run, status, resume, independent verification and export. Preview row count, duration, resources and provider selection. Use the approved host runner on Portable and managed check jobs on Graph. Default to one browser job per resource pool. Reserve all required resources together under P1-01, including database and suite capacity when applicable. No model dispatch per row.
+
+## 2. Select a capture provider
+
+The host runner coordinates the matrix even when the **Codex Capture plugin** supplies the images. This is an optional integration requirement. It assumes no specific plugin API, installation or built-in evidence guarantees.
+
+```json
+{
+  "capture": {
+    "provider": "codex-capture",
+    "fallback": "none"
+  }
+}
+```
+
+| Project setting | Behavior |
+|---|---|
+| provider = host | Default. Use the configured host browser runner. No Codex dependency. |
+| provider = codex-capture | Request the authorized Capture plugin in a compatible Codex execution environment. The project owner may select it in Portable configuration or Graph settings. A Graph worker needs its own approved adapter. A plugin installed on the operator's desktop grants no worker capability. |
+| fallback = none | Default. A missing or insufficient provider leaves affected checks unverified. Show the missing capability and how to select an available provider. |
+| fallback = host | Valid only for codex-capture. Allow the host runner when the selected provider cannot meet prerequisites. Show both providers and the reason. Never switch on an observed product failure, invalid signature or evidence mismatch. |
+
+Both hosts reject unknown settings before saving. A run may choose only among approved providers before the plan is frozen. Changes after approval require a new plan version. Preview installation, permission, provider version, raw PNG access, viewport control, session correlation, instrumentation and signing availability. Recheck before each attempt. Do not install plugins, publish, share or send evidence to unapproved destinations. If private capture cannot be assured, the adapter is unavailable.
+
+Capture may supply the original PNG while the authorized host provides viewport control, geometry, event collection and signing. Prove they belong to the same live browser context, navigation, build, row and attempt. Bind an observation ID and state checkpoint, pause scripted changes during measurement and invalidate the row on navigation or material state drift. An edited image, demo link, independent rerender or uncorrelated screenshot is diagnostic only. Without the required capabilities use the approved fallback **before capture** or mark unverified. If capability disappears mid-run, retain the incomplete attempt. A permitted retry starts a fresh complete row, never a composite of two attempts. Record requested and actual provider, version, fallback reason and attempt identity in the signed data. Any model-backed execution still needs P1-01 and P1-02 admission.
+
+## 3. Capture and measure
+
+Use an isolated browser context per row. Attach listeners before navigation. Load the fixed build and fixtures, exercise the steps, wait for the declared state, fonts and critical assets, then capture a viewport PNG, geometry and sanitized events. Record actual conditions and time. A missing target, blank frame or timeout cannot pass. Use synthetic data. Never collect live credentials. Apply required masking in the trusted pipeline before signing and record it. If masking prevents judgment, mark the check unverified.
+
+| Rule | Default test and retained evidence |
+|---|---|
+| Overflow and clipping | Compare document scroll and viewport widths. Check required visible content against clipping ancestors with a pilot tolerance of 1 CSS pixel. Record locator, bounds, excess pixels and image region. Approved local scrolling exempts only that axis and container. Still check page overflow. |
+| Small targets | Measure the effective clickable region of visible enabled controls. Flag either side below the pilot threshold of 24 CSS pixels. Record locator, accessible name, actual dimensions, threshold and associated label. Projects may tighten the rule. Unreliable measurement is unverified. This is not a full accessibility assessment. |
+| Console and page errors | Collect console.error, uncaught exceptions and unhandled promise rejections from before navigation until the final readiness check completes. Deduplicate by row and source, keeping counts, relative times, sanitized messages and locations. Fail on unexempted errors. List warnings separately. Interrupted collection cannot report zero errors. |
+
+Return pass, fail or unverified per applicable check. Exceptions must specify rule, page, match, rationale, approver and expiry in the approved policy. Retain raw hits. Missing rows and invalid proof remain unverified. Show known failures even with incomplete coverage. Automated checks cannot certify keyboard behavior, overall usability or taste.
+
+## 4. Sign and verify independently
+
+1. A trusted host executor or independent observer signs each sanitized PNG digest (SHA-256) and its context. Bind project, delivery, subject version, build digest, matrix digest, row, attempt, provider and session evidence, executor, environment, timestamp, check results and geometry and log digests. Use versioned deterministic encoding and identify algorithm and signing key. Record why a failed attempt lacks an image. The author cannot sign their own independent acceptance.
+2. Sign the manifest over the externally approved plan digest, complete expected set, row signature references, every attempt and the selected results. Reconcile against authoritative jobs. Require authorized retries linked to their predecessors. For the same build and row, a valid retry may replace an interrupted or unverified attempt. Any confirmed product failure takes precedence over later passes, even across plan revisions covering the same defect. Require a repaired build for a new product verdict. Independently proven checker faults require an authorized correction, retention of the original evidence and fresh verification. Never select a favorable retry. Signatures attest origin and integrity only.
+3. Both hosts check signer trust and authority, encoding, signatures, file digests, subject, expected set and attempts independently. Recompute results from row facts. Quarantine wrong versions, duplicate selected rows, missing files, substitutions and invalid signatures with explicit reasons. Do not trust a bundled public key alone. Without trusted signing, diagnostics remain available but required verification is incomplete.
+4. Archive the plan, signed manifest, receipts, images and diagnostics outside worktrees under P2-04. Restrict views and exports. Redacted derivatives reference their originals and cannot reuse original signatures. On resume verify completed rows and collect only missing or authorized retries under identical subject, plan and environment. Changed builds, versions, matrix or required environment invalidate reuse for the new scope.
+
+## 5. Feed design-assurance
+
+Follow the [Creative QA procedure](../../shared/adlc-creative-team/skills/design-assurance.md). Associate a restricted attachment with the exact review_subject. Do not embed results in the common subject. Version the Creative workflow to persist a blind observation before the reviewer's final submission. Allow clean frames for visual review. Persist independent visual observations before revealing annotations, diagnostics or automated verdicts. Protect other reviewers' opinions and keep authors out of independent acceptance.
+
+The visual reviewer records overflow and clipping in visual_review_findings. The behavior reviewer records target sizes and console or page errors in behavior_review_findings. Each owner records coverage for every assigned row and rule, including missing checks, and reproduces findings in context. A suspected false positive needs evidence, authorized rule clarification or exception, and a new verified result under the applicable plan. Preserve prior failures. An accepted-exception finding retains its approval reference. Use not-applicable only for a genuinely irrelevant check under an approved scope. An exception alone cannot turn a required failed check into a pass.
+
+The design director preserves both sets of coverage and findings in order under the [assurance contract](../../shared/adlc-creative-team/contracts/assurance.mjs). Confirmed defects require revision-required. Missing required proof requires incomplete. If both apply, show both and resolve defects before reassessment. Only current passing required coverage and independent acceptance permit verified. Retest the same scope on a repaired subject. Engineering review and merge approval remain separate.
