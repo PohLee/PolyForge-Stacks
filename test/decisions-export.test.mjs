@@ -1,7 +1,7 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createContinuityHost, initializeDelivery, readDelivery } from '../runtime/continuity-store.mjs';
@@ -12,7 +12,9 @@ import { readDocument, writeDocument } from '../runtime/scheduler-store.mjs';
 // These keys and a simulated deny canary exercise the protocol only. They do
 // not establish isolation from a real agent or same-user process.
 function fixture(t) {
- const root=mkdtempSync(path.join(os.tmpdir(),'decisions-vault-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
+ // System temporary directories can have symlinked ancestors (for example on
+ // macOS). The fixture must provide a physical path to the strict vault API.
+ const root=realpathSync.native(mkdtempSync(path.join(os.tmpdir(),'decisions-vault-')));t.after(()=>rmSync(root,{recursive:true,force:true}));
  const workspace=path.join(root,'workspace'),dir=path.join(workspace,'delivery'),vault=path.join(root,'private-vault');
  mkdirSync(dir,{recursive:true});mkdirSync(vault);
  const binding={projectId:'p',deliveryId:'d',deliveryKey:'k'};
@@ -28,6 +30,18 @@ function fixture(t) {
  return {root,workspace,dir,vault,binding,config,exporter,host,row,event,owner,reviewer};
 }
 function published(vault){ const root=path.join(vault,readdirSync(vault).find(n=>n.startsWith('delivery-'))),head=JSON.parse(readFileSync(path.join(root,'head.json'),'utf8'));return {root,head,version:path.join(root,'versions',head.version)}; }
+
+test('protocol: fixture resolves a system temp alias before constructing the private vault',t=>{
+ const base=realpathSync.native(mkdtempSync(path.join(os.tmpdir(),'vault-temp-alias-')));
+ t.after(()=>rmSync(base,{recursive:true,force:true}));
+ const physical=path.join(base,'physical'),alias=path.join(base,'system-temp');
+ mkdirSync(physical);symlinkSync(physical,alias,process.platform==='win32'?'junction':'dir');
+ const original=os.tmpdir;
+ let f;
+ try {os.tmpdir=()=>alias;f=fixture(t);} finally {os.tmpdir=original;}
+ assert.equal(f.root,realpathSync.native(f.root));
+ assert.equal(f.host.append({epoch:1,revision:1},'i',f.event()).exportStatus.status,'in_sync');
+});
 test('protocol: commit automatically publishes a version and applies current cell access',t=>{
  const f=fixture(t), result=f.host.append({epoch:1,revision:1},'i',f.event());
  assert.equal(result.status,'appended');assert.equal(result.exportStatus.status,'in_sync');
