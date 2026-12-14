@@ -94,12 +94,12 @@ for (let i = 0; i < 60; i++) { const d = c.read().document; c.compareAndCommit(d
 
 test('torn-append recovery truncates by bytes when committed records contain non-ASCII text', () => {
   const { dir, custody } = make();
-  custody.compareAndCommit(0, next(custody.read().document, { intents: [{ project: 'C:/项目/测试 — résumé' }] }));
-  appendFileSync(path.join(dir, 'ledger.jsonl'), '{"seq":3,"prev":"unfinished 项目"');
+  custody.compareAndCommit(0, next(custody.read().document, { intents: [{ project: 'C:/\u9879\u76ee/\u6d4b\u8bd5 \u2014 r\u00e9sum\u00e9' }] }));
+  appendFileSync(path.join(dir, 'ledger.jsonl'), '{"seq":3,"prev":"unfinished \u9879\u76ee"');
   assert.equal(custody.compareAndCommit(1, next(custody.read().document)), true);
   const reopened = createLocalCustody({ dir, id: 'local' });
   assert.equal(reopened.read().document.revision, 2);
-  assert.equal(reopened.read().document.intents[0].project, 'C:/项目/测试 — résumé');
+  assert.equal(reopened.read().document.intents[0].project, 'C:/\u9879\u76ee/\u6d4b\u8bd5 \u2014 r\u00e9sum\u00e9');
 });
 
 test('a leftover lock from a killed process is reported by name, not silently cleared', () => {
