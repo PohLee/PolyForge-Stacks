@@ -278,6 +278,21 @@ signed-record fallback; authenticated failure evidence keeps precedence. The
 regressions failed before these repairs and pass afterward. No host capability,
 budget, review gate or certification requirement is relaxed.
 
+## Tenth review and follow-up
+
+R10 reviewed Stacks `9627d49` and Graph `28ccad1`. All three seats scored the
+scoped component 8.5/10. Astra requested changes; Sonnet and Haiku approved the
+scoped delta while identifying the same low-severity late-evidence gap. Atomic
+combined reconciliation passed all independent probes. Late payloads still
+omitted the original attempt's explicit execution-version contradiction.
+
+R11 resolves late passing evidence against its original job, lease and attempt
+before applying execution-version consistency. A real delayed-capture fixture
+reproduced the gap before the fix. Tests retain absent-field historical fallback,
+failure precedence and wrong-ID refusal, and cover invalid and stale proof sets
+with two late reservations and a main attempt. These remain protocol checks,
+not production custody or browser certification.
+
 ## Earlier validation evidence
 
 The host-foundation candidate passed 624 Stacks tests with one optional skip,

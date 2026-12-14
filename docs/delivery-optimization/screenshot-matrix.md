@@ -128,6 +128,13 @@ Any failed proof or stale snapshot leaves that call's journal effects unapplied.
 This atomicity describes the local journal, not a transaction across the broker's
 independent reconciliation service.
 
+Apply the execution-consistency rule to late payloads as well as ordinary
+attempt records. Before a late payload can supply a pass, resolve exactly one
+original started attempt using its job, lease and attempt IDs; check its row,
+build, matrix and sequence binding, and apply the original execution-version
+metadata. Missing or contradictory provenance prevents a pass. The historical
+absent-field fallback and authenticated failure precedence remain unchanged.
+
 The executable journal pins maxAttemptsPerRow (default 3) per job. Every row
 reservation attempt consumes this allowance. New authorized jobs also consume
 the independent matrixRuns and per-build job budgets; same-job resume does not.

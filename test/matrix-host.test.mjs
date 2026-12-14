@@ -391,3 +391,39 @@ test('R10: source execution contradictions cannot supply passes but preserve his
  f.journal.transact(s=>{const a=s.attempts[1];a.executingProviderVersion='v2';a.record.checkResults[0].result='fail';a.signature=f.signingService.sign(Buffer.from(`polyforge.matrix-row/1\n${canonical(a.record)}`));});
  assert.equal(f.host.status({operationId:'destination'}).verdict,'fail');
 });
+
+test('R11: late passes resolve the original job lease attempt and execution version',async t=>{
+ const f=fixture(t);let captures=0,entered,finish;const begun=new Promise(r=>entered=r),gate=new Promise(r=>finish=r);
+ f.adapters.host.capture=async({binding})=>{const result=f.result(binding);if(++captures===1)result.facts.measurementReliable=false;else{entered();await gate;}return result};
+ await f.host.run({operationId:'destination'});const pending=f.host.run({operationId:'source'});await begun;
+ f.reservationService.reconcile=async c=>({disposition:'stopped',executionStopped:true,reservationReleased:true,context:c});f.reservationService.verifyReconciliation=(p,c)=>canonical(p.context)===canonical(c);
+ f.adapters.host.probe=async()=>({usable:false});await f.host.resume({operationId:'source',reconcile:true});finish();await pending;
+ assert.equal(f.host.status({operationId:'destination'}).verdict,'captured');
+ const origin=f.journal.read().attempts[1],envelope=f.journal.read().late[0];
+ f.journal.transact(s=>{s.attempts[1].executingProviderVersion='v2'});
+ assert.equal(f.host.status({operationId:'source'}).rows[0].result,'unverified');assert.equal(f.host.status({operationId:'destination'}).verdict,'unverified');
+ f.journal.transact(s=>{delete s.attempts[1].executingProviderVersion});assert.equal(f.host.status({operationId:'destination'}).verdict,'captured');
+ for(const key of ['lease','attemptId','jobId']) {
+  f.journal.transact(s=>{s.late[0][key]='wrong'});assert.equal(f.host.status({operationId:'destination'}).verdict,'unverified');
+  f.journal.transact(s=>{s.late[0][key]=envelope[key]});
+ }
+ f.journal.transact(s=>{s.attempts[1].executingProviderVersion='v2';const a=s.late[0].payload;a.record.checkResults[0].result='fail';a.signature=f.signingService.sign(Buffer.from(`polyforge.matrix-row/1\n${canonical(a.record)}`));});
+ assert.equal(f.host.status({operationId:'destination'}).verdict,'fail');assert.equal(origin.lease,envelope.lease);
+});
+
+test('R11: multiple late and main proofs reject invalid or stale sets without partial settlement',async t=>{
+ const f=fixture(t,{budget:{matrixRuns:2,maxPerBuild:2,maxAttemptsPerRow:4}});let begin1,begin2,grant1,grant2,reserves=0;
+ const started1=new Promise(r=>begin1=r),started2=new Promise(r=>begin2=r),gate1=new Promise(r=>grant1=r),gate2=new Promise(r=>grant2=r);
+ f.reservationService.reserve=async c=>{if(++reserves===1){begin1();await gate1;}else if(reserves===2){begin2();await gate2;}return {id:'r-'+c.attemptId}};
+ f.reservationService.reconcile=async c=>({disposition:'stopped',executionStopped:true,reservationReleased:true,context:c});f.reservationService.verifyReconciliation=(p,c)=>canonical(p.context)===canonical(c);f.adapters.host.capture=async()=>{throw Error('lost')};
+ const first=f.host.run({operationId:'op'});await started1;const second=f.host.resume({operationId:'op',reconcile:true});await started2;await f.host.resume({operationId:'op',reconcile:true});
+ f.reservationService.verifyRelease=()=>false;grant1();await first;grant2();await second;
+ const before=f.journal.read();assert.equal(before.late.length,2);
+ f.reservationService.verifyReconciliation=(p,c)=>c.reservationId!==before.late[1].reservationId && canonical(p.context)===canonical(c);
+ assert.equal((await f.host.resume({operationId:'op',reconcile:true})).reasonCode,'reconciliation_unverified');assert.deepEqual(f.journal.read(),before);
+ let entered,finish,count=0;const enteredProof=new Promise(r=>entered=r),proofGate=new Promise(r=>finish=r);f.reservationService.verifyReconciliation=(p,c)=>canonical(p.context)===canonical(c);
+ f.reservationService.reconcile=async c=>{if(++count===3){entered();await proofGate;}return {disposition:'stopped',executionStopped:true,reservationReleased:true,context:c}};
+ const stale=f.host.resume({operationId:'op',reconcile:true});await enteredProof;f.journal.transact(s=>{s.attempts[2].reasonCode='external-change'});const changed=f.journal.read();finish();assert.equal((await stale).status,'stale_attempt');assert.deepEqual(f.journal.read(),changed);
+ f.adapters.host.capture=async({binding})=>f.result(binding);f.reservationService.verifyRelease=()=>true;
+ assert.equal((await f.host.resume({operationId:'op',reconcile:true})).verdict,'captured');assert.ok(f.journal.read().late.every(x=>x.releaseVerified===true));assert.equal(f.journal.read().starts.length,1);
+});
