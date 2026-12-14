@@ -44,6 +44,21 @@ Production admission remains closed because:
 - A heartbeat run ID does not prove a separate model session. Authoritative executed-model identity and cross-seat isolation still require native evidence.
 - Candidate-bound receipts, independent review and inherited continuation budgets need authoritative readers before a scheduled run can use an apply path. Removing a run's scheduling field cannot route a scheduled graph into legacy merging.
 
+Native observation recording retries transaction deadlocks and serialization
+failures at most three times while handling the authenticated event. Exhaustion
+is logged as not recorded and never prevents legacy heartbeat recovery.
+Verification remains blocked on missing observations. There is no durable retry
+queue or backfill from later heartbeat snapshots: those snapshots cannot prove
+the checkout and context at the missing start. Operational recovery of an event
+lost after retry exhaustion remains an integration requirement.
+
+Only approved inseparableGroups and explicit coupled requests require atomic
+admission. Wave and candidate collections also drive review-strength comparison;
+they do not require an entire Wave to start together. Ready subsets retain the
+same Wave quota, and sealed candidate membership remains immutable. Requiring
+whole-Wave admission would prevent legitimate sequential progress at an agent
+cap of one.
+
 Private decision export storage, filtered projection and authenticated-owner recovery are implemented at the component boundary. The production worker must construct their access services and routes from native authority before advertising that capability. Durable freeze/thaw also needs its protected keys, exact receiver refusal service and an epoch-aware capacity bridge after thaw.
 
 ## Validation and remaining acceptance

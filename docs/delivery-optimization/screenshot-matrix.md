@@ -61,6 +61,35 @@ Return pass, fail or unverified per applicable check. Exceptions must specify ru
 3. Both hosts check signer trust and authority, encoding, signatures, file digests, subject, expected set and attempts independently. Recompute results from row facts. Quarantine wrong versions, duplicate selected rows, missing files, substitutions and invalid signatures with explicit reasons. Do not trust a bundled public key alone. Without trusted signing, diagnostics remain available but required verification is incomplete.
 4. Archive the plan, signed manifest, receipts, images and diagnostics outside worktrees under P2-04. Restrict views and exports. Redacted derivatives reference their originals and cannot reuse original signatures. On resume verify completed rows and collect only missing or authorized retries under identical subject, plan and environment. Changed builds, versions, matrix or required environment invalidate reuse for the new scope.
 
+The host allocates a monotonic attempt sequence across jobs in the protected
+journal transaction and includes it in signed row evidence. Random IDs and
+per-job attempt numbers must not decide which same-build evidence wins. A trusted
+signed failure remains blocking even when its screenshot correlation is only
+diagnostic. An unsigned failure remains visible as an unverified diagnostic; it
+cannot establish a passing or independently verified product result.
+
+Capture adapters return a nonempty providerVersion for the executing attempt.
+It must match that attempt's capability probe, and both values are retained.
+The job's initial provider selection is historical metadata, not proof of the
+version that executed a later row. Missing or contradictory versions are
+unverified, with no fallback after capture.
+
+Resource reconciliation and capture verification are separate. A trusted proof
+that an exact old attempt stopped and released its reservation may settle its
+execution uncertainty, including after its job lease was cleared. It does not
+change an unsigned capture into verified evidence. Retain the old attempt and
+diagnostics; a fresh valid capture may replace an unverified attempt after that
+settlement. A later pass alone cannot settle an unknown execution or erase a
+same-build signed failure.
+Do not start another capture while such an execution is still unknown, even
+when its job lease is null. Reconcile the exact old attempt before retrying.
+
+The executable journal pins maxAttemptsPerRow (default 3) per job. Every row
+reservation attempt consumes this allowance. New authorized jobs also consume
+the independent matrixRuns and per-build job budgets; same-job resume does not.
+Thus attempts are bounded by the sum of approved row counts multiplied by each
+admitted job's pinned row-attempt cap, rather than an unlimited retry loop.
+
 ## 5. Feed design-assurance
 
 Follow the [Creative QA procedure](../../shared/adlc-creative-team/skills/design-assurance.md). Associate a restricted attachment with the exact review_subject. Do not embed results in the common subject. Version the Creative workflow to persist a blind observation before the reviewer's final submission. Allow clean frames for visual review. Persist independent visual observations before revealing annotations, diagnostics or automated verdicts. Protect other reviewers' opinions and keep authors out of independent acceptance.

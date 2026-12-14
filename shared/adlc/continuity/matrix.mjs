@@ -63,9 +63,10 @@ export function evaluateRules(facts, rules={}) {
   return [{rule:'overflow-clipping',result:overflow},{rule:'small-target',result:targets},{rule:'console-errors',result:consoleResult}];
 }
 export function selectAttempt(attempts, builds=[]) {
+  // Authentication belongs to the caller; ordering never grants record trust.
   if (!attempts.length) return null;
-  const sorted=[...attempts].sort ( (a,b) => (a.attemptNo ?? 0)-(b.attemptNo ?? 0) || String(a.attemptId).localeCompare(String(b.attemptId)) );
-  const failures=sorted.filter(a => a.correlated === true && a.checkResults?.some(r => r.result === 'fail'));
+  const sorted=[...attempts].sort((a,b) => (a.sequence ?? 0)-(b.sequence ?? 0));
+  const failures=sorted.filter(a => a.checkResults?.some(r => r.result === 'fail'));
   const unresolved=failures.filter(f => !sorted.some(a => a.correlated === true && a.buildDigest !== f.buildDigest && builds.some(b => b.from === f.buildDigest && b.to === a.buildDigest && b.commits?.length) && a.checkResults?.every(r => r.result === 'pass')));
   return unresolved[0] ?? sorted.at(-1);
 }

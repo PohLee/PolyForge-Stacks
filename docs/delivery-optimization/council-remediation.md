@@ -175,6 +175,30 @@ that the real published path remains available. Durable capacity, dispatch and
 ancestor bindings additionally prevent scheduled work from dropping its marker
 and entering that legacy path.
 
+## Fifth review and follow-up
+
+R5 reviewed Stacks `e0ac836` and Graph `24fac59`. Sonnet approved the partial
+delta (8/10); Astra requested changes (7/10), and Haiku requested narrow changes
+(6.5/10). All remote checks on that pair passed. These independent findings
+still require repair; successful CI does not override them.
+
+The follow-up rejects missing or malformed native active-work facts before any
+same-batch augmentation, retains original declared group identity alongside
+derived atomic membership in admission fingerprints, and preserves proved
+never-started state without releasing occupancy prematurely. Matrix rows bind
+the actual attempt's provider version, signed failures survive same-build
+diagnostic/pass mixtures, and journal sequences replace random-ID ordering.
+Trusted resource settlement can resolve an old unknown execution without
+verifying its capture; a new signed capture is still required. Unsigned failure
+diagnostics and all prior attempts remain visible.
+
+The redundant plan.groups read is removed in favor of the approved
+inseparableGroups projection. Whole-Wave atomic dispatch is not introduced:
+Phase 01 explicitly allows ready subsets and sequential progress. Transient
+observation-write errors receive bounded retries while missing historical
+execution facts remain unprovable. Durable backfill, protected production
+services and live-host acceptance remain outside these correctness fixes.
+
 ## Earlier validation evidence
 
 The host-foundation candidate passed 624 Stacks tests with one optional skip,

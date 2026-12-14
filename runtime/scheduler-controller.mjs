@@ -71,11 +71,6 @@ function transaction(opts, action) {
     if (requests.some(r => !r || r.deliveryKey !== opts.deliveryKey || r.projectId !== ownerLedger.binding.projectId || !validId(r.ticketId) || r.role !== 'development' || !cp.plan.tickets.some(t => t.id === r.ticketId))) fail('invalid_request');
     if (requests.some(r => r.groupId && (deliveryState.requests ?? []).some(other => other.groupId === r.groupId && !requestIds.includes(other.requestId)))) fail('coupled_group_incomplete');
     if (requests.some(r => r.groupSize != null && (!r.groupId || !Number.isSafeInteger(r.groupSize) || r.groupSize < 1 || requests.filter(other => other.groupId === r.groupId).length !== r.groupSize))) fail('coupled_group_incomplete');
-    for (const group of cp.plan.groups ?? []) {
-      if (!Array.isArray(group.members) || !group.members.length || group.members.some(id => !cp.plan.tickets.some(ticket => ticket.id === id)) || new Set(group.members).size !== group.members.length) fail('coupled_group_incomplete');
-      const selected = requests.filter(r => group.members.includes(r.ticketId));
-      if (selected.length && (selected.length !== group.members.length || !selected[0].groupId || selected.some(r => r.groupId !== selected[0].groupId))) fail('coupled_group_incomplete');
-    }
     if (new Set(requests.map(r => r.ticketId)).size !== requests.length || requests.some(r => snapshot.entries.some(e => e.requestId === r.requestId || e.deliveryKey === opts.deliveryKey && e.ticketId === r.ticketId && e.state !== 'released'))) fail('request_already_reserved');
     // Combine approved and explicitly requested groups transitively. This is
     // derived after validating the signed payload, not a caller assertion.

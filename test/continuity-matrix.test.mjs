@@ -7,6 +7,17 @@ test('fallback only for pre-capture capability failures',()=>{const p={requested
 test('correlation and independent job charges',()=>{const b={contextId:'c',observationId:'o',navigationId:'n',buildDigest:'b',viewport:{w:10,h:20},dpr:2}; const i={echoedContextId:'c',echoedObservationId:'o',navigationId:'n',checkpoint0:'x',checkpoint1:'x',buildDigestObserved:'b',width:20,height:40}; assert.equal(classifyImage(i,b),'correlated'); assert.equal(classifyImage({...i,checkpoint1:'y'},b),'diagnostic_only'); let state={starts:[]}; state=chargeMatrixStart(state,{matrixId:'m',operationId:'1',buildDigest:'b'},{maxStartsPerDelivery:4}).state; state=chargeMatrixStart(state,{matrixId:'m',operationId:'1',buildDigest:'b'},{maxStartsPerDelivery:4}).state; assert.equal(state.starts.length,1); state=chargeMatrixStart(state,{matrixId:'m',operationId:'2',buildDigest:'b'},{maxStartsPerDelivery:4}).state; assert.equal(state.starts.length,2);});
 test('failures persist across same-build retries and missing facts stay unverified',()=>{const failed={attemptId:'1',attemptNo:1,buildDigest:'a',correlated:true,checkResults:[{result:'fail'}]}, pass={...failed,attemptId:'2',attemptNo:2,checkResults:[{result:'pass'}]}; assert.equal(selectAttempt([failed,pass]).attemptId,'1'); assert.deepEqual(evaluateRules({}).map(x=>x.result),['unverified','unverified','unverified']); assert.equal(verifyMatrixBundle({manifest:{schema:'polyforge.matrix-manifest/1'}},{anchors:[]},{rows:[]}).status,'rejected');});
 
+test('signed diagnostic failures dominate in either random-ID order', () => {
+  for (const ids of [['ma_a', 'ma_z'], ['ma_z', 'ma_a']]) {
+    const failure = { attemptId: ids[0], attemptNo: 1, sequence: 1, buildDigest: 'same', correlated: false, checkResults: [{ result: 'fail' }] };
+    const pass = { ...failure, attemptId: ids[1], sequence: 2, correlated: true, checkResults: [{ result: 'pass' }] };
+    assert.equal(selectAttempt([failure, pass]).attemptId, failure.attemptId);
+    assert.equal(selectAttempt([pass, failure]).attemptId, failure.attemptId);
+    const earlierPass = { ...failure, correlated: true, checkResults: [{ result: 'pass' }] };
+    assert.equal(selectAttempt([pass, earlierPass]).sequence, 2);
+  }
+});
+
 import { generateKeyPairSync, createHash } from 'node:crypto';
 import { sha256 } from '../shared/adlc/scheduling/canonical.mjs';
 import { signRecord } from '../shared/adlc/continuity/matrix.mjs';

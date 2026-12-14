@@ -25,8 +25,8 @@ function fixture(t,options={}) {
  const planService={readApproved:async()=>structuredClone(plan),verifyApproval:()=>true};
  const signingService={keyId:'executor',sign:data=>sign(null,data,executorKey.privateKey).toString('base64'),verify:(data,sig)=>verify(null,data,executorKey.publicKey,Buffer.from(sig,'base64'))};
  const counts={capture:0,reserve:0,release:0,probe:0};
- const result=(binding,fail=false)=>({files:{png:Buffer.from('fixture-png'),geometry:Buffer.from('fixture-geometry'),events:Buffer.from('fixture-events')},facts:{document:{scrollWidth:fail?20:10,clientWidth:10},clipChecks:[],measurementReliable:true,controls:[],collection:{startedBeforeNavigation:true,completedAtReadiness:true},entries:[]},sessionEvidence:{echoedContextId:binding.contextId,echoedObservationId:binding.observationId,navigationId:binding.navigationId,checkpoint0:'x',checkpoint1:'x',buildDigestObserved:binding.buildDigest,width:binding.viewport.w*binding.dpr,height:binding.viewport.h*binding.dpr}});
- const adapters={host:{probe:async()=>{counts.probe++;return {usable:true}},capture:async({binding})=>{counts.capture++;return result(binding)}}};
+ const result=(binding,fail=false)=>({providerVersion:'v1',files:{png:Buffer.from('fixture-png'),geometry:Buffer.from('fixture-geometry'),events:Buffer.from('fixture-events')},facts:{document:{scrollWidth:fail?20:10,clientWidth:10},clipChecks:[],measurementReliable:true,controls:[],collection:{startedBeforeNavigation:true,completedAtReadiness:true},entries:[]},sessionEvidence:{echoedContextId:binding.contextId,echoedObservationId:binding.observationId,navigationId:binding.navigationId,checkpoint0:'x',checkpoint1:'x',buildDigestObserved:binding.buildDigest,width:binding.viewport.w*binding.dpr,height:binding.viewport.h*binding.dpr}});
+ const adapters={host:{probe:async()=>{counts.probe++;return {usable:true,version:'v1'}},capture:async({binding})=>{counts.capture++;return result(binding)}}};
  const reservationService={reserve:async c=>{counts.reserve++;return {id:'r-'+c.attemptId}},verifyReservation:(r,c)=>r.id==='r-'+c.attemptId,release:async c=>{counts.release++;return {id:c.reservation.id}},verifyRelease:(r,c)=>r.id===c.reservation.id,reconcile:async()=>null,verifyReconciliation:()=>false};
  const config={journal,factsService,impactService,planService,adapters,reservationService,signingService,budget:{matrixRuns:2,maxPerBuild:2},projectId:'p',deliveryId:'d',...options};
  return {directory,journal,journalKey,executorKey,comparison,impact,plan,config,adapters,reservationService,signingService,counts,result,host:createMatrixHost(config)};
@@ -80,8 +80,10 @@ test('fixture protocol: changed plan ID cannot wash a failure; a new approved bu
 test('fixture protocol: capability loss after capture never falls back; resume keeps charge and history',async t=>{
  const f=fixture(t);let first=true;f.adapters.host.capture=async({binding})=>{f.counts.capture++;if(first){first=false;throw Error('fixture lost');}return f.result(binding)};
  const initial=await f.host.run({operationId:'op'});assert.equal(initial.status,'interrupted');
- const resumed=await f.host.resume({operationId:'op'});assert.equal(resumed.status,'completed');assert.equal(resumed.verdict,'unverified');
- const state=f.journal.read();assert.equal(state.starts.length,1);assert.deepEqual(state.attempts.map(a=>a.state),['unknown','completed']);
+ assert.equal((await f.host.resume({operationId:'op'})).reasonCode,'resource_unsettled');
+ f.reservationService.reconcile=async()=>({disposition:'stopped',executionStopped:true,reservationReleased:true});f.reservationService.verifyReconciliation=()=>true;
+ const resumed=await f.host.resume({operationId:'op',reconcile:true});assert.equal(resumed.status,'completed');assert.equal(resumed.verdict,'captured');
+ const state=f.journal.read();assert.equal(state.starts.length,1);assert.deepEqual(state.attempts.map(a=>a.state),['reconciled','completed']);
 });
 test('fixture protocol: locks end before async capture and competing calls do not recapture',async t=>{
  const f=fixture(t);let started,release;const begun=new Promise(r=>started=r),gate=new Promise(r=>release=r);
@@ -132,7 +134,7 @@ test('fixture protocol: unsigned capture cannot establish a row outcome',async t
  const goodSigner=f.signingService.sign;f.signingService.sign=()=>{throw Error('fixture signing lost')};
  assert.equal((await f.host.run({operationId:'one'})).verdict,'unverified');
  first=false;f.signingService.sign=goodSigner;
- assert.equal((await f.host.run({operationId:'two'})).verdict,'unverified');
+ assert.equal((await f.host.run({operationId:'two'})).reasonCode,'resource_unsettled');
  assert.equal(f.journal.read().attempts[0].state,'unknown');
 });
 test('fixture protocol: edited checksummed journal is rejected by independent signature',async t=>{
@@ -156,7 +158,8 @@ test('fixture protocol: model-per-row plans and forged map approval are rejected
 // The default is three reservation attempts per row per job, separate from job starts.
 test('fixture protocol: retries are bounded and all row attempts remain accounted for',async t=>{
  const f=fixture(t);f.adapters.host.capture=async()=>{f.counts.capture++;throw Error('lost')};
- for(let i=0;i<5;i++) await f.host.run({operationId:'op'});
+ f.reservationService.reconcile=async()=>({disposition:'stopped',executionStopped:true,reservationReleased:true});f.reservationService.verifyReconciliation=()=>true;
+ for(let i=0;i<5;i++) { if(i===0) await f.host.run({operationId:'op'});else await f.host.resume({operationId:'op',reconcile:true}); }
  const state=f.journal.read();assert.equal(f.counts.capture,3);assert.equal(state.attempts.length,3);assert.equal(state.starts.length,1);
  assert.equal(f.host.status({operationId:'op'}).reasonCode,'row_attempt_budget_exhausted');
 });
@@ -167,11 +170,67 @@ test('fixture protocol: signing failure and unsettled release cannot become comp
  // A subsequent capture can recover only after signing is restored.
  f.signingService.sign=good;f.reservationService.verifyRelease=()=>true;
  const resumed=await f.host.resume({operationId:'op',reconcile:true});const state=f.journal.read();
- assert.deepEqual(state.attempts.map(a=>a.state),['unknown','completed']);assert.equal(state.attempts[0].captureOutcome,'unverified');assert.equal(state.attempts[0].captureReason,'capture_unverified');
+ assert.deepEqual(state.attempts.map(a=>a.state),['reconciled','completed']);assert.equal(resumed.verdict,'captured');assert.equal(state.attempts[0].captureOutcome,'unverified');assert.equal(state.attempts[0].captureReason,'capture_unverified');
  assert.equal(resumed.rows[0].selectedAttemptId,state.attempts[1].attemptId);assert.equal(state.starts.length,1);assert.equal(f.counts.capture,2);
 });
 test('fixture protocol: configured attempt cap permits separate successful rows',async t=>{
  const f=fixture(t);f.plan.rows.push({...f.plan.rows[0],rowId:'row2'});
  const host=createMatrixHost({...f.config,budget:{matrixRuns:1,maxAttemptsPerRow:1}});
  assert.equal((await host.run({operationId:'op'})).status,'completed');assert.equal(f.journal.read().attempts.length,2);assert.equal(f.journal.read().starts.length,1);
+});
+
+test('fixture protocol: unknown execution prevents another capture until independent settlement',async t=>{
+ const f=fixture(t), signer=f.signingService.sign;
+ f.signingService.sign=()=>{throw Error('signer unavailable')};
+ await f.host.run({operationId:'uncertain'});
+ f.signingService.sign=signer;
+ const blocked=await f.host.run({operationId:'another'});
+ assert.equal(blocked.reasonCode,'resource_unsettled');
+ assert.equal(f.counts.capture,1);
+});
+
+
+test('fixture protocol: signed diagnostic-only failure dominates later same-build pass across jobs',async t=>{
+ const f=fixture(t);let count=0;
+ f.adapters.host.capture=async({binding})=>{const capture=f.result(binding,++count===1);if(count===1) capture.sessionEvidence.checkpoint1='different';return capture};
+ assert.equal((await f.host.run({operationId:'first-diagnostic'})).verdict,'fail');
+ const second=await f.host.run({operationId:'second-pass'}), attempts=f.journal.read().attempts;
+ assert.equal(second.verdict,'fail');assert.equal(second.rows[0].selectedAttemptId,attempts[0].attemptId);
+ assert.ok(attempts[0].record.sequence < attempts[1].record.sequence);
+});
+test('fixture protocol: reconcile null-lease unsigned failure independently before recovery',async t=>{
+ const f=fixture(t), sign=f.signingService.sign;f.signingService.sign=()=>{throw Error('offline')};
+ f.adapters.host.capture=async({binding})=>f.result(binding,true);
+ const first=await f.host.run({operationId:'old'});assert.equal(first.verdict,'unverified');assert.equal(first.attempts[0].checkResults[0].result,'fail');
+ const old=f.journal.read().attempts[0];assert.equal(f.journal.read().jobs[0].lease,null);
+ f.signingService.sign=sign;f.adapters.host.capture=async({binding})=>f.result(binding);
+ assert.equal((await f.host.run({operationId:'new'})).reasonCode,'resource_unsettled');
+ assert.equal((await f.host.resume({operationId:'old',reconcile:true})).reasonCode,'reconciliation_unverified');
+ assert.equal(f.host.status({operationId:'new'}).status,'not_found');
+ f.reservationService.reconcile=async c=>({disposition:'stopped',executionStopped:true,reservationReleased:true,context:c});
+ f.reservationService.verifyReconciliation=(proof,c)=>canonical(proof.context)===canonical(c);
+ await f.host.resume({operationId:'old',reconcile:true});
+ const state=f.journal.read(), settled=state.attempts.find(a=>a.attemptId===old.attemptId);
+ assert.equal(settled.state,'reconciled');assert.equal(settled.captureOutcome,'unverified');assert.equal(settled.record.checkResults[0].result,'fail');assert.equal(settled.reconciliation.context.lease,old.lease);
+ await f.host.run({operationId:'new'});
+ assert.equal(f.host.status({operationId:'new'}).verdict,'captured');
+ assert.equal(f.host.status({operationId:'new'}).diagnostics[0].attemptId,old.attemptId);
+ assert.equal(f.host.status({operationId:'new'}).diagnostics[0].status,'unverified');
+});
+test('fixture protocol: attempt probe version must match executing capture version',async t=>{
+ const f=fixture(t);let probes=0;f.adapters.host.probe=async()=>({usable:true,version:++probes===1?'v1':'v2'});
+ f.adapters.host.capture=async({binding})=>({...f.result(binding),providerVersion:'v2'});
+ assert.equal((await f.host.run({operationId:'v2'})).verdict,'captured');assert.equal(f.journal.read().attempts[0].record.providerVersion,'v2');
+ f.adapters.host.capture=async({binding})=>({...f.result(binding),providerVersion:'v3'});
+ assert.equal((await f.host.run({operationId:'mismatch'})).verdict,'unverified');assert.equal(f.journal.read().attempts[1].captureOutcome,'unverified');
+ assert.equal(f.journal.read().attempts[1].record.observedProviderVersion,'v3');
+});
+
+test('fixture protocol: absent attempt or capture provider version stays unverified',async t=>{
+ const f=fixture(t);f.adapters.host.probe=async()=>({usable:true});
+ assert.equal((await f.host.run({operationId:'missing-probe'})).verdict,'unverified');
+ const g=fixture(t);g.adapters.host.probe=async()=>({usable:true,version:'v1'});
+ g.adapters.host.capture=async({binding})=>{const result=g.result(binding);delete result.providerVersion;return result};
+ assert.equal((await g.host.run({operationId:'missing-capture'})).verdict,'unverified');
+ assert.equal(f.journal.read().attempts[0].captureOutcome,'unverified');assert.equal(g.journal.read().attempts[0].captureOutcome,'unverified');
 });
