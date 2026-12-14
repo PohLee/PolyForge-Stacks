@@ -758,11 +758,26 @@ Outputs per applicable rule: `pass`, `fail` or `unverified`. Exceptions are plan
 **Attempt reduction** `selectAttempt(attempts, builds)` is deterministic and has no choice parameter:
 
 1. Group attempts by row and `defectKey = sha256([page, state, environment, rule, locatorOrSource])` (defect identity ignores plan version).
-2. If any attempt on the same `buildDigest` has a **confirmed product failure** (a `fail` result with valid correlated evidence), the row result is `fail`; later passes on that build, even under another plan revision covering the same defect, do **not** clear it (INV-MTX-04).
+2. If any authenticated signed attempt on the same `buildDigest` records a failing measurement, the executable host conservatively blocks the row as `fail`, even when its image correlation is diagnostic only. A confirmed product failure still requires valid correlated evidence. This host blocker does not grant independent certification: the bundle verifier continues to reject uncorrelated evidence. Later same-build passes, including another plan revision covering the same defect, cannot clear the retained signed failure (INV-MTX-04).
 3. A new product verdict requires a **repaired build**: a different `buildDigest` linked to the failing one by a recorded repair (`build.repair_linked{from, to, commits[]}`) and fresh evidence.
 4. For the same build and row, a valid authorized retry may **replace** an interrupted (`incomplete`) or `unverified` attempt only; never a failure.
 5. A checker fault independently proven (`matrix.checker_fault_proven`) allows an **authorized correction** (`matrix.checker_fault_corrected`), retains the original evidence, and demands fresh verification; the failed attempt becomes `superseded_by_correction` but stays visible.
 6. Retention: all attempts persist (INV-MTX-05); selection never picks a favorable retry.
+
+The executable matrix journal permits one active job at a time. Its local hold
+includes job leases and reserving, capturing, settling, unsettled and unknown
+attempts. Check it atomically when creating/acquiring a job, allocating an
+attempt and transitioning to capture after asynchronous reservation calls.
+Release a now-unused reservation only with verified release evidence; otherwise
+keep it unsettled. Cross-journal and cross-project resource exclusion remains
+the broker's responsibility.
+
+Consuming retained passing captures requires current signed version/echo and
+sequence evidence. A historical signature alone cannot supply missing version
+proof. Preserve old signed failures and all diagnostics, including late unsigned
+payloads. Independent reconciliation changes execution settlement only; a late
+capture, if separately authenticated, is a new historical evidence event rather
+than a verdict inferred from that reconciliation.
 
 **Independent verification** `verifyMatrixBundle(bundle, trust, expected)`; both hosts run it independently and parity compares the reports. Checks in order: (1) schema and canonical encoding; (2) signer trust, authority and validity window **against configured trust anchors** (`trust = {anchors:[{keyId, spki, role, validFrom, validTo, revoked}]}`); a public key inside the bundle is informational only; (3) signature validity; (4) file digests (PNG, geometry, events, logs); (5) subject, build digest, matrix digest and plan digest equal `expected`; (6) expected set complete and no duplicate selected rows; (7) every attempt present and every retry linked and authorized; (8) results recomputed from facts and equal to the signed ones; (9) selection recomputed and equal; (10) reconciliation against authoritative jobs. Output `VerificationReport{status:'verified'|'incomplete'|'rejected', perRow[], quarantined[{ref, reasonCode, explain}], diagnostics[]}`; quarantine codes: `wrong_version`, `replayed_old_version`, `duplicate_selected_row`, `missing_file`, `substitution`, `invalid_signature`, `unknown_signer`, `log_edited`, `attempt_omitted`, `row_omitted`, `partial_set_for_all`, `author_signed_independent`. Without trusted signing, diagnostics remain available but required verification is `incomplete` (R19). A successful subset **never** stands for all rows (R18).
 

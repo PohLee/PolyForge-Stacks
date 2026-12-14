@@ -19,7 +19,7 @@ import { enableScheduling, admitScheduling, confirmSchedulingStart, confirmSched
 import { projectPath } from '../runtime/project-path.mjs';
 import { status, hook, submit } from '../runtime/engine.mjs';
 
-test('approved inseparable groups are atomic without request group claims', t => {
+test('approved inseparable groups are atomic and non-schema group metadata has no authority', t => {
   const dir = mkdtempSync(path.join(tmpdir(), 'scheduler-approved-group-')), old = process.env.POLYFORGE_AUTHORITY;
   t.after(() => { if (old === undefined) delete process.env.POLYFORGE_AUTHORITY; else process.env.POLYFORGE_AUTHORITY = old; rmSync(dir, {recursive:true,force:true}); });
   execFileSync('git', ['init','-q',dir]);
@@ -29,6 +29,8 @@ test('approved inseparable groups are atomic without request group claims', t =>
   const instanceKey = instanceId(instance.publicKey), owner = initializeDelivery(deliveryDirectory(project,'delivery'),{projectId:'p',deliveryId:'d',deliveryKey:'delivery'},{instanceId:instanceKey,sessionId:'owner-session'}).owner;
   const tickets = ['T1','T2'].map(id => ({id,deliverable:'feature',owner:'dev',verification:'test',risk:'low',blockers:[],review:{scope:'ticket',seats:3}}));
   const plan = {version:1,tickets,inseparableGroups:[{tickets:['T1','T2']}],candidateReview:{independent:true,blind:true,seats:3,exactSha:true,binding:{kind:'internal'}},regressionCheck:['test'],receipts:[]};
+  // This unsupported key must not override the canonical inseparableGroups.
+  plan.groups=[{members:['not-a-ticket']}];
   const settings = {policy:{maxAgentsPerProject:2,maxAgentsPerProvider:2,costEstimate:{'other-ready':1}},pools:[{poolId:'pool',maxAgents:2,observations:[{source:'provider',unit:'credits',value:100,total:100,observedAt:new Date().toISOString(),ttlMs:3600000}]}],projectConfig:{},deliveryLimits:{}};
   const release = path.join(dir,'release'), definition = JSON.stringify(pack), definitionPath = path.join(release,'dist','portable','adlc','definition.json');
   mkdirSync(path.dirname(definitionPath),{recursive:true}); writeFileSync(definitionPath,definition);

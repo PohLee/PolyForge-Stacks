@@ -199,6 +199,27 @@ observation-write errors receive bounded retries while missing historical
 execution facts remain unprovable. Durable backfill, protected production
 services and live-host acceptance remain outside these correctness fixes.
 
+## Sixth review and follow-up
+
+R6 reviewed Stacks `0ca38e9` and Graph `735ebd5`, with green remote CI on both.
+Sonnet approved the partial delta (8/10); Astra requested changes (7/10), and
+Haiku requested narrow changes (6.5/10). The follow-up tests asynchronous grants
+and journal-save failures, not only sequential unknown-state checks.
+
+The local matrix journal now retains active-job and attempt holds through every
+asynchronous boundary and rechecks before capture. Unused late grants need a
+verified release. Retained passing captures require current provider-version
+echo and sequence evidence; authentic historical failures remain blocking.
+Late unsigned failure payloads remain visible diagnostics. Host diagnostic
+blocking is distinguished from independent correlation and certification.
+
+Malformed boundary arrays, references and combined-check names cannot waive a
+write conflict on either side. Checkout observation transaction errors reach
+the existing bounded retry instead of being swallowed by an inner catch.
+These changes do not supply the missing broker, production custody or live-host
+evidence. Scratch patches outside the repair repositories are not delivery
+inputs and must never be staged with these repairs.
+
 ## Earlier validation evidence
 
 The host-foundation candidate passed 624 Stacks tests with one optional skip,

@@ -25,6 +25,13 @@ export function applyAmendments(plan, amendments = []) {
 
 const path = value => String(value).replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
 export function writesOverlap(a = [], b = []) { return a.some(x => b.some(y => { const p = path(x), q = path(y); return p === q || p.startsWith(`${q}/`) || q.startsWith(`${p}/`); })); }
+const reference = value => typeof value === 'string' && value.trim().length > 0;
+export function validWriteBoundaryEvidence(ticket) {
+  return !!ticket && typeof ticket === 'object' && !Array.isArray(ticket) &&
+    (ticket.boundaries === undefined || Array.isArray(ticket.boundaries) && ticket.boundaries.every(reference)) &&
+    (ticket.combinedCheck === undefined || reference(ticket.combinedCheck));
+}
+const hasWriteBoundary = ticket => validWriteBoundaryEvidence(ticket) && Array.isArray(ticket.boundaries) && ticket.boundaries.length > 0 && reference(ticket.combinedCheck);
 export function readySet(plan, { completedIds = [], promotedIds = [], accessibleIds = [], amendments = [], activeTickets = [] } = {}) {
   const effective = applyAmendments(plan, amendments).plan;
   const legacy = new Set(readyWorkTickets(effective, completedIds));
@@ -41,7 +48,7 @@ export function readySet(plan, { completedIds = [], promotedIds = [], accessible
       if (edge.type === 'implementation-prerequisite' && !((edge.gate === 'candidate.promoted' ? promoted.has(id) : edge.gate === 'ticket.verified' && done.has(id)) && accessible.has(id))) reasons.push({ cause: 'dependency', by: [id], owner: 'pe' });
       if (edge.type === 'integration-prerequisite' && !promoted.has(id)) { integrationReady = false; if (!(edge.frozenInterface?.ref && edge.frozenInterface?.digest)) reasons.push({ cause: 'integration_prerequisite_pending', by: [id], owner: 'pe' }); }
     }
-    for (const active of activeTickets) if (active.id !== ticket.id && writesOverlap(ticket.writes, active.writes) && !(ticket.boundaries?.length && active.boundaries?.length && ticket.combinedCheck && ticket.combinedCheck === active.combinedCheck)) reasons.push({ cause: 'write_conflict', by: [active.id], owner: ticket.owner });
+    for (const active of activeTickets) if (active.id !== ticket.id && writesOverlap(ticket.writes, active.writes) && !(hasWriteBoundary(ticket) && hasWriteBoundary(active) && ticket.combinedCheck === active.combinedCheck)) reasons.push({ cause: 'write_conflict', by: [active.id], owner: ticket.owner });
     if (reasons.length) blocks.push({ id: ticket.id, state: 'dependency-wait', reasons });
     else { ready.push(ticket.id); if (integrationReady) integrable.push(ticket.id); }
   }

@@ -234,3 +234,58 @@ test('fixture protocol: absent attempt or capture provider version stays unverif
  assert.equal((await g.host.run({operationId:'missing-capture'})).verdict,'unverified');
  assert.equal(f.journal.read().attempts[0].captureOutcome,'unverified');assert.equal(g.journal.read().attempts[0].captureOutcome,'unverified');
 });
+
+test('R6: live journal lease prevents another job capturing until reconciliation',async t=>{
+ const f=fixture(t);let started,release;const begun=new Promise(r=>started=r),gate=new Promise(r=>release=r);
+ f.adapters.host.capture=async({binding})=>{f.counts.capture++;if(f.counts.capture===1){started();await gate;}return f.result(binding)};
+ const first=f.host.run({operationId:'a'});await begun;
+ const second=await f.host.run({operationId:'b'});assert.equal(second.reasonCode,'resource_unsettled');assert.equal(f.counts.capture,1);
+ release();await first;assert.equal((await f.host.run({operationId:'b'})).verdict,'captured');
+});
+test('R6: signed historical pass requires version echo and can be recollected',async t=>{
+ const f=fixture(t);await f.host.run({operationId:'old'});
+ f.journal.transact(s=>{const a=s.attempts[0];delete a.record.observedProviderVersion;a.signature=f.signingService.sign(Buffer.from(`polyforge.matrix-row/1\n${canonical(a.record)}`));});
+ assert.equal(f.host.status({operationId:'old'}).verdict,'unverified');
+ assert.equal((await f.host.run({operationId:'old'})).verdict,'captured');assert.equal(f.journal.read().starts.length,1);assert.equal(f.counts.capture,2);
+});
+test('R6: unsigned late failure remains public diagnostic after valid retry',async t=>{
+ const f=fixture(t);let started,release;const begun=new Promise(r=>started=r),gate=new Promise(r=>release=r);let count=0;
+ f.adapters.host.capture=async({binding})=>{if(++count===1){started();await gate;return {...f.result(binding,true),providerVersion:'wrong'};}return f.result(binding)};
+ f.reservationService.reconcile=async c=>({disposition:'stopped',executionStopped:true,reservationReleased:true,context:c});f.reservationService.verifyReconciliation=(p,c)=>canonical(p.context)===canonical(c);
+ const first=f.host.run({operationId:'op'});await begun;await f.host.resume({operationId:'op',reconcile:true});release();await first;
+ const status=f.host.status({operationId:'op'}),late=f.journal.read().late[0];assert.equal(status.verdict,'captured');assert.equal(status.diagnostics[0].attemptId,late.attemptId);assert.equal(status.diagnostics[0].rowId,'row1');assert.equal(status.diagnostics[0].reasonCode,'capture_unverified');
+});
+
+test('R6: grant after an old journal becomes unknown is released before capture and queued job resumes',async t=>{
+ const f=fixture(t);await f.host.run({operationId:'a'});let grant,begin;const gate=new Promise(r=>grant=r),begun=new Promise(r=>begin=r);
+ f.reservationService.reserve=async c=>{begin();await gate;return {id:'r-'+c.attemptId}};
+ const pending=f.host.run({operationId:'b'});await begun;
+ f.journal.transact(s=>{const a=s.attempts[0],j=s.jobs[0];a.state='unknown';j.state='interrupted';j.lease=null;});
+ grant();assert.equal((await pending).reasonCode,'resource_unsettled');let state=f.journal.read();assert.equal(f.counts.capture,1);assert.equal(state.attempts[1].state,'cancelled');assert.equal(state.starts.length,2);
+ f.reservationService.reconcile=async c=>({disposition:'settled',executionStopped:true,reservationReleased:true,context:c});f.reservationService.verifyReconciliation=(p,c)=>canonical(p.context)===canonical(c);
+ assert.equal((await f.host.resume({operationId:'a',reconcile:true})).verdict,'captured');
+ assert.equal((await f.host.resume({operationId:'b'})).verdict,'captured');assert.equal(f.journal.read().starts.length,2);
+});
+test('R6: failed release after a late grant remains unsettled',async t=>{
+ const f=fixture(t);await f.host.run({operationId:'a'});let grant,begin;const gate=new Promise(r=>grant=r),begun=new Promise(r=>begin=r);
+ f.reservationService.reserve=async c=>{begin();await gate;return {id:'r-'+c.attemptId}};
+ const pending=f.host.run({operationId:'b'});await begun;f.journal.transact(s=>{s.attempts[0].state='unknown';s.jobs[0].lease=null;});f.reservationService.verifyRelease=()=>false;
+ grant();await pending;const state=f.journal.read();assert.equal(state.attempts[1].state,'unsettled');assert.ok(state.jobs[1].lease);assert.equal(f.counts.capture,1);
+});
+test('R6: stale lease after grant records failed release in late ledger',async t=>{
+ const f=fixture(t);let grant,begin;const gate=new Promise(r=>grant=r),begun=new Promise(r=>begin=r);
+ f.reservationService.reserve=async c=>{begin();await gate;return {id:'r-'+c.attemptId}};
+ const pending=f.host.run({operationId:'a'});await begun;f.journal.transact(s=>{s.jobs[0].lease=null;s.attempts[0].state='reconciled';});f.reservationService.verifyRelease=()=>false;
+ grant();assert.equal((await pending).status,'stale_attempt');assert.equal(f.journal.read().late[0].releaseVerified,false);assert.equal((await f.host.run({operationId:'b'})).reasonCode,'resource_unsettled');assert.equal(f.counts.capture,0);
+});
+test('R6: historical signed failure remains blocking without version echo',async t=>{
+ const f=fixture(t);f.adapters.host.capture=async({binding})=>f.result(binding,true);await f.host.run({operationId:'a'});
+ f.journal.transact(s=>{const a=s.attempts[0];delete a.record.observedProviderVersion;a.signature=f.signingService.sign(Buffer.from(`polyforge.matrix-row/1\n${canonical(a.record)}`));});
+ f.adapters.host.capture=async({binding})=>f.result(binding);assert.equal(f.host.status({operationId:'a'}).verdict,'fail');assert.equal((await f.host.run({operationId:'b'})).verdict,'fail');
+});
+test('R6: journal save failure leaves live lease blocking other jobs',async t=>{
+ const f=fixture(t);let failSave=true;const journal={...f.journal,transact:change=>f.journal.transact(s=>{const r=change(s);if(failSave && s.attempts.some(a=>a.state==='settling'))throw Error('disk failure');return r;})};
+ const host=createMatrixHost({...f.config,journal});await assert.rejects(host.run({operationId:'a'}),/disk failure/);assert.equal(f.journal.read().attempts[0].state,'capturing');assert.equal((await host.run({operationId:'b'})).reasonCode,'resource_unsettled');assert.equal(f.counts.capture,1);
+ failSave=false;f.reservationService.reconcile=async c=>({disposition:'stopped',executionStopped:true,reservationReleased:true,context:c});f.reservationService.verifyReconciliation=(p,c)=>canonical(p.context)===canonical(c);
+ assert.equal((await host.resume({operationId:'a',reconcile:true})).verdict,'captured');assert.equal((await host.run({operationId:'b'})).verdict,'captured');
+});

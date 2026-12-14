@@ -22,6 +22,19 @@ function reviewContext(candidate) {
   const requiredSeats = ['a','b','c'];
   return { binding, round: 1, requiredSeats, votes: requiredSeats.map(seat => ({ seat, round: 1, candidateId: candidate.candidateId, sha: candidate.sha, bindingDigest: bindingDigest({ ...binding, seat }), combined: 'pass', ticketVerdicts: candidate.members.map(ticketId => ({ ticketId, verdict: 'pass' })) })), promotedTip: candidate.base, preReview: 'pass', regression: { status: 'pass', sha: candidate.sha }, focusedChecks: candidate.members.map(ticketId => ({ ticketId, status: 'pass', sha: candidate.sha })), crossTicketAcceptance: { status: 'pass', sha: candidate.sha }, mandatoryVerification: 'pass', convergenceStatus: 'active', policyRevision: 1, approvedPolicyRevision: 1, blockers: [] };
 }
+
+test('write-conflict exceptions require typed boundary refs and a named combined check on both tickets', () => {
+  const base = { id:'a', deliverable:'feature', owner:'dev', verification:'test', blockers:[], writes:['src/shared'], boundaries:['approved-ref'], combinedCheck:'joint-check' };
+  const other = { ...base, id:'b' };
+  assert.deepEqual(readySet({ tickets:[base] }, { activeTickets:[other] }).ready, ['a']);
+  for (const boundaries of [{length:1}, 'approved-ref', [null], [''], [], null]) {
+    assert.equal(readySet({ tickets:[base] }, { activeTickets:[{...other,boundaries}] }).ready.length, 0);
+    assert.equal(readySet({ tickets:[{...base,boundaries}] }, { activeTickets:[other] }).ready.length, 0);
+  }
+  for (const combinedCheck of [1, true, '', {name:'joint-check'}]) {
+    assert.equal(readySet({ tickets:[{...base,combinedCheck}] }, { activeTickets:[{...other,combinedCheck}] }).ready.length, 0);
+  }
+});
 test('F07 and F08: full per-ticket votes and fresh internal binding are required', () => {
   const candidate = { candidateId:'c1', waveId:'w', repositoryId:'repo', targetBranch:'delivery/d/integration', deliveryKey:'d', members:fixture('F07').members, ...fixture('F08'), requestedAt: 1, status:'sealed' };
   const ctx = reviewContext(candidate); assert(canPromote(candidate, ctx));

@@ -83,6 +83,11 @@ settlement. A later pass alone cannot settle an unknown execution or erase a
 same-build signed failure.
 Do not start another capture while such an execution is still unknown, even
 when its job lease is null. Reconcile the exact old attempt before retrying.
+The local journal also holds reserving, capturing and settling jobs. Recheck
+those holds atomically after asynchronous reservation calls before invoking
+capture; independently verify release of any unused grant. A retained pass needs
+current version echo and sequence proof when read, rather than only at creation.
+Late unsigned failure payloads remain public unverified diagnostics.
 
 The executable journal pins maxAttemptsPerRow (default 3) per job. Every row
 reservation attempt consumes this allowance. New authorized jobs also consume

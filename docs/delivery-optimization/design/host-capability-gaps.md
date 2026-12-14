@@ -51,6 +51,15 @@ Verification remains blocked on missing observations. There is no durable retry
 queue or backfill from later heartbeat snapshots: those snapshots cannot prove
 the checkout and context at the missing start. Operational recovery of an event
 lost after retry exhaustion remains an integration requirement.
+The same bounded retry applies when the issue lookup or checkout-owner API
+throws those transaction errors. Genuine checkout mismatches remain unproved.
+
+Native active-ticket snapshots must explicitly include a writes array for each
+ticket; read-only work declares an empty array rather than omitting the field.
+Optional boundary evidence must be an array of nonempty reference strings, with
+a nonempty string combinedCheck for the overlap exception. The shared kernel
+validates both the planned and active sides; a truthy length property is not
+boundary proof.
 
 Only approved inseparableGroups and explicit coupled requests require atomic
 admission. Wave and candidate collections also drive review-strength comparison;
