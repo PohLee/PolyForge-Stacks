@@ -77,17 +77,20 @@ as an implementation of it. Portable now runs scheduling through a local host
   not proof of admission, and `publishCouncil` has no gate call. Handoff freeze
   refuses while this run has unreleased local reservations, holds the scheduling
   root lock while it freezes, and admission is refused against a frozen checkpoint.
-- **Known limitations:** a lock left behind by a killed process (for example
-  `custody/.scheduler.lock`) is never cleared automatically and blocks every later
-  open with a `Scheduling scope is locked` error that names the file; confirm no
-  process is using it, then delete it, and the ledger repairs itself on the next
-  commit. Requests have no timeout, so a hung OpenCode server hangs the CLI while
-  the entry stays reserved.  reworking the approved plan after `enable` is not
-  supported (start a new run); `schedule checkpoint` and `resume` do not read the
-  local ledger; the end-to-end path from `start` through real graph progression
-  to `propose`/`enable` has not been exercised, only checkpoints with a completed
-  `plan-tickets`; scheduled runs must use assisted (signed) mode; key-file
-  permissions on Windows are not verified.
+- **Known limitations:**
+  - A lock left behind by a killed process (for example
+    `custody/lock/.scheduler.lock`) is never cleared automatically and blocks every
+    later open with a `Scheduling scope is locked` error that names the file.
+    Confirm no process is using it, then delete it; the ledger repairs itself on
+    the next commit.
+  - Requests have no timeout, so a hung OpenCode server hangs the CLI while the
+    entry stays reserved.
+  - Reworking the approved plan after `enable` is not supported (start a new run).
+  - `schedule checkpoint` and `resume` do not read the local ledger.
+  - The path from `start` through real graph progression to `propose`/`enable` has
+    not been exercised, only checkpoints with a completed `plan-tickets`.
+  - Scheduled runs must use assisted (signed) mode.
+  - Key-file permissions on Windows are not verified.
 - **Still not delivered:** Graph/Paperclip, real model execution evidence, the
   130 live-host records and independent certification.
 

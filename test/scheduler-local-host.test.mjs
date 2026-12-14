@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { status, proposeScheduling } from '../runtime/engine.mjs';
 import { pack } from '../shared/adlc/index.mjs';
@@ -121,11 +121,22 @@ test('admission is refused against a frozen checkpoint', t => {
   assert.throws(() => host.plan('run', { requestIds: ['r1'] }), /run_frozen_for_handoff/);
 });
 
-test('two first-time opens agree on one set of keys', t => {
+test('first-time opens in separate processes agree on one set of keys, and a stray temp file is harmless', async t => {
   const { project, home, release, models } = fixture(t);
-  const a = openLocalHost({ project, home, models, releaseRoot: release }), b = openLocalHost({ project, home, releaseRoot: release });
-  assert.equal(a.dir, b.dir);
-  assert.equal(JSON.parse(readFileSync(path.join(a.dir, 'authority.json'), 'utf8')).keys.length, 2);
+  const code = `import { openLocalHost } from ${JSON.stringify(new URL('../runtime/scheduler-local-host.mjs', import.meta.url).href)};
+const h = openLocalHost({ project: ${JSON.stringify(project)}, home: ${JSON.stringify(home)}, models: ${JSON.stringify(models)}, releaseRoot: ${JSON.stringify(release)} });
+process.stdout.write(h.dir);`;
+  const runs = await Promise.all([0, 1, 2, 3].map(() => new Promise(resolve => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', code]); let err = ''; child.stderr.on('data', c => err += c); child.on('exit', status => resolve({ status, err }));
+  })));
+  // The scheduler's locks fail fast by design, so a racing opener may be told the scope is locked.
+  // What must never happen is a key that fails to parse.
+  for (const r of runs) if (r.status !== 0) assert.match(r.err, /Scheduling scope is locked/, r.err);
+  assert.ok(runs.some(r => r.status === 0), 'at least one opener succeeds');
+  const host = openLocalHost({ project, home, releaseRoot: release });
+  writeFileSync(path.join(host.dir, 'owner.pem.99999.tmp'), '');
+  assert.equal(JSON.parse(readFileSync(path.join(host.dir, 'authority.json'), 'utf8')).keys.length, 2);
+  assert.doesNotThrow(() => openLocalHost({ project, home, releaseRoot: release }));
 });
 
 test('enable replay with a different lead actor is not a replay', t => {

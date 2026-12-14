@@ -1,5 +1,5 @@
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { instanceId } from '../shared/adlc/continuity/index.mjs';
 import { normalizePolicy, sha256 } from '../shared/adlc/scheduling/index.mjs';
@@ -27,18 +27,31 @@ const FIXED_ISSUED = '2020-01-01T00:00:00.000Z', FIXED_EXPIRES = '2100-01-01T00:
 const fail = code => { throw new Error(code); };
 
 
+const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// Skip identical content (the common case), and retry the rename: Windows refuses
+// it while another process has the destination open.
 const atomicWrite = (file, text) => {
+  if (existsSync(file)) { try { if (readFileSync(file, 'utf8') === text) return; } catch { /* rewrite below */ } }
   const temp = `${file}.${process.pid}.tmp`;
   writeFileSync(temp, text, { mode: 0o600 });
-  renameSync(temp, file);
+  for (let attempt = 0; ; attempt++) {
+    try { renameSync(temp, file); return; } catch (error) {
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt >= 40) { try { unlinkSync(temp); } catch { /* best effort */ } throw error; }
+      sleep(5);
+    }
+  }
 };
 
-// Exclusive create, then read back, so two first-time opens agree on one key.
+// The key is written whole to a temp file and linked into place, so no opener
+// can see it partially written; link fails if another opener won, and both then
+// read the winner's key.
 function loadKey(file) {
   if (!existsSync(file)) {
-    const pair = generateKeyPairSync('ed25519');
-    try { writeFileSync(file, pair.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600, flag: 'wx' }); }
+    const temp = `${file}.${process.pid}.tmp`;
+    writeFileSync(temp, generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+    try { linkSync(temp, file); }
     catch (error) { if (error.code !== 'EEXIST') throw error; }
+    finally { unlinkSync(temp); }
   }
   const privateKey = createPrivateKey(readFileSync(file, 'utf8'));
   return { privateKey, publicKey: createPublicKey(privateKey), publicPem: createPublicKey(privateKey).export({ type: 'spki', format: 'pem' }) };
