@@ -143,6 +143,13 @@ DPR; session evidence must match its signed digest and original context. Missing
 provenance is not a historical compatibility exception. The historical fallback
 applies only to an absent execution-version field.
 
+Recompute the retained source plan and matrix-row digests before trusting its
+viewport, DPR or matrix identity. An internally inconsistent or malformed source
+plan cannot establish a pass. Its parsing or canonicalization failure must not
+prevent an authenticated failing payload from being reported. The test corpus
+provides selected adversarial and positive controls, not exhaustive coverage of
+every possible corrupted journal.
+
 The executable journal pins maxAttemptsPerRow (default 3) per job. Every row
 reservation attempt consumes this allowance. New authorized jobs also consume
 the independent matrixRuns and per-build job budgets; same-job resume does not.

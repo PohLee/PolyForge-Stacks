@@ -307,8 +307,27 @@ source-job matrix binding, acquisition context, viewport/DPR and signed session
 digest. Missing provenance prevents a pass. Only the absent execution-version
 field retains its historical fallback. Authenticated failure precedence remains.
 This consolidates the adjacent metadata checks rather than continuing individual
-field patches; the adversarial fixture tests every missing and contradictory
-binding alongside the positive and historical controls.
+field patches; the adversarial fixture tests a specified set of missing and
+contradictory bindings alongside positive and historical controls. It is not
+proof of exhaustive mutation coverage.
+
+## R12 review closure
+
+R12 reviewed Stacks `7d5286c` and Graph `e74e1ec`; both remote CI matrices passed.
+Sonnet approved the scoped delta (9/10), Haiku approved the runtime predicate
+(8/10) while asking for narrower evidence claims, and Astra requested narrow
+changes (8.5/10). The remaining low-severity issues required internally
+inconsistent but validly signed retained metadata; no ordinary request path
+was demonstrated.
+
+The closure repair recomputes the retained source plan and row digests, binds
+the plan's matrix identity, and treats malformed retained metadata as ineligible
+for passing evidence without suppressing authenticated failures. Tests cover
+coordinated viewport/DPR drift, missing or malformed source rows, additional
+explicit binding contradictions and duplicate attempt identities. The changed
+cases were reproduced before the repair. A targeted independent recheck is
+requested from the finding author; the other two seats' approvals remain scoped
+to their reviewed R12 commits, not silently transferred to the new commit.
 
 ## Earlier validation evidence
 

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createMatrixHost, createMatrixJournal } from '../runtime/matrix-host.mjs';
 import { readDocument, writeDocument } from '../runtime/scheduler-store.mjs';
-import { canonical } from '../shared/adlc/scheduling/index.mjs';
+import { canonical, sha256 } from '../shared/adlc/scheduling/index.mjs';
 import { verifyMatrixBundle } from '../shared/adlc/continuity/matrix.mjs';
 
 // Fake custody, capture, attestation, and resource services test protocol only.
@@ -448,10 +448,46 @@ test('R12: missing or contradictory late provenance never supplies a pass',async
   s=>{s.late[0].payload.binding.contextId='other-context'},
   s=>{s.late[0].payload.executingProviderVersion='v2'},
   s=>{s.attempts.push(structuredClone(s.attempts[1]))},
+  s=>{s.attempts[1].sequence++},
+  s=>{s.attempts[1].attemptNo++},
+  s=>{s.attempts[1].lease='different-lease'},
+  s=>{s.attempts[1].matrixId='different-matrix'},
+  s=>{s.attempts[1].binding.dpr=2;s.late[0].payload.binding.dpr=2},
+  s=>{s.attempts[1].binding.viewport.w=9;s.late[0].payload.binding.viewport.w=9},
+  s=>{s.late[0].payload.record.sessionEvidenceDigest='wrong'},
+  s=>{const a=s.late[0].payload;a.sessionEvidence.echoedContextId='wrong';a.record.sessionEvidenceDigest=sha256(a.sessionEvidence)},
+  s=>{s.jobs.push(structuredClone(s.jobs[1]))},
+  s=>{s.attempts.push({...structuredClone(s.attempts[1]),lease:'different-lease'})},
+  s=>{s.attempts.push({...structuredClone(s.attempts[1]),jobId:'different-job'})},
+  s=>{s.late[0].payload.record.subjectVersion='wrong'},
+  s=>{s.late[0].payload.record.matrixDigest='wrong'},
  ];
- for(const mutate of cases){f.journal.transact(s=>{Object.assign(s,structuredClone(pristine));mutate(s)});assert.equal(f.host.status({operationId:'destination'}).verdict,'unverified');}
+ for(const mutate of cases){f.journal.transact(s=>{Object.assign(s,structuredClone(pristine));mutate(s);const a=s.late[0].payload;a.signature=f.signingService.sign(Buffer.from(`polyforge.matrix-row/1\n${canonical(a.record)}`))});assert.equal(f.host.status({operationId:'destination'}).verdict,'unverified');}
  f.journal.transact(s=>{Object.assign(s,structuredClone(pristine));delete s.attempts[1].executingProviderVersion;delete s.late[0].payload.executingProviderVersion});
  assert.equal(f.host.status({operationId:'destination'}).verdict,'captured');
  f.journal.transact(s=>{delete s.attempts[1].sequence;const a=s.late[0].payload;a.record.checkResults[0].result='fail';a.signature=f.signingService.sign(Buffer.from(`polyforge.matrix-row/1\n${canonical(a.record)}`));});
  assert.equal(f.host.status({operationId:'destination'}).verdict,'fail');
+});
+
+async function retainedLateFixture(t) {
+ const f=fixture(t);let captures=0;f.adapters.host.capture=async({binding})=>{const value=f.result(binding);if(++captures===1)value.facts.measurementReliable=false;return value};
+ await f.host.run({operationId:'destination'});await f.host.run({operationId:'source'});
+ f.journal.transact(s=>{const a=s.attempts[1],payload=structuredClone(a);delete a.record;delete a.signature;s.late.push({jobId:a.jobId,matrixId:a.matrixId,attemptId:a.attemptId,lease:a.lease,payload,reasonCode:'late_capture'});});
+ return f;
+}
+
+test('R13: coordinated viewport and DPR drift cannot reuse the pinned matrix signature',async t=>{
+ const f=await retainedLateFixture(t);assert.equal(f.host.status({operationId:'destination'}).verdict,'captured');
+ f.journal.transact(s=>{const row=s.jobs[1].plan.rows[0];row.viewport={w:5,h:10};row.dpr=2;for(const b of [s.attempts[1].binding,s.late[0].payload.binding]){b.viewport={w:5,h:10};b.dpr=2}});
+ assert.equal(f.host.status({operationId:'destination'}).verdict,'unverified');
+});
+
+test('R13: malformed source plans refuse passes without hiding authenticated failures',async t=>{
+ const f=await retainedLateFixture(t),pristine=f.journal.read();
+ for(const mutate of [s=>{delete s.jobs[1].plan.rows[0].viewport},s=>{s.jobs[1].plan.rows=[null]},s=>{s.jobs[1].plan.rows=null},s=>{s.jobs[1].plan=null},s=>{s.jobs[1].plan.rows='bad'}]) {
+  f.journal.transact(s=>{Object.assign(s,structuredClone(pristine));mutate(s)});
+  assert.equal(f.host.status({operationId:'destination'}).verdict,'unverified');
+  f.journal.transact(s=>{const a=s.late[0].payload;a.record.checkResults[0].result='fail';a.signature=f.signingService.sign(Buffer.from(`polyforge.matrix-row/1\n${canonical(a.record)}`))});
+  assert.equal(f.host.status({operationId:'destination'}).verdict,'fail');
+ }
 });

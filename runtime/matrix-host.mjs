@@ -106,25 +106,33 @@ export function createMatrixHost({journal,factsService,impactService,planService
     return verifiedCapture(a) || authenticCapture(a) && a.record.checkResults?.some(c=>c.result==='fail');
   }
   function lateCapture(state,item) {
-    const payload=item.payload, record=payload?.record;
+    const payload=item?.payload, record=payload?.record;
     if(!record)return payload;
-    const identities=[item.jobId,item.lease,item.attemptId,item.matrixId].every(safeId);
-    const jobs=state.jobs.filter(j=>j.jobId===item.jobId), job=jobs.length===1 ? jobs[0] : null;
-    const matches=state.attempts.filter(a=>a.jobId===item.jobId && a.attemptId===item.attemptId && a.lease===item.lease);
-    const original=matches.length===1 ? matches[0] : null;
-    const rows=job?.plan?.rows?.filter(row=>row.rowId===record.rowId) ?? [], row=rows.length===1 ? rows[0] : null;
     let version=null;
-    const bound=identities && original?.started===true && !!job && !!row &&
-      record.attemptId===item.attemptId && original.rowId===record.rowId && original.buildDigest===record.buildDigest && record.buildDigest===job.buildDigest &&
-      original.matrixId===item.matrixId && item.matrixId===job.matrixId && record.matrixDigest===job.matrixDigest && record.subjectVersion===job.subjectVersion &&
-      Number.isSafeInteger(original.sequence) && original.sequence>0 && original.sequence===record.sequence &&
-      Number.isSafeInteger(original.attemptNo) && original.attemptNo>0 && original.attemptNo===record.attemptNo &&
-      !!original.binding && !!payload.binding && !!original.binding.viewport && original.binding.attemptId===item.attemptId && original.binding.rowId===record.rowId && original.binding.buildDigest===record.buildDigest &&
-      canonical(original.binding)===canonical(payload.binding) && canonical(original.binding.viewport)===canonical(row.viewport) && original.binding.dpr===row.dpr &&
-      !!payload.sessionEvidence && record.sessionEvidenceDigest===sha256(payload.sessionEvidence) && classifyImage(payload.sessionEvidence,original.binding)==='correlated';
-    if(bound) {
-      const observed=Object.hasOwn(original,'executingProviderVersion') ? original.executingProviderVersion : record.providerVersion;
-      if(!Object.hasOwn(payload,'executingProviderVersion') || payload.executingProviderVersion===observed)version=observed;
+    try {
+      const identities=[item.jobId,item.lease,item.attemptId,item.matrixId].every(safeId);
+      const jobs=state.jobs.filter(j=>j.jobId===item.jobId), job=jobs.length===1 ? jobs[0] : null;
+      const matches=state.attempts.filter(a=>a.attemptId===item.attemptId);
+      const original=matches.length===1 && matches[0].jobId===item.jobId && matches[0].lease===item.lease ? matches[0] : null;
+      const plan=job?.plan;
+      const intact=!!plan && typeof plan==='object' && !Array.isArray(plan) && safeId(plan.matrixId) && plan.matrixId===job.matrixId &&
+        Array.isArray(plan.rows) && plan.rows.length>0 && Array.from(plan.rows).every(row=>!!row && safeId(row.rowId) && finitePositive(row.viewport?.w) && finitePositive(row.viewport?.h) && finitePositive(row.dpr)) &&
+        new Set(plan.rows.map(row=>row.rowId)).size===plan.rows.length && sha256(plan)===job.planDigest && sha256(plan.rows)===job.matrixDigest;
+      const rows=intact ? plan.rows.filter(row=>row.rowId===record.rowId) : [], row=rows.length===1 ? rows[0] : null;
+      const bound=identities && original?.started===true && intact && !!row &&
+        record.attemptId===item.attemptId && original.rowId===record.rowId && original.buildDigest===record.buildDigest && record.buildDigest===job.buildDigest &&
+        original.matrixId===item.matrixId && item.matrixId===job.matrixId && record.matrixDigest===job.matrixDigest && record.subjectVersion===job.subjectVersion &&
+        Number.isSafeInteger(original.sequence) && original.sequence>0 && original.sequence===record.sequence &&
+        Number.isSafeInteger(original.attemptNo) && original.attemptNo>0 && original.attemptNo===record.attemptNo &&
+        !!original.binding && !!payload.binding && !!original.binding.viewport && original.binding.attemptId===item.attemptId && original.binding.rowId===record.rowId && original.binding.buildDigest===record.buildDigest &&
+        canonical(original.binding)===canonical(payload.binding) && canonical(original.binding.viewport)===canonical(row.viewport) && original.binding.dpr===row.dpr &&
+        !!payload.sessionEvidence && record.sessionEvidenceDigest===sha256(payload.sessionEvidence) && classifyImage(payload.sessionEvidence,original.binding)==='correlated';
+      if(bound) {
+        const observed=Object.hasOwn(original,'executingProviderVersion') ? original.executingProviderVersion : record.providerVersion;
+        if(!Object.hasOwn(payload,'executingProviderVersion') || payload.executingProviderVersion===observed)version=observed;
+      }
+    } catch {
+      // Malformed retained metadata must not interrupt authenticated failures.
     }
     // Missing or conflicting provenance cannot supply a pass. Authenticated
     // failures remain conservative evidence through outcomeEvidence.
