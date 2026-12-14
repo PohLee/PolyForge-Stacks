@@ -37,7 +37,8 @@ export function verifiedSchedulingFacts({ project, deliveryKey, checkpointDigest
     result[request.requestId] = deriveEligibility({ request, plan, facts: {
       binding: { requestId: request.requestId, ticketId: request.ticketId, projectId: request.projectId, planDigest: digest, planRevision, graphDigest: pin.graphDigest },
       approvedPlan: { revision: planRevision, digest, baselineDigest: digest }, pin, proposalPack, projectConfig, deliveryLimits,
-      impact, completedIds: claims.completedIds, promotedIds: claims.promotedIds, accessibleIds: claims.accessibleIds, activeTickets,
+      impact, completedIds: claims.completedIds, promotedIds: claims.promotedIds, accessibleIds: claims.accessibleIds,
+      activeTickets: [...activeTickets, ...requests.filter(other => other.requestId !== request.requestId).map(other => plan.tickets.find(t => t.id === other.ticketId)).filter(Boolean)],
       seat: inventory ? { requestId: request.requestId, planDigest: digest, graphDigest: pin.graphDigest, status: 'available' } : null,
       candidate: null, evidence: [], runnerResults: [],
     } });

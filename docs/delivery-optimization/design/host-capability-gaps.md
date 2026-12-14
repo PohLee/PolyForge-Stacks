@@ -13,7 +13,25 @@ Production activation still requires these host capabilities:
 - Protected broker discovery and IPC. Command JSON cannot install a caller identity, custody implementation or attestor. The CLI reports this capability gap instead of activating scheduling.
 - An attestor that observes actual executions and provider usage. Locally generated fixture signatures establish the receipt protocol only.
 
+OpenCode 2.5.1 is now the selected live-test harness. Its local API provides
+idempotent `session.create` and `session.prompt` operations with caller-assigned
+IDs. A real isolated metadata-only probe repeated both operations and received
+the original session and message without duplication; the prompt used
+`resume:false`, invoked no model and the test session was archived. This removes
+the need to discover an entirely new spawn API for OpenCode. Integrating that API
+with protected broker custody, reservation-bound dispatch, actual execution
+receipts and recovery is still required. The metadata probe does not establish
+isolated execution, model identity or successful scheduling.
+
 The private decision exporter and matrix journal are executable host components. They still require actual protected services and engine integration. The matrix resource service must fence stopped leases, including a reservation request that completes after reconciliation. Independent manifest certification remains unavailable. Creative 0.2 is not enabled.
+
+The matrix journal pins a finite `maxAttemptsPerRow` when creating a job (default
+three). Every reservation attempt consumes one row attempt, including capture or
+signing failures. This is separate from `matrixRuns`, which continues to count
+job starts; resuming one job does not create an extra regression or job charge.
+Reservation reconciliation cannot turn an unsigned or unverified capture into a
+completed result. Requested provider, actual provider and fallback reason remain
+in the signed row evidence.
 
 ## Graph
 
@@ -31,5 +49,12 @@ Private decision export storage, filtered projection and authenticated-owner rec
 ## Validation and remaining acceptance
 
 Unit, isolated process, disposable PostgreSQL and fake-SDK results are source validation. They are not browser captures, real model execution receipts or the required 130 live-host records. Live Paperclip testing remains paused at the owner's request. No production or pilot certification is granted.
+
+The owner selected OpenCode for isolated Portable testing with one concurrent
+free-model request. A real standalone invocation of
+`opencode/deepseek-v4.1-flash-free` returned HTTP 429 `provider.free-limit` before
+an assistant response. It supplied a retry delay of 4,054 seconds. No paid
+fallback or Paperclip invocation was made. This failed smoke attempt establishes
+neither Portable activation nor any of the required live acceptance scenarios.
 
 The next integration must provide the missing host interfaces or extend the host runtime. It must retain F27 compatibility, existing approvals and stop decisions, all mandatory reviews, exact-version evidence and independent authority. These requirements must not be removed to obtain a passing local test or Council verdict.

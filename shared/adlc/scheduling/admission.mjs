@@ -39,6 +39,7 @@ export function planDispatch(snapshot) {
   const fail = (r, cause, state = 'resource-wait', owner = 'scheduler') => ({ id: r.ticketId ?? r.requestId, requestId: r.requestId, state, cause, owner, release: { kind: 'event', event: cause === 'reconcile_required' ? 'entry.reconciled' : 'capacity.changed' } });
   const eligibility = r => {
     if (gate) return fail(r, gate, 'blocked');
+    if (r.role === 'development' && r.kind != null && r.kind !== 'agent') return fail(r, 'unsupported_execution_kind', 'blocked');
     // The host's eligibility map is authoritative by key; an explicit binding must agree.
     const proof = snapshot.eligibility?.[r.requestId];
     if (!proof || proof.trusted !== true || (Object.hasOwn(proof, 'requestId') && proof.requestId !== r.requestId)) return fail(r, 'eligibility_unverified', 'blocked', 'pe');
@@ -54,7 +55,7 @@ export function planDispatch(snapshot) {
   const tryOne = (r, working) => {
     const poolId = r.pool ?? r.pools?.[0]; r = { ...r, pool: poolId };
     const pool = pools.find(p => p.poolId === poolId || p.aliases?.includes(poolId)); if (pool) r.pool = pool.poolId;
-    if (r.kind !== 'matrix' && (!r.pool || !Array.isArray(snapshot.ledger))) return { failure: fail(r, 'pool_snapshot_insufficient', 'blocked') };
+    if (r.kind !== 'matrix' && (!r.pool || !pool || !r.projectId || !Array.isArray(snapshot.ledger))) return { failure: fail(r, 'pool_snapshot_insufficient', 'blocked') };
     const scopes = scopesFor(r); const count = scope => working.filter(e => e.scopes.includes(scope)).length;
     const limits = [ [`project:${r.projectId}`, 'maxAgentsPerProject', policy.maxAgentsPerProject, 'project_cap', 'project'], ...(r.waveId ? [[`wave:${r.waveId}`, 'maxAgentsPerWave', effectivePolicy([{source:'project',value:policy.maxAgentsPerWave}, ...(policy.waveOverrides[r.waveId] ? [{source:'waveOverrides',value:policy.waveOverrides[r.waveId].maxAgentsPerWave}] : [])]).value, 'wave_cap', 'waveOverrides']] : []), ...(r.deliveryKey ? [[`delivery:${r.deliveryKey}`, 'parallelAgents', policy.legacy.parallelAgents, 'delivery_cap', 'legacy']] : []), ...(r.role === 'review' ? [[`role:review:${r.projectId}`, 'maxReviewers', policy.maxReviewers, 'reviewer_cap', 'project']] : []), ...(r.pool ? [[`provider:${r.projectId}:${r.pool}`, 'maxAgentsPerProvider', policy.maxAgentsPerProvider, 'provider_cap', 'project'], [`pool:${r.pool}`, 'maxAgents', pool?.maxAgents ?? 1, 'pool_cap', 'pool']] : []) ];
     if (r.kind === 'matrix') limits.length = 0;
@@ -64,7 +65,10 @@ export function planDispatch(snapshot) {
     for (const [scope,key,value,cause,source] of limits) if (!Number.isSafeInteger(value) || count(scope) >= value) return { failure: fail(r, cause), binding: {scope,key,value,source} };
     let estimatedCost = null, commitment = null;
     if (r.pool && r.kind !== 'matrix') {
-      const plannedStarts = working.filter(e => e.plannedPool === r.pool).map(() => snapshot.now);
+      // Pending reservations can start at any time, including after their
+      // reservation timestamp has aged out of a rolling window.
+      const pendingStarts = (snapshot.ledger ?? []).filter(e => e.pool === r.pool && occupies(e) && e.everStarted !== true && !e.startedAt && e.state !== 'never-started-proved').map(() => snapshot.now);
+      const plannedStarts = [...pendingStarts, ...working.filter(e => e.plannedPool === r.pool).map(() => snapshot.now)];
       const proof = snapshot.eligibility?.[r.requestId];
       const verifiedEligibility = proof?.trusted === true ? { ...proof, requestId: r.requestId } : undefined;
       const commitments = (snapshot.ledger ?? []).filter(e => { const ids = [e.pool, e.commitment?.pool, ...(e.scopes ?? e.holds ?? []).filter(s => s.startsWith('pool:')).map(s => s.slice(5))].filter(Boolean); return !ids.length || ids.includes(r.pool); });
@@ -93,6 +97,7 @@ export function planDispatch(snapshot) {
   for (const request of requests) {
     if (consumed.has(request.requestId)) continue;
     const group = request.groupId ? requests.filter(r => r.groupId === request.groupId) : [request]; group.forEach(r => consumed.add(r.requestId));
+    if (group.some(r => r.groupSize != null && (!r.groupId || !Number.isSafeInteger(r.groupSize) || r.groupSize < 1 || r.groupSize !== group.length))) { group.forEach(r => blocks.push(fail(r, 'coupled_incomplete', 'blocked'))); continue; }
     const eligible = group.map(eligibility); if (eligible.some(Boolean)) { group.forEach((r,i) => { const failure = eligible[i] ?? fail(r,'coupled_incomplete','blocked'); (failure.state === 'blocked' ? blocks : waits).push(failure); }); continue; }
     group.forEach(r => ready.push({ id: r.ticketId ?? r.requestId, class: r.class, readyAt: r.readyAt }));
     const working = [...active], planned = []; let failure;

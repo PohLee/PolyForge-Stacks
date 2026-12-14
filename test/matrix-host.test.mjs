@@ -126,13 +126,13 @@ test('fixture protocol: missing signing, resource proof, or changed basis fail c
  f.reservationService.reconcile=async()=>({disposition:'stopped',executionStopped:true,reservationReleased:true,receipt:'fixture'});f.reservationService.verifyReconciliation=proof=>proof.receipt==='fixture';
  const resumed=await f.host.resume({operationId:'denied',reconcile:true});assert.equal(resumed.status,'interrupted');assert.equal(f.counts.capture,0);
 });
-test('fixture protocol: failed signing retains correlated failure across a later pass',async t=>{
+test('fixture protocol: unsigned capture cannot establish a row outcome',async t=>{
  const f=fixture(t);let first=true;
  f.adapters.host.capture=async({binding})=>f.result(binding,first);
  const goodSigner=f.signingService.sign;f.signingService.sign=()=>{throw Error('fixture signing lost')};
- assert.equal((await f.host.run({operationId:'one'})).verdict,'fail');
+ assert.equal((await f.host.run({operationId:'one'})).verdict,'unverified');
  first=false;f.signingService.sign=goodSigner;
- assert.equal((await f.host.run({operationId:'two'})).verdict,'fail');
+ assert.equal((await f.host.run({operationId:'two'})).verdict,'unverified');
  assert.equal(f.journal.read().attempts[0].state,'unknown');
 });
 test('fixture protocol: edited checksummed journal is rejected by independent signature',async t=>{
@@ -144,10 +144,34 @@ test('fixture protocol: fallback needs approval and happens before capture only'
  const f=fixture(t);f.plan.approvedProviders=['host','codex-capture'];f.plan.capture={provider:'codex-capture',fallback:'host'};
  f.adapters['codex-capture']={probe:async()=>({reason:'not_installed'}),capture:async()=>{throw Error('never')}};
  // Adapter registry is fixed at construction; install a new host with the approved fixtures.
- const host=createMatrixHost(f.config);const r=await host.run({operationId:'fallback'});assert.equal(r.provider,'host');assert.equal(r.status,'completed');
+ const host=createMatrixHost(f.config);const r=await host.run({operationId:'fallback'});assert.equal(r.provider,'host');assert.equal(r.requestedProvider,'codex-capture');assert.equal(r.fallbackReason,'not_installed');assert.equal(r.status,'completed');
+ const record=f.journal.read().attempts[0].record;assert.equal(record.requestedProvider,'codex-capture');assert.equal(record.actualProvider,'host');assert.equal(record.fallbackReason,'not_installed');
 });
 test('fixture protocol: model-per-row plans and forged map approval are rejected',async t=>{
  const f=fixture(t);f.plan.rows[0].model='claimed-model';assert.equal((await f.host.run({operationId:'bad'})).reasonCode,'invalid_plan');
  delete f.plan.rows[0].model;f.config.impactService.verifyApproval=()=>false;
  assert.equal((await f.host.run({operationId:'forged'})).reasonCode,'impact_map_unverified');assert.equal(f.counts.capture,0);assert.equal(f.journal.read().starts.length,0);
+});
+
+// The default is three reservation attempts per row per job, separate from job starts.
+test('fixture protocol: retries are bounded and all row attempts remain accounted for',async t=>{
+ const f=fixture(t);f.adapters.host.capture=async()=>{f.counts.capture++;throw Error('lost')};
+ for(let i=0;i<5;i++) await f.host.run({operationId:'op'});
+ const state=f.journal.read();assert.equal(f.counts.capture,3);assert.equal(state.attempts.length,3);assert.equal(state.starts.length,1);
+ assert.equal(f.host.status({operationId:'op'}).reasonCode,'row_attempt_budget_exhausted');
+});
+test('fixture protocol: signing failure and unsettled release cannot become completed on reconciliation',async t=>{
+ const f=fixture(t);const good=f.signingService.sign;f.signingService.sign=()=>{throw Error('lost')};f.reservationService.verifyRelease=()=>false;
+ const first=await f.host.run({operationId:'op'});assert.equal(first.verdict,'unverified');
+ f.reservationService.reconcile=async()=>({disposition:'settled',executionStopped:true,reservationReleased:true});f.reservationService.verifyReconciliation=()=>true;
+ // A subsequent capture can recover only after signing is restored.
+ f.signingService.sign=good;f.reservationService.verifyRelease=()=>true;
+ const resumed=await f.host.resume({operationId:'op',reconcile:true});const state=f.journal.read();
+ assert.deepEqual(state.attempts.map(a=>a.state),['unknown','completed']);assert.equal(state.attempts[0].captureOutcome,'unverified');assert.equal(state.attempts[0].captureReason,'capture_unverified');
+ assert.equal(resumed.rows[0].selectedAttemptId,state.attempts[1].attemptId);assert.equal(state.starts.length,1);assert.equal(f.counts.capture,2);
+});
+test('fixture protocol: configured attempt cap permits separate successful rows',async t=>{
+ const f=fixture(t);f.plan.rows.push({...f.plan.rows[0],rowId:'row2'});
+ const host=createMatrixHost({...f.config,budget:{matrixRuns:1,maxAttemptsPerRow:1}});
+ assert.equal((await host.run({operationId:'op'})).status,'completed');assert.equal(f.journal.read().attempts.length,2);assert.equal(f.journal.read().starts.length,1);
 });

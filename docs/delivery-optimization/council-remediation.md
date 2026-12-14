@@ -148,7 +148,34 @@ Synthetic signature fixtures validate the protocol only. Live Paperclip testing
 is paused at the owner's request, and the required 130 live records remain an
 open acceptance condition.
 
-## Validation evidence
+## Fourth review and follow-up
+
+Council R4 reviewed Stacks `e892bd3` and Graph `b56286e`. Astra requested
+changes (6/10), Haiku requested changes (5/10), and Sonnet conditionally approved
+the implemented components (7.5/10) with a legacy-recovery recording fix. None
+granted full PRD acceptance. Their scopes and test limits differed; Sonnet's
+static approval does not overrule the other seats' reproduced counterexamples.
+
+The follow-up targets pending-start accounting across admission calls, complete
+approved coupled groups and write boundaries, valid development pool and kind,
+unique execution/session starts, candidate checks rebuilt from retained approval,
+contradictory candidate decisions, Graph plan-bound idempotency and native fact
+bindings, terminal completion proof, unsigned matrix recovery, bounded row
+attempts, legacy continuation compatibility and recovery despite observation
+recording errors. Focused tests must exercise both refusal and legitimate paths.
+Documentation of a missing production capability remains separate from these
+correctness repairs. New test results and a fresh Council verdict are required.
+
+One Haiku finding was not accepted as stated: `implementation-continue@0.1.0`
+does not exist in the requested `bbffde3` main baseline. It is introduced by this
+optimization and derives from the scheduled graph with a required scheduling
+capability. Its apply refusal remains intentional until inherited obligations
+and budgets are proved. A legacy `implementation@0.1.14` queue regression checks
+that the real published path remains available. Durable capacity, dispatch and
+ancestor bindings additionally prevent scheduled work from dropping its marker
+and entering that legacy path.
+
+## Earlier validation evidence
 
 The host-foundation candidate passed 624 Stacks tests with one optional skip,
 plus snapshot/build/check and offline ADLC, Creative and combined archive runs.

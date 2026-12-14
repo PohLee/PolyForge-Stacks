@@ -17,10 +17,11 @@ test('baseline rejects reused subjects and changed entry point', () => {
   const proposal = structuredClone(input); proposal.pack.graphs[0].start='other';
   assert.equal(compareBaseline({baseline:input,proposal,mappings:mapping}).status,'reject');
 });
-test('admission requires proofs and counts unknown pools', () => {
+test('admission requires a configured pool and counts unknown balances', () => {
   const r = {requestId:'r',ticketId:'t',projectId:'p',deliveryKey:'d',role:'development',pool:'x',dependenciesSatisfied:true,baselineReport:{status:'accept'},seatResolvable:true};
-  const snapshot = {now:'2026-01-01T00:00:00Z',policy:{},writerLease:true,legacyDispatchers:'drained',ledger:[],requests:[r],pools:[],eligibility:{r:{trusted:true,dependenciesSatisfied:true,baselineReport:{status:'accept'},seatResolvable:true}}};
+  const snapshot = {now:'2026-01-01T00:00:00Z',policy:{},writerLease:true,legacyDispatchers:'drained',ledger:[],requests:[r],pools:[{poolId:'x',maxAgents:2,observations:[]}],eligibility:{r:{trusted:true,dependenciesSatisfied:true,baselineReport:{status:'accept'},seatResolvable:true}}};
   assert.equal(planDispatch(snapshot).dispatched.length,1);
+  assert.equal(planDispatch({...snapshot,pools:[]}).dispatched.length,0);
   assert.equal(planDispatch({...snapshot,writerLease:undefined}).dispatched.length,0);
   assert.equal(planDispatch({...snapshot,eligibility:{r:{...snapshot.eligibility.r,baselineReport:undefined}}}).dispatched.length,0);
   assert.equal(planDispatch({...snapshot,ledger:[{state:'running',scopes:['company','project:p','pool:x']}]}).dispatched.length,0);

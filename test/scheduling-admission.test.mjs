@@ -28,6 +28,34 @@ test('F17: unknown executions remain occupied until independent proof', () => {
 const now = '2026-01-01T00:00:00Z';
 const request = (requestId, extra = {}) => ({ requestId, ticketId: requestId, projectId: 'p', pool: 'a', role: 'development', class: 'other-ready', ...extra });
 const funded = () => ({ now, ledger: [], writerLease: true, legacyDispatchers: 'drained', eligibility: Object.fromEntries(['a','b'].map(id => [id, { trusted: true, dependenciesSatisfied: true, preReview: { status: 'pass' }, baselineReport: { status: 'accept' }, seatResolvable: true }])), policy: { maxAgentsPerProject: 5, maxAgentsPerProvider: 5, maxStartsPerPoolPerMinute: 5, costEstimate: { 'other-ready': 50, signoff: 10 } }, pools: [{ poolId: 'a', maxAgents: 5, observations: [{ source: 'provider', unit: 'tokens', value: 70, total: 100, observedAt: now, ttlMs: 60000 }] }] });
+test('pending reservations consume rolling start limits until started or proved never started', () => {
+  const s = funded(); s.pools[0].observations[0].value = 200;
+  s.policy.maxStartsPerPoolPerMinute = 1;
+  s.requests = [request('a')]; const first = planDispatch(s).reservations[0];
+  s.ledger = [{ ...first, reservedAt:'2025-01-01T00:00:00Z', everStarted:false }]; s.requests = [request('b')];
+  assert.equal(planDispatch(s).waits[0].cause, 'rate_limit');
+  s.policy.maxStartsPerPoolPerMinute = 5; s.pools[0].localBudget = {windowMinutes:60,maxStarts:1};
+  assert.equal(planDispatch(s).waits[0].cause, 'local_budget');
+  s.pools[0].localBudget.maxStarts = 2;
+  s.ledger[0] = {...s.ledger[0], state:'running', everStarted:true, startedAt:now}; s.pools[0].startLog = [now];
+  assert.equal(planDispatch(s).reservations.length, 1);
+  s.ledger[0] = {...s.ledger[0], state:'released', everStarted:false, startedAt:undefined, costReconciled:true, commitment:{...first.commitment,outstanding:false}, costSettlement:{kind:'no-charge'}}; s.pools[0].startLog = [];
+  s.pools[0].localBudget.maxStarts = 1;
+  assert.equal(planDispatch(s).reservations.length, 1);
+});
+test('development requires supported execution and configured pool, and groups are complete', () => {
+  const s = funded(); s.pools[0].observations[0].value = 200;
+  for (const extra of [{kind:'matrix'}, {kind:'unknown'}, {pool:'missing'}, {pool:null}]) {
+    s.requests = [request('a', extra)]; assert.equal(planDispatch(s).reservations.length, 0);
+  }
+  s.pools[0].observations = []; s.requests = [request('a', {kind:'agent'})];
+  const reservation = planDispatch(s).reservations[0];
+  assert.equal(reservation.commitment.basis, 'unverified');
+  assert.ok(reservation.scopes.includes('company') && reservation.scopes.includes('pool:a'));
+  s.pools[0].observations = [{source:'provider',unit:'tokens',value:200,total:200,observedAt:now,ttlMs:60000}];
+  s.requests = [request('a',{groupId:'g',groupSize:2})]; assert.equal(planDispatch(s).blocks[0].cause,'coupled_incomplete');
+  s.requests.push(request('b',{groupId:'g',groupSize:2})); assert.equal(planDispatch(s).reservations.length,2);
+});
 test('admission requires a valid clock even for exhausted pools', () => {
   for (const time of [undefined, null, '', 'bad', NaN, Infinity]) assert.throws(() => planDispatch({ now: time, pools: [{ poolId: 'a', status: 'exhausted' }], requests: [request('a')] }), /Valid time/);
   assert.equal(planDispatch({ now, pools: [{ poolId: 'a', status: 'exhausted' }], requests: [request('a')] }).dispatched.length, 0);

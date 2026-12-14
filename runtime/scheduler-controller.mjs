@@ -70,7 +70,28 @@ function transaction(opts, action) {
     const requests = requestIds.map(id => (deliveryState.requests ?? []).find(r => r.requestId === id));
     if (requests.some(r => !r || r.deliveryKey !== opts.deliveryKey || r.projectId !== ownerLedger.binding.projectId || !validId(r.ticketId) || r.role !== 'development' || !cp.plan.tickets.some(t => t.id === r.ticketId))) fail('invalid_request');
     if (requests.some(r => r.groupId && (deliveryState.requests ?? []).some(other => other.groupId === r.groupId && !requestIds.includes(other.requestId)))) fail('coupled_group_incomplete');
+    if (requests.some(r => r.groupSize != null && (!r.groupId || !Number.isSafeInteger(r.groupSize) || r.groupSize < 1 || requests.filter(other => other.groupId === r.groupId).length !== r.groupSize))) fail('coupled_group_incomplete');
+    for (const group of cp.plan.groups ?? []) {
+      if (!Array.isArray(group.members) || !group.members.length || group.members.some(id => !cp.plan.tickets.some(ticket => ticket.id === id)) || new Set(group.members).size !== group.members.length) fail('coupled_group_incomplete');
+      const selected = requests.filter(r => group.members.includes(r.ticketId));
+      if (selected.length && (selected.length !== group.members.length || !selected[0].groupId || selected.some(r => r.groupId !== selected[0].groupId))) fail('coupled_group_incomplete');
+    }
     if (new Set(requests.map(r => r.ticketId)).size !== requests.length || requests.some(r => snapshot.entries.some(e => e.requestId === r.requestId || e.deliveryKey === opts.deliveryKey && e.ticketId === r.ticketId && e.state !== 'released'))) fail('request_already_reserved');
+    // Combine approved and explicitly requested groups transitively. This is
+    // derived after validating the signed payload, not a caller assertion.
+    const components = requests.map((_, i) => i);
+    const root = i => { while (components[i] !== i) i = components[i]; return i; };
+    const join = (a, b) => { components[root(b)] = root(a); };
+    for (let i = 0; i < requests.length; i++) for (let j = 0; j < i; j++) if (requests[i].groupId && requests[i].groupId === requests[j].groupId) join(i, j);
+    for (const members of cp.obligations.coupledGroups) {
+      const selected = requests.map((r, i) => members.includes(r.ticketId) ? i : -1).filter(i => i !== -1);
+      if (selected.length && selected.length !== members.length) fail('coupled_group_incomplete');
+      for (const i of selected.slice(1)) join(selected[0], i);
+    }
+    const dispatchRequests = requests.map((r, i) => {
+      const component = root(i), size = requests.filter((_, j) => root(j) === component).length;
+      return { ...r, groupId:`approved-component:${component}`, groupSize:size };
+    });
     const payload = { checkpointDigest: cp.checkpointDigest, planDigest: cp.planDigest, policyDigest: sha256(cp.policy), requests };
     const verified = context(opts, action, ledger, owner, cp, payload);
     let decision = null, verifiedFacts;
@@ -98,7 +119,7 @@ function transaction(opts, action) {
         }
         return { ...pool, observations:[...bySource.values()], startLog:[...(pool.startLog ?? []), ...(ledger.poolStarts ?? []).filter(start => start.pool === pool.poolId)] };
       });
-      decision = planDispatch({ policy: cp.policy, writerLease: true, legacyDispatchers: facts.legacyDispatchers, ledger: occupancy, requests, eligibility: facts.eligibility, pools, now });
+      decision = planDispatch({ policy: cp.policy, writerLease: true, legacyDispatchers: facts.legacyDispatchers, ledger: occupancy, requests: dispatchRequests, eligibility: facts.eligibility, pools, now });
       // Commit an entire coupled group or none; the kernel has already enforced
       // group atomicity and all reservations are written in one custody CAS.
     }
@@ -150,6 +171,7 @@ function lifecycle(opts, action) {
     const verifyReceipt = () => verifySchedulingOperation({ operation:opts.operation, signature:opts.signature, payload:opts.payload, profile:opts.profile, context:hostContext });
     const verified = verifyReceipt();
     if (!verified.ok) fail(verified.reason);
+    if (action === 'start' && ledger.entries.some(other => other.entryId !== entry.entryId && (other.everStarted === true || other.startedAt) && (other.executionId === caller.executionId || other.session === caller.session))) fail('execution_already_started');
     if (!opts.payload || typeof opts.payload !== 'object' || Array.isArray(opts.payload)) fail('invalid_receipt_payload');
     if (action !== 'reconcile' && Object.keys(opts.payload).length !== 0) fail('invalid_receipt_payload');
     let proof;

@@ -14,10 +14,45 @@ import { freezeHandoff, instanceId } from '../shared/adlc/continuity/index.mjs';
 import { createPortableHandoff, handoffAuthorityMessage } from '../runtime/delivery-handoff.mjs';
 import { schedulingRoot, writeDocument, readDocument, readSchedulingLedger, hasAuthenticatedCostSettlement } from '../runtime/scheduler-store.mjs';
 import { schedulingOperationSigningMessage, schedulingPayloadDigest } from '../runtime/scheduler-authority.mjs';
-import { schedulingFactsMessage } from '../runtime/scheduler-facts.mjs';
+import { schedulingFactsMessage, verifiedSchedulingFacts } from '../runtime/scheduler-facts.mjs';
 import { enableScheduling, admitScheduling, confirmSchedulingStart, confirmSchedulingExit, confirmSchedulingNeverStarted, reconcileSchedulingCost } from '../runtime/scheduler-controller.mjs';
 import { projectPath } from '../runtime/project-path.mjs';
 import { status, hook, submit } from '../runtime/engine.mjs';
+
+test('approved inseparable groups are atomic without request group claims', t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'scheduler-approved-group-')), old = process.env.POLYFORGE_AUTHORITY;
+  t.after(() => { if (old === undefined) delete process.env.POLYFORGE_AUTHORITY; else process.env.POLYFORGE_AUTHORITY = old; rmSync(dir, {recursive:true,force:true}); });
+  execFileSync('git', ['init','-q',dir]);
+  const project = projectPath(dir), human = generateKeyPairSync('ed25519'), observer = generateKeyPairSync('ed25519'), instance = generateKeyPairSync('ed25519');
+  const pub = key => key.publicKey.export({type:'spki',format:'pem'}), authority = path.join(dir,'trust.json'); process.env.POLYFORGE_AUTHORITY = authority;
+  writeFileSync(authority,JSON.stringify({project,scheduling:{enabled:true,custodyId:'test-store'},keys:[{id:'owner',kind:'human',roles:['human-owner'],publicKey:pub(human)},{id:'observer',kind:'attestor',roles:['evidence-attestor'],publicKey:pub(observer)}],models:[{agentId:'worker',model:'model',vendor:'vendor',seats:['development']}]}));
+  const instanceKey = instanceId(instance.publicKey), owner = initializeDelivery(deliveryDirectory(project,'delivery'),{projectId:'p',deliveryId:'d',deliveryKey:'delivery'},{instanceId:instanceKey,sessionId:'owner-session'}).owner;
+  const tickets = ['T1','T2'].map(id => ({id,deliverable:'feature',owner:'dev',verification:'test',risk:'low',blockers:[],review:{scope:'ticket',seats:3}}));
+  const plan = {version:1,tickets,inseparableGroups:[{tickets:['T1','T2']}],candidateReview:{independent:true,blind:true,seats:3,exactSha:true,binding:{kind:'internal'}},regressionCheck:['test'],receipts:[]};
+  const settings = {policy:{maxAgentsPerProject:2,maxAgentsPerProvider:2,costEstimate:{'other-ready':1}},pools:[{poolId:'pool',maxAgents:2,observations:[{source:'provider',unit:'credits',value:100,total:100,observedAt:new Date().toISOString(),ttlMs:3600000}]}],projectConfig:{},deliveryLimits:{}};
+  const release = path.join(dir,'release'), definition = JSON.stringify(pack), definitionPath = path.join(release,'dist','portable','adlc','definition.json');
+  mkdirSync(path.dirname(definitionPath),{recursive:true}); writeFileSync(definitionPath,definition);
+  const state = {schemaVersion:1,runId:'run',project,stack:'adlc',packId:pack.id,packVersion:pack.version,graphId:'implementation',graphVersion:'0.2.0',definitionDigest:createHash('sha256').update(definition).digest('hex'),releaseId:'release',approvalMode:'signed',mode:'assisted',completed:{'plan-tickets':true},artifacts:{technical_tickets:{nodeId:'plan-tickets',value:plan}},schedulingProposal:settings};
+  state.checksum = createHash('sha256').update(JSON.stringify(state)).digest('hex');
+  const runFile = path.join(project,'.polyforge','local','runs','run.json'); mkdirSync(path.dirname(runFile),{recursive:true}); writeFileSync(runFile,JSON.stringify(state));
+  const requests = tickets.map((ticket,i) => ({requestId:`r${i+1}`,ticketId:ticket.id,projectId:'p',deliveryKey:'delivery',role:'development',pool:'pool'}));
+  writeDocument(path.join(schedulingRoot(project),'deliveries','delivery','state.json'),{revision:1,requests},0);
+  let doc = {schema:'polyforge.scheduler-ledger/1',revision:0,entries:[],operations:[],intents:[]}, anchor = sha256(doc);
+  const custody = {id:'test-store',read:()=>({document:structuredClone(doc),anchor}),verifyAnchor:(d,a)=>sha256(d)===a && a===anchor,compareAndCommit:(revision,next)=>{if (revision!==doc.revision) return false; doc=structuredClone(next); anchor=sha256(doc); return true;}};
+  const caller = {actor:'owner',executionId:'owner-execution',session:'owner-session'}, planDigest = sha256(plan), checkpointDigest = sha256(state), policyDigest = sha256(normalizePolicy(settings.policy));
+  const options = {project,deliveryKey:'delivery',runId:'run',releaseRoot:release,custody,profile:{mode:'signed',trustFileCustody:'operator-protected',attestorKeyCustody:'operator-protected'},instanceId:instanceKey,expected:{epoch:owner.epoch,revision:owner.revision},caller};
+  const signed = (action, selected, nonce) => { const payload = {checkpointDigest,planDigest,policyDigest,requests:selected}; const operation = {action,project,deliveryKey:'delivery',runId:'run',requestId:null,entryId:null,epoch:1,revision:doc.revision,planDigest,candidateDigest:null,...caller,model:null,vendor:null,nonce,issuedAt:'2020-01-01T00:00:00.000Z',expiresAt:'2100-01-01T00:00:00.000Z',payloadDigest:schedulingPayloadDigest(payload)}; return {operation,signature:{keyId:'owner',signature:sign(null,Buffer.from(schedulingOperationSigningMessage(operation)),human.privateKey).toString('base64')}}; };
+  const graph = pack.graphs.find(g => g.id==='implementation' && g.version==='0.2.0');
+  const claims = {project,deliveryKey:'delivery',checkpointCommitted:true,checkpointDigest,planDigest,planRevision:1,graphDigest:sha256(graph),leadExecutionId:'lead-execution',leadActorId:'lead',expiresAt:'2100-01-01T00:00:00.000Z',legacyDispatchers:'drained',completedIds:[],promotedIds:[],accessibleIds:[],impacts:tickets.map(ticket=>({ticketId:ticket.id,planDigest,risk:'low'})),seats:requests.map(r=>({requestId:r.requestId,actor:'worker',model:'model',vendor:'vendor'}))};
+  const factsReceipt = {keyId:'observer',claims,signature:sign(null,Buffer.from(schedulingFactsMessage(claims)),observer.privateKey).toString('base64')};
+  enableScheduling({...options,...signed('enable',[],'enable'),factsReceipt});
+  assert.throws(()=>admitScheduling({...options,...signed('plan',[requests[0]],'split'),requestIds:['r1'],factsReceipt}),/coupled_group_incomplete/);
+  const missingSeat = {...claims,seats:claims.seats.slice(0,1)};
+  const incompleteReceipt = {keyId:'observer',claims:missingSeat,signature:sign(null,Buffer.from(schedulingFactsMessage(missingSeat)),observer.privateKey).toString('base64')};
+  assert.equal(admitScheduling({...options,...signed('plan',requests,'missing-seat'),requestIds:['r1','r2'],factsReceipt:incompleteReceipt}).decision.reservations.length,0);
+  const result = admitScheduling({...options,...signed('plan',requests,'complete'),requestIds:['r1','r2'],factsReceipt});
+  assert.equal(result.decision.reservations.length,2);
+});
 
 test('signed anchored admission commits whole groups and blocks freeze', async t => {
   const dir = mkdtempSync(path.join(tmpdir(), 'scheduler-admit-')), old = process.env.POLYFORGE_AUTHORITY;
@@ -65,6 +100,22 @@ test('signed anchored admission commits whole groups and blocks freeze', async t
   const graph = pack.graphs.find(g => g.id==='implementation' && g.version==='0.2.0');
   const claims = {project,deliveryKey:'delivery',checkpointCommitted:true,checkpointDigest,planDigest,planRevision:1,graphDigest:sha256(graph),leadExecutionId:'lead-execution',leadActorId:'lead',expiresAt:'2100-01-01T00:00:00.000Z',legacyDispatchers:'drained',completedIds:[],promotedIds:[],accessibleIds:[],impacts:plan.tickets.map(ticket=>({ticketId:ticket.id,planDigest,risk:'low'})),seats:requests.map(r=>({requestId:r.requestId,actor:'worker',model:'model',vendor:'vendor'}))};
   let factsReceipt = {keyId:'observer',claims,signature:sign(null,Buffer.from(schedulingFactsMessage(claims)),observer.privateKey).toString('base64')};
+  // Proposed tickets are checked pairwise with the same approved-plan rules
+  // used for already active tickets.
+  const checkWrites = (tickets, selected = requests) => {
+    const candidate = {...plan, tickets}, digest = sha256(candidate);
+    const observed = {...claims, planDigest:digest, impacts:tickets.map(ticket => ({ticketId:ticket.id,planDigest:digest,risk:'low'}))};
+    const receipt = {keyId:'observer', claims:observed, signature:sign(null,Buffer.from(schedulingFactsMessage(observed)),observer.privateKey).toString('base64')};
+    return verifiedSchedulingFacts({project,deliveryKey:'delivery',checkpointDigest,plan:candidate,planRevision:1,pin:{packId:pack.id,packVersion:pack.version,graphId:graph.id,graphVersion:graph.version,graphDigest:sha256(graph)},proposalPack:pack,projectConfig:{},deliveryLimits:{},requests:selected,entries:[],receipt,now:new Date().toISOString()}).eligibility;
+  };
+  const overlapping = plan.tickets.map((ticket,i) => ({...ticket,writes:[i ? 'src/a/file' : 'src/a']}));
+  assert.equal(checkWrites(overlapping).r1.dependenciesSatisfied,false);
+  assert.equal(checkWrites(overlapping).r2.dependenciesSatisfied,false);
+  const separated = overlapping.map((ticket,i) => ({...ticket,writes:[`src/${i}`]}));
+  assert.equal(checkWrites(separated).r1.dependenciesSatisfied,true);
+  const approved = overlapping.map(ticket => ({...ticket,boundaries:['approved'],combinedCheck:'joint-check'}));
+  assert.equal(checkWrites(approved).r1.dependenciesSatisfied,true);
+  assert.equal(checkWrites(approved).r2.dependenciesSatisfied,true);
   const enable = {...signed('enable',[], 'enable-nonce'), factsReceipt};
   const weaker = structuredClone(state); delete weaker.checksum;
   weaker.artifacts.technical_tickets.value.candidateReview.seats = 2;
@@ -84,6 +135,10 @@ test('signed anchored admission commits whole groups and blocks freeze', async t
   assert.equal(rejected.decision.reservations.length,0); assert.equal(doc.entries.length,0);
   assert.equal(admitScheduling({...options,...grouped,requestIds:['r1','r2'],factsReceipt}).duplicate,true);
   assert.throws(()=>admitScheduling({...options,...signed('plan',[requests[0]],'partial'),requestIds:['r1'],factsReceipt}),/coupled_group_incomplete/);
+  const lone = {...requests[0],groupSize:2};
+  writeDocument(path.join(delivery,'state.json'),{revision:2,requests:[lone]},1);
+  assert.throws(()=>admitScheduling({...options,...signed('plan',[lone],'lone-group'),requestIds:['r1'],factsReceipt}),/coupled_group_incomplete/);
+  writeDocument(path.join(delivery,'state.json'),{revision:1,requests},2);
   const ungrouped = requests.map(({groupId, ...request}) => request);
   writeDocument(path.join(delivery,'state.json'),{revision:2,requests:ungrouped},1);
   const ledgerFile = path.join(dir,'parallel-ledger.json');
@@ -158,6 +213,8 @@ try {admitScheduling({...o,custody});} catch(e) {process.stderr.write(e.message)
   assert.equal(reconcileSchedulingCost(settle).duplicate,true);
   const secondPlan = signed('plan',[requests[1]],'second-plan');
   assert.equal(admitScheduling({...options,...secondPlan,requestIds:['r2'],factsReceipt}).decision.reservations.length,1);
+  assert.throws(()=>confirmSchedulingStart(receipt('start','reused-execution',{},workerCaller,'r2')),/execution_already_started/);
+  assert.throws(()=>confirmSchedulingStart(receipt('start','reused-session',{}, {...workerCaller,executionId:'new-execution'},'r2')),/execution_already_started/);
   const worker2 = {...workerCaller,executionId:'worker-2',session:'session-2'};
   confirmSchedulingStart(receipt('start','start-2',{},worker2,'r2'));
   const exited2 = confirmSchedulingExit(receipt('exit','exit-2',{},worker2,'r2')).entry;
