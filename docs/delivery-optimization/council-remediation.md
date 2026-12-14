@@ -293,6 +293,23 @@ failure precedence and wrong-ID refusal, and cover invalid and stale proof sets
 with two late reservations and a main attempt. These remain protocol checks,
 not production custody or browser certification.
 
+## Eleventh review and follow-up
+
+R11 reviewed Stacks `ab86d95` and Graph `7d3501a`. Sonnet approved the scoped
+delta (9/10); Haiku approved it (8.5/10); Astra requested narrow changes (8.5/10).
+The execution-version bypass was closed, but absent sequence, lease and matrix
+metadata still passed in deliberately inconsistent retained journals. No normal
+request path producing those states was demonstrated.
+
+R12 checks the complete late-provenance contract together: positive sequence and
+attempt number, nonempty identity fields, a unique source job and attempt,
+source-job matrix binding, acquisition context, viewport/DPR and signed session
+digest. Missing provenance prevents a pass. Only the absent execution-version
+field retains its historical fallback. Authenticated failure precedence remains.
+This consolidates the adjacent metadata checks rather than continuing individual
+field patches; the adversarial fixture tests every missing and contradictory
+binding alongside the positive and historical controls.
+
 ## Earlier validation evidence
 
 The host-foundation candidate passed 624 Stacks tests with one optional skip,

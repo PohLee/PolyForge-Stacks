@@ -427,3 +427,31 @@ test('R11: multiple late and main proofs reject invalid or stale sets without pa
  f.adapters.host.capture=async({binding})=>f.result(binding);f.reservationService.verifyRelease=()=>true;
  assert.equal((await f.host.resume({operationId:'op',reconcile:true})).verdict,'captured');assert.ok(f.journal.read().late.every(x=>x.releaseVerified===true));assert.equal(f.journal.read().starts.length,1);
 });
+
+test('R12: missing or contradictory late provenance never supplies a pass',async t=>{
+ const f=fixture(t);let captures=0;f.adapters.host.capture=async({binding})=>{const value=f.result(binding);if(++captures===1)value.facts.measurementReliable=false;return value};
+ await f.host.run({operationId:'destination'});await f.host.run({operationId:'source'});
+ f.journal.transact(s=>{const a=s.attempts[1],payload=structuredClone(a);delete a.record;delete a.signature;s.late.push({jobId:a.jobId,matrixId:a.matrixId,attemptId:a.attemptId,lease:a.lease,payload,reasonCode:'late_capture'});});
+ assert.equal(f.host.status({operationId:'destination'}).verdict,'captured');const pristine=f.journal.read();
+ const cases=[
+  s=>{delete s.attempts[1].sequence},
+  s=>{delete s.attempts[1].lease;delete s.late[0].lease},
+  s=>{delete s.attempts[1].matrixId;delete s.late[0].matrixId},
+  s=>{s.attempts[1].matrixId='other';s.late[0].matrixId='other'},
+  s=>{s.jobs[1].matrixId='other'},
+  s=>{delete s.attempts[1].attemptNo},
+  s=>{s.attempts[1].sequence=0},
+  s=>{s.attempts[1].lease='';s.late[0].lease=''},
+  s=>{delete s.attempts[1].binding},
+  s=>{delete s.attempts[1].binding.viewport},
+  s=>{s.late[0].payload.sessionEvidence=null},
+  s=>{s.late[0].payload.binding.contextId='other-context'},
+  s=>{s.late[0].payload.executingProviderVersion='v2'},
+  s=>{s.attempts.push(structuredClone(s.attempts[1]))},
+ ];
+ for(const mutate of cases){f.journal.transact(s=>{Object.assign(s,structuredClone(pristine));mutate(s)});assert.equal(f.host.status({operationId:'destination'}).verdict,'unverified');}
+ f.journal.transact(s=>{Object.assign(s,structuredClone(pristine));delete s.attempts[1].executingProviderVersion;delete s.late[0].payload.executingProviderVersion});
+ assert.equal(f.host.status({operationId:'destination'}).verdict,'captured');
+ f.journal.transact(s=>{delete s.attempts[1].sequence;const a=s.late[0].payload;a.record.checkResults[0].result='fail';a.signature=f.signingService.sign(Buffer.from(`polyforge.matrix-row/1\n${canonical(a.record)}`));});
+ assert.equal(f.host.status({operationId:'destination'}).verdict,'fail');
+});

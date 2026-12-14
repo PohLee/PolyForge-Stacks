@@ -135,6 +135,14 @@ build, matrix and sequence binding, and apply the original execution-version
 metadata. Missing or contradictory provenance prevents a pass. The historical
 absent-field fallback and authenticated failure precedence remain unchanged.
 
+For this provenance check, the original sequence and attempt number must be
+positive integers matching the signed record. Lease and matrix identifiers must
+be nonempty, with the matrix bound to the unique source job. The original and
+payload acquisition bindings must agree, including the approved viewport and
+DPR; session evidence must match its signed digest and original context. Missing
+provenance is not a historical compatibility exception. The historical fallback
+applies only to an absent execution-version field.
+
 The executable journal pins maxAttemptsPerRow (default 3) per job. Every row
 reservation attempt consumes this allowance. New authorized jobs also consume
 the independent matrixRuns and per-build job budgets; same-job resume does not.

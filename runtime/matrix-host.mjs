@@ -108,10 +108,21 @@ export function createMatrixHost({journal,factsService,impactService,planService
   function lateCapture(state,item) {
     const payload=item.payload, record=payload?.record;
     if(!record)return payload;
+    const identities=[item.jobId,item.lease,item.attemptId,item.matrixId].every(safeId);
+    const jobs=state.jobs.filter(j=>j.jobId===item.jobId), job=jobs.length===1 ? jobs[0] : null;
     const matches=state.attempts.filter(a=>a.jobId===item.jobId && a.attemptId===item.attemptId && a.lease===item.lease);
     const original=matches.length===1 ? matches[0] : null;
+    const rows=job?.plan?.rows?.filter(row=>row.rowId===record.rowId) ?? [], row=rows.length===1 ? rows[0] : null;
     let version=null;
-    if(original?.started===true && record.attemptId===item.attemptId && original.rowId===record.rowId && original.buildDigest===record.buildDigest && original.matrixId===item.matrixId && (original.sequence===undefined || original.sequence===record.sequence)) {
+    const bound=identities && original?.started===true && !!job && !!row &&
+      record.attemptId===item.attemptId && original.rowId===record.rowId && original.buildDigest===record.buildDigest && record.buildDigest===job.buildDigest &&
+      original.matrixId===item.matrixId && item.matrixId===job.matrixId && record.matrixDigest===job.matrixDigest && record.subjectVersion===job.subjectVersion &&
+      Number.isSafeInteger(original.sequence) && original.sequence>0 && original.sequence===record.sequence &&
+      Number.isSafeInteger(original.attemptNo) && original.attemptNo>0 && original.attemptNo===record.attemptNo &&
+      !!original.binding && !!payload.binding && !!original.binding.viewport && original.binding.attemptId===item.attemptId && original.binding.rowId===record.rowId && original.binding.buildDigest===record.buildDigest &&
+      canonical(original.binding)===canonical(payload.binding) && canonical(original.binding.viewport)===canonical(row.viewport) && original.binding.dpr===row.dpr &&
+      !!payload.sessionEvidence && record.sessionEvidenceDigest===sha256(payload.sessionEvidence) && classifyImage(payload.sessionEvidence,original.binding)==='correlated';
+    if(bound) {
       const observed=Object.hasOwn(original,'executingProviderVersion') ? original.executingProviderVersion : record.providerVersion;
       if(!Object.hasOwn(payload,'executingProviderVersion') || payload.executingProviderVersion===observed)version=observed;
     }
