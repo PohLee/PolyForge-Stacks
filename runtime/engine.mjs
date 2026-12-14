@@ -13,6 +13,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { localSchedulingEnabled } from './scheduler-local-state.mjs';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { evaluateAdmission, evaluateSubmission } from '../shared/adlc/runtime/small-change.mjs';
@@ -154,8 +155,12 @@ export function readCheckpoint({ project, runId, releaseRoot } = {}) {
 function requireSchedulingHost(c) {
   if (c.graph.id === 'implementation-continue' && c.graph.version === '0.1.0')
     fail('parent_obligation_state_and_inherited_budgets_required');
-  if (c.graph.id === 'implementation' && c.graph.version === '0.2.0' || c.state.inputs?.delivery_scheduling)
-    fail('scheduler_host_unavailable: authenticated broker and idempotent harness dispatch required');
+  // A scheduled run may be inspected and may plan its tickets without a host.
+  // Once the plan exists, no node may proceed until the local host has enabled
+  // scheduling for this run, so a manufactured checkpoint cannot bypass admission.
+  if ((c.graph.id === 'implementation' && c.graph.version === '0.2.0' || c.state.inputs?.delivery_scheduling) &&
+      c.state.completed?.['plan-tickets'] && !localSchedulingEnabled(c.state.project, c.state.runId))
+    fail('scheduler_host_unavailable: run `schedule enable` with the local host before continuing a scheduled run');
 }
 function event(state, type, details) {
   state.events.push({ sequence: state.events.length + 1, time: new Date().toISOString(), type, ...details });
@@ -366,8 +371,6 @@ export function start({
   }
   if (graph.id === 'implementation-continue' && graph.version === '0.1.0')
     fail('parent_obligation_state_and_inherited_budgets_required');
-  if ((graph.id === 'implementation' && graph.version === '0.2.0') || inputs.delivery_scheduling)
-    fail('baseline_unprovable: portable scheduling admission is not yet available');
   const state = {
     schemaVersion: 1,
     runId,

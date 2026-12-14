@@ -12,6 +12,18 @@ No merge, deployment or production activation has been performed.
 - Stacks: https://github.com/PohLee/PolyForge-Stacks/pull/22
 - Graph: https://github.com/PohLee/Paperclip-PolyForge-Graph/pull/31
 
+## Portable local host (owner-accepted reduced trust)
+
+Portable can now run scheduled delivery standalone: `schedule enable|plan|
+dispatch|confirm-start|confirm-exit|confirm-never-started|reconcile` run through
+a local host with a hash-chained ledger, host-held signing keys and idempotent
+OpenCode dispatch. This is a deliberate, owner-accepted reduction of the PRD's
+protected-custody, broker and independent-attestor requirements; see
+[host capability gaps](design/host-capability-gaps.md) for exactly what it does
+and does not guarantee. It has been tested against a fake of the OpenCode API
+(whose idempotency was checked on a real 2.5.1 server without a model call). No
+real model run, Graph/Paperclip activation or live-host acceptance record exists.
+
 ## Implemented and verified at component boundaries
 
 Scheduling, capacity and quota accounting, continuity and handoff protocols,

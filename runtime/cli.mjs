@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs';
 import { sign } from 'node:crypto';
 import { importLocalContractRevision, signLocalContractRevision } from './local-contract-revision.mjs';
 import { importInitialContractBaseline } from './initial-contract-baseline.mjs';
+import { openLocalHost } from './scheduler-local-host.mjs';
+import { createOpenCodeDispatcher } from './opencode-dispatch.mjs';
+import { dispatchAndStart } from './scheduler-dispatch.mjs';
 import { previewSchedule, requestSchedule, checkpointSchedule, resumeSchedule } from './scheduler-host.mjs';
 import {
   start,
@@ -43,6 +46,7 @@ const usage = `PolyForge portable runtime
   submit|review|decide --run ID --data FILE [--project DIR]
   schedule preview [--run ID] [--policy FILE] [--project DIR]
   schedule request|checkpoint|resume --run ID --data FILE [--project DIR]
+  schedule dispatch --run ID --data FILE [--project DIR]   (data: entryId, prompt, opencodeUrl; password in POLYFORGE_OPENCODE_PASSWORD)
   schedule enable|plan|confirm-start|confirm-exit|confirm-never-started|reconcile --run ID --data FILE [--project DIR]
 
 Inputs and data are JSON files. Personal manual reviews and decisions return a chat confirmation request.
@@ -68,9 +72,22 @@ try {
     if (['enable', 'plan', 'confirm-start', 'confirm-exit', 'confirm-never-started', 'reconcile'].includes(scheduleCommand)) {
       if (!opts.run || !opts.data || Object.keys(opts).some(option => !['run', 'data', 'project'].includes(option)))
         throw new Error('schedule command requires --run and --data; accepts --project');
-      // A path, environment variable or JSON claim cannot establish protected
-      // broker custody or an authenticated idempotent harness spawn API.
-      throw new Error('scheduler_host_unavailable: authenticated broker and idempotent harness dispatch required');
+      // The local host signs on behalf of the lead and the dispatch observer
+      // under the owner-accepted local trust level; see
+      // docs/delivery-optimization/design/host-capability-gaps.md.
+      const data = JSON.parse(readFileSync(opts.data, 'utf8'));
+      const host = openLocalHost({ project: opts.project, home: process.env.POLYFORGE_HOME, models: data.models });
+      const action = { enable: 'enable', plan: 'plan', 'confirm-start': 'start', 'confirm-exit': 'exit',
+        'confirm-never-started': 'neverStarted', reconcile: 'reconcile' }[scheduleCommand];
+      result = host[action](opts.run, data);
+    } else if (scheduleCommand === 'dispatch') {
+      if (!opts.run || !opts.data || Object.keys(opts).some(option => !['run', 'data', 'project'].includes(option)))
+        throw new Error('schedule dispatch requires --run and --data; accepts --project');
+      const data = JSON.parse(readFileSync(opts.data, 'utf8'));
+      const host = openLocalHost({ project: opts.project, home: process.env.POLYFORGE_HOME });
+      const dispatcher = createOpenCodeDispatcher({ baseUrl: data.opencodeUrl ?? process.env.POLYFORGE_OPENCODE_URL,
+        password: process.env.POLYFORGE_OPENCODE_PASSWORD });
+      result = await dispatchAndStart({ host, dispatcher, runId: opts.run, entryId: data.entryId, prompt: data.prompt, metadata: data.metadata });
     } else if (['request', 'checkpoint', 'resume'].includes(scheduleCommand)) {
       if (!opts.run || !opts.data || Object.keys(opts).some(option => !['run', 'data', 'project'].includes(option)))
         throw new Error('schedule command requires --run and --data; accepts --project');

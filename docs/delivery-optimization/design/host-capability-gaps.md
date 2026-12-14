@@ -10,7 +10,7 @@ Production activation still requires these host capabilities:
 
 - Protected atomic custody with a rollback-resistant head, plus anchoring for the continuity owner ledger. A checksum or a same-user file permission is insufficient.
 - Authenticated, idempotent harness dispatch. The current hook emits routing instructions; it cannot itself create an execution and obtain a durable receipt bound to the reservation, actor, session and model.
-- Protected broker discovery and IPC. Command JSON cannot install a caller identity, custody implementation or attestor. The CLI reports this capability gap instead of activating scheduling.
+- Protected broker discovery and IPC. Command JSON cannot install a caller identity, custody implementation or attestor. Under the owner-accepted local trust level below, the local host constructs these itself.
 - An attestor that observes actual executions and provider usage. Locally generated fixture signatures establish the receipt protocol only.
 
 OpenCode 2.5.1 is now the selected live-test harness. Its local API provides
@@ -32,6 +32,38 @@ job starts; resuming one job does not create an extra regression or job charge.
 Reservation reconciliation cannot turn an unsigned or unverified capture into a
 completed result. Requested provider, actual provider and fallback reason remain
 in the signed row evidence.
+
+### Owner-accepted local trust level (Portable)
+
+The owner decided that Portable standalone use does not need the protected
+custody, broker or independent attestor described above. This is a deliberate
+reduction of the PRD's strongest evidence tier, recorded here so it is not read
+as an implementation of it. Portable now runs scheduling through a local host
+(`runtime/scheduler-local-host.mjs`):
+
+- **Ledger:** `scheduler-local-custody.mjs` keeps an append-only, hash-chained
+  ledger outside the workspace (`~/.polyforge/hosts/<project>/custody`). It
+  detects edits, truncation and out-of-band appends. It does not resist anyone
+  who can rewrite both the log and its head file, including the machine owner,
+  and it is not a rollback-resistant anchor. Agents are told by prompt policy
+  not to touch it.
+- **Signatures:** the host holds the owner and observer keys itself and signs
+  when the lead runs a `schedule` command. The controller's binding, nonce,
+  replay and state checks still run unchanged, but a signature here does not
+  prove that a human approved the action or that an independent observer saw
+  the execution. `localProfile` declares `operator-protected` custody for the
+  controller without any protection check behind it.
+- **Dispatch and receipts:** `opencode-dispatch.mjs` and `scheduler-dispatch.mjs`
+  create the session and prompt with deterministic IDs (verified idempotent on
+  OpenCode 2.5.1), so retries do not duplicate work. Receipts record the
+  session, message and requested model from OpenCode's own responses. The
+  reported model may be absent. There is no independent attestor: cost and
+  model data are best-effort records for spot checks, not auditable evidence.
+- **Engine gate:** a scheduled run may start and plan tickets without a host.
+  After `plan-tickets` completes, every engine entry point refuses until
+  `schedule enable` has run for that run in the local host.
+- **Still not delivered:** Graph/Paperclip, real model execution evidence, the
+  130 live-host records and independent certification.
 
 ## Graph
 
