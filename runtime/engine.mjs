@@ -34,7 +34,7 @@ import { readPendingConfirmation, recordConfirmation, readConfirmation } from '.
 import { projectPath, sameProjectPath } from './project-path.mjs';
 import { verifyFrozenRedTests } from './frozen-red-tests.mjs';
 import { verifyLocalContractRevision } from './local-contract-revision.mjs';
-import { verifyInitialImplementationBaseline } from './initial-contract-baseline.mjs';
+import { hasScopedProductPin, verifyInitialImplementationBaseline, verifyScopedProductBaseline } from './initial-contract-baseline.mjs';
 import { projectContractRun, validateDomain } from './domain.mjs';
 import { reviewHandoffs } from '../shared/adlc-creative-team/contracts/review-handoff.mjs';
 import { previousContractedEntry, targetEntryVersion } from '../shared/adlc/product-method-contracts.mjs';
@@ -68,13 +68,13 @@ function loadDefinition(releaseRoot, stack) {
   return { definition: JSON.parse(bytes), digest: hash(bytes) };
 }
 function checkDomain(args) {
-  if (args.action === 'recover') checkLocalImplementationContract(args.state);
+  if (args.action === 'recover') checkLocalImplementationContract(args.state, args.releaseRoot);
   const approvalSources = loadApprovalSources(args);
   const result = validateDomain({ ...args, approvalSources });
   if (!result?.ok) fail(`Domain validation: ${(result?.errors || ['validation unavailable']).join('; ')}`);
   return result;
 }
-function checkLocalImplementationContract(state) {
+function checkLocalImplementationContract(state, releaseRoot) {
   if (state.localContractRevision) {
     const current = verifyLocalContractRevision(state.project, state.inputs);
     if (!isDeepStrictEqual({ ...current, verifiedHead: state.localContractRevision.verifiedHead }, state.localContractRevision))
@@ -82,8 +82,15 @@ function checkLocalImplementationContract(state) {
     return;
   }
   const admitted = state.initialContractBaseline;
+  if (state.inputs?.initial_contract_baseline?.version === 2 || admitted?.version === 2) {
+    if (admitted?.version !== 2 || state.inputs?.initial_contract_baseline?.version !== 2)
+      fail('Missing scoped contract admission');
+    verifyScopedApproval(state, releaseRoot);
+  }
   if (!admitted) return;
-  const current = verifyInitialImplementationBaseline(state.project, state.inputs);
+  const current = state.graphId === 'technical-design'
+    ? verifyScopedProductBaseline(state.project, state.inputs)
+    : verifyInitialImplementationBaseline(state.project, state.inputs);
   if (!isDeepStrictEqual({ ...current, verifiedHead: admitted.verifiedHead }, admitted)) {
     fail('The initial contract baseline no longer matches this run');
   }
@@ -336,7 +343,7 @@ export function start({
   graphVersion,
   mode,
   inputs = {},
-  runId = randomUUID(),
+  runId,
   dispatch,
   childOf,
   [prJuriesRequest]: requestedPrReview,
@@ -348,8 +355,11 @@ export function start({
     fail('Paperclip dispatch detected; continue in the existing host run instead of starting another run');
   if (!['manual', 'assisted', 'autonomous'].includes(mode))
     fail('Explicit mode must be manual, assisted or autonomous');
-  if (!isRunId(runId)) fail('Invalid run ID');
   if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) fail('Inputs must be an object');
+  if (runId === undefined && inputs.initial_contract_baseline?.version === 2)
+    fail('Specify a stable --run ID for scoped baseline approval');
+  if (runId === undefined) runId = randomUUID();
+  if (!isRunId(runId)) fail('Invalid run ID');
   const { definition, digest } = loadDefinition(releaseRoot, stack);
   const target = targetEntryVersion(definition, graphId, inputs);
   if (graphVersion && target) {
@@ -361,6 +371,9 @@ export function start({
   if (graph.id === prJuries && !requestedPrReview) fail('Start the PR review with juries-start --pr NUMBER');
   const usesInitialBaseline = Object.hasOwn(inputs, 'initial_contract_baseline');
   const usesLocalRevision = Object.hasOwn(inputs, 'local_contract_revision');
+  const scoped = inputs.initial_contract_baseline?.version === 2;
+  if (definition.id === 'adlc' && graph.id === 'technical-design' && !scoped && hasScopedProductPin(project, inputs.contract_pins))
+    fail('Technical design with a v2 baseline pin requires scoped inputs from import-baseline --contract ID');
   if (usesInitialBaseline && usesLocalRevision) fail('Select either an initial baseline or a local contract revision');
   if (usesLocalRevision) {
     const personal = mode === 'manual' && approvalMode === 'harness' && !attestation;
@@ -372,9 +385,17 @@ export function start({
   if (usesInitialBaseline) {
     const personal = mode === 'manual' && approvalMode === 'harness' && !attestation;
     const assisted = mode === 'assisted' && approvalMode === 'signed';
-    if (definition.id !== 'adlc' || graph.id !== 'implementation' || !['0.1.11', '0.1.12', '0.1.13', '0.1.14'].includes(graph.version) ||
-        childOf || !(personal || assisted))
+    const scopedDesign = scoped && graph.id === 'technical-design' &&
+      ['0.1.7', '0.1.8', '0.1.9', '0.1.10'].includes(graph.version);
+    const implementation = graph.id === 'implementation' && ['0.1.11', '0.1.12', '0.1.13', '0.1.14'].includes(graph.version);
+    if (definition.id !== 'adlc' || !(implementation || scopedDesign) ||
+        childOf || !(personal || assisted)) {
+      if (scoped) fail('Scoped baselines require a supported local technical-design or implementation workflow in personal manual or signed assisted mode');
       fail('Reviewed initial baselines require local implementation@0.1.11, 0.1.12, 0.1.13 or 0.1.14 in personal manual or signed assisted mode');
+    }
+    if (personal && scoped) {
+      attestation = { method: 'harness', claims: scopedClaims(inputs) };
+    }
   }
   if (graph.id === 'implementation-continue' && graph.version === '0.1.0')
     fail('parent_obligation_state_and_inherited_budgets_required');
@@ -443,7 +464,12 @@ export function start({
   const attestor = harnessStart ? harnessAttestor : verifyStartAttestation(startMessage);
   if (attestation && !attestor) fail('Invalid start attestation');
   if (attestor) state.startAttestation = attestation;
-  if (usesInitialBaseline) state.initialContractBaseline = verifyInitialImplementationBaseline(project, inputs);
+  if (usesInitialBaseline) {
+    state.initialContractBaseline = graph.id === 'technical-design'
+      ? verifyScopedProductBaseline(project, inputs)
+      : verifyInitialImplementationBaseline(project, inputs);
+    if (state.initialContractBaseline.version === 2 && !harnessStart) checkPrApproval(inputs, attestation, attestor);
+  }
   if (usesLocalRevision) state.localContractRevision = verifyLocalContractRevision(project, inputs);
   if (graph.hostAdmission) {
     if (!attestor?.roles.includes('evidence-attestor'))
@@ -564,7 +590,7 @@ export function next(opts) {
   const state = status(opts);
   if (state.handoff) return { ...state, instructions: [] };
   if (!state.instructions.length) return state;
-  checkLocalImplementationContract(state);
+  checkLocalImplementationContract(state, opts.releaseRoot);
   const feature = artifactValue(state, 'feature') ?? state.inputs.workflowInput?.feature;
   return { ...state, projectMemory: readProjectMemory(state.project, feature) };
 }
@@ -578,7 +604,7 @@ export function reviewBrief(opts, nodeId, { observations = false } = {}) {
   const attempt = state.pendingReview?.[nodeId]?.attempt;
   if (state.handoff || !state.active.includes(nodeId) || !attempt)
     fail('Select an active node with a pending review');
-  checkLocalImplementationContract(state);
+  checkLocalImplementationContract(state, opts.releaseRoot);
   const node = graph.nodes.find(node => node.id === nodeId);
   const { candidateRefs } = reviewPacket(state, nodeId, attempt);
   const measurements = [];
@@ -652,7 +678,7 @@ export function hook(opts, { brief = false, target } = {}) {
         : 'inspect';
   let baselineError;
   if (action === 'inspect') {
-    try { checkLocalImplementationContract(s); }
+    try { checkLocalImplementationContract(s, opts.releaseRoot); }
     catch (error) { if (!brief) throw error; baselineError = error.message; }
   }
   const routes = action === 'inspect' ? s.instructions.map(node => {
@@ -1062,6 +1088,40 @@ function verifyStartAttestation(options) {
     return null;
   }
 }
+function scopedClaims(inputs) {
+  return { currentContracts: true, initialBaselineReviewed: true,
+    reviewedScope: inputs.initial_contract_baseline, contractId: inputs.versioned_requirement?.id };
+}
+
+function checkPrApproval(inputs, attestation, attestor) {
+  const claims = attestation?.claims;
+  const review = claims?.approvedPullRequest;
+  if (!attestor?.roles?.includes('evidence-attestor') || claims.currentContracts !== true ||
+      claims.initialBaselineReviewed !== true || review?.headSha !== inputs.initial_contract_baseline.commit ||
+      typeof review.repository !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(review.repository) ||
+      !Number.isSafeInteger(review.pullNumber) || review.pullNumber < 1 ||
+      !Number.isSafeInteger(review.reviewId) || review.reviewId < 1)
+    fail('Scoped contracts require a signed attestation of the approved PR and exact reviewed head');
+}
+
+function verifyScopedApproval(state, releaseRoot) {
+  const attestation = state.startAttestation;
+  const options = { ...state, releaseRoot, attestation };
+  if (state.approvalMode === 'harness' && state.mode === 'manual') {
+    if (!isHarnessAttestation(attestation) || !isDeepStrictEqual(attestation.claims, scopedClaims(state.inputs)))
+      fail('Missing scoped contract owner approval');
+    const message = harnessAttestationMessage(startSigningMessage(options));
+    const receipt = confirmation(state, message, { recorded: true });
+    if (receipt.digest !== attestation.confirmation || !receipt.accepted())
+      fail('Missing scoped contract owner confirmation receipt');
+    return;
+  }
+  const attestor = verifyStartAttestation(options);
+  if (!attestor)
+    fail('Cannot verify the scoped start signature. Set POLYFORGE_AUTHORITY to the project trust file that includes the original attestor public key.');
+  checkPrApproval(state.inputs, attestation, attestor);
+}
+
 function decisionSubjects(state) {
   return Object.fromEntries(
     Object.entries(state.artifacts).map(([kind, artifact]) => [kind, {

@@ -1,0 +1,32 @@
+name: Check project contract baseline
+on:
+  workflow_call:
+    inputs:
+      root:
+        type: string
+        default: knowledge/contracts
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: validator
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify all active contracts at the checked-out commit
+        env:
+          CONTRACT_ROOT: ${{ inputs.root }}
+        run: |
+          node validator/runtime/cli.mjs import-baseline --project candidate \
+            --commit "$(git -C candidate rev-parse HEAD)" --root "$CONTRACT_ROOT"

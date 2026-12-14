@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { selfReviewRounds, supervisorEvidence } from './review-evidence-fixture.mjs';
+import { readPendingConfirmation, recordConfirmation } from '../install/harness-hook.mjs';
 
 const cli = fileURLToPath(new URL('../runtime/cli.mjs', import.meta.url));
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -62,6 +63,78 @@ function reviewedBaselineFixture(t) {
   const approved = commit('Record owner-reviewed contracts');
   return { project, git, write, commit, approved, root, contracts, spec, prd, docs, baseline };
 }
+
+test('generated locks need a separate approval for the pinned scope before design or implementation', t => {
+  const { project, git, write, commit, root, contracts, baseline } = reviewedBaselineFixture(t);
+  const env = { ...process.env };
+  for (const key of ['POLYFORGE_AUTHORITY', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_TASK_ID']) delete env[key];
+  const invoke = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: project, env, encoding: 'utf8', windowsHide: true });
+  const run = (...args) => {
+    const result = invoke(...args);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const entries = contracts.map(entry => ({ ...entry, backlogItemRef: 'owner:' + entry.contractId, dependencies: [], shared: [] }));
+  entries[0].dependencies.push(entries[1].contractId);
+  const { files, ...manifest } = baseline;
+  write(root + '/initial-baseline.json', json({ ...manifest, version: 2, contracts: entries, sources: [] }));
+  const draft = commit('Declare the selected dependency');
+  const lockPaths = entries.map(entry => root + '/' + entry.folder + '/contract.lock.json');
+  write(lockPaths[1], 'local edit');
+  assert.match(invoke('generate-locks', '--commit', draft).stderr, /pending changes/);
+  assert.ok(JSON.parse(readFileSync(join(project, lockPaths[0]))).approvalManifest);
+  git('restore', '--', lockPaths[1]);
+  assert.deepEqual(run('generate-locks', '--commit', draft).changed, lockPaths);
+  assert.deepEqual(run('generate-locks', '--commit', draft).changed, []);
+  const head = commit('Commit generated locks');
+  assert.deepEqual(run('generate-locks', '--commit', head).changed, []);
+  assert.equal(run('import-baseline', '--commit', head).contract_pins.length, 2);
+  for (const graph of ['technical-design', 'implementation']) {
+    const input = run('import-baseline', '--commit', head, '--contract', entries[0].contractId,
+      ...(graph === 'implementation' ? ['--for', graph] : []));
+    const file = join(project, '.git', graph + '.json');
+    const args = ['--stack', 'adlc', '--graph', graph, '--inputs', file, '--mode', 'manual', '--run', graph];
+    if (graph === 'technical-design') {
+      const { initial_contract_baseline, ...pinsOnly } = input;
+      writeFileSync(file, json(pinsOnly));
+      assert.match(invoke('start', ...args).stderr, /requires scoped inputs from import-baseline/);
+    }
+    writeFileSync(file, json(input));
+    const proposal = run('start', ...args);
+    assert.equal(proposal.status, 'awaiting-confirmation');
+    assert.deepEqual(proposal.proposal.claims.reviewedScope, input.initial_contract_baseline);
+    assert.equal(existsSync(join(project, '.polyforge/local/runs', graph + '.json')), false);
+    const pending = readPendingConfirmation(project, proposal.confirm.split(' ').at(-1));
+    recordConfirmation(pending, 'confirm');
+    const started = run('start', ...args);
+    assert.equal(started.initialContractBaseline.commit, head);
+    assert.deepEqual(run('recover', '--run', graph).active, started.active);
+    rmSync(join(project, '.polyforge/local/confirmations/receipts', pending.digest));
+    assert.match(invoke('next', '--run', graph).stderr, /owner confirmation receipt/);
+  }
+
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const key = join(project, '.git', 'observer.pem');
+  writeFileSync(key, privateKey.export({ format: 'pem', type: 'pkcs8' }));
+  env.POLYFORGE_AUTHORITY = join(project, '.git', 'operator.json');
+  writeFileSync(env.POLYFORGE_AUTHORITY, json({ project, starter: { id: 'operator', roles: ['human-owner'], modes: ['assisted'] },
+    keys: [{ id: 'observer', kind: 'attestor', roles: ['evidence-attestor'], publicKey: publicKey.export({ format: 'pem', type: 'spki' }) }] }));
+  const args = ['--stack', 'adlc', '--graph', 'implementation', '--version', '0.1.14', '--inputs',
+    join(project, '.git', 'implementation.json'), '--run', 'signed-scope', '--mode', 'assisted'];
+  const data = join(project, '.git', 'claims.json');
+  const proof = join(project, '.git', 'proof.json');
+  for (const headSha of [draft, head]) {
+    writeFileSync(data, json({ currentContracts: true, initialBaselineReviewed: true,
+      approvedPullRequest: { repository: 'example/project', pullNumber: 4, reviewId: 15, headSha } }));
+    writeFileSync(proof, json(run('sign-start', ...args, '--data', data, '--key', key, '--key-id', 'observer')));
+    const result = invoke('start', ...args, '--attestation', proof);
+    if (headSha === draft) assert.match(result.stderr, /approved PR/);
+    else assert.equal(result.status, 0, result.stderr);
+  }
+  assert.equal(run('recover', '--run', 'signed-scope').initialContractBaseline.commit, head);
+  delete env.POLYFORGE_AUTHORITY;
+  assert.match(invoke('recover', '--run', 'signed-scope').stderr, /POLYFORGE_AUTHORITY.*original attestor public key/);
+});
 
 test('imports every reviewed product contract from the exact committed baseline', t => {
   const { project, git, write, commit, approved, root, contracts, spec, prd, docs, baseline } = reviewedBaselineFixture(t);

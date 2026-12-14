@@ -1,0 +1,71 @@
+﻿import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { generateScopedContractLocks, importInitialContractBaseline, verifyScopedProductBaseline, verifyInitialImplementationBaseline } from '../runtime/initial-contract-baseline.mjs';
+
+for (const format of ['sha1', 'sha256']) test(`scoped baseline isolates contracts and validates dependencies (${format})`, t => {
+  const project = realpathSync.native(mkdtempSync(join(tmpdir(), 'scoped-baseline-')));
+  t.after(() => rmSync(project, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: project, encoding: 'utf8' }).trim();
+  const write = (path, text) => { const file = join(project, path); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text); };
+  const commit = () => { git('add', '.'); git('-c', 'user.name=Owner', '-c', 'user.email=owner@example.test', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture'); return git('rev-parse', 'HEAD'); };
+  git('init', '--quiet', '--object-format=' + format);
+  git('config', 'core.autocrlf', 'false');
+  const root = 'knowledge/contracts', ids = ['PRC-000000000001', 'PRC-000000000002', 'PRC-000000000003'];
+  const entries = ids.map((contractId, i) => ({ contractId, folder: `2026/12/26120811_feat-item${i}_${contractId}`, status: 'active', backlogItemRef: 'owner', dependencies: i === 0 ? [ids[1]] : [], shared: i === 0 ? ['knowledge/shared.md'] : [] }));
+  const manifest = { kind: 'initial-project-baseline', version: 2, id: 'baseline', revisionId: '1', review: 'record', sources: [], contracts: entries };
+  write(root + '/INDEX.json', JSON.stringify(entries));
+  write(root + '/initial-baseline.json', JSON.stringify(manifest));
+  write('knowledge/shared.md', 'shared');
+  write(root + '/' + entries[0].folder + '/product/ui/design/screen.png',
+    Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'));
+  for (const entry of entries) {
+    write(root + '/' + entry.folder + '/product/prd.md', 'product');
+    write(root + '/' + entry.folder + '/technical/spec.md', 'technical');
+  }
+  const draft = commit();
+  const generated = generateScopedContractLocks({ project, commit: draft });
+  assert.equal(generated.locks.length, 3);
+  for (const lock of generated.locks) write(lock.path, lock.content);
+  const approved = commit();
+  const product = importInitialContractBaseline({ project, commit: approved, contractId: ids[0] });
+  assert.deepEqual(product.initial_contract_baseline.contractIds, [ids[1], ids[0]]);
+  verifyScopedProductBaseline(project, product);
+  const implementation = importInitialContractBaseline({ project, commit: approved, contractId: ids[0], target: 'implementation' });
+  verifyInitialImplementationBaseline(project, implementation);
+  write('knowledge/shared.md', 'staged shared change');
+  git('add', 'knowledge/shared.md');
+  assert.throws(() => verifyScopedProductBaseline(project, product), /drift/);
+  git('restore', '--staged', '--worktree', 'knowledge/shared.md');
+  verifyScopedProductBaseline(project, product);
+
+  entries[1].dependencies = [ids[0]];
+  write(root + '/initial-baseline.json', JSON.stringify(manifest));
+  let changed = commit();
+  assert.throws(() => generateScopedContractLocks({ project, commit: changed, contractId: ids[0] }), /Cyclic/);
+  entries[1].dependencies = ['PRC-999999999999'];
+  write(root + '/initial-baseline.json', JSON.stringify(manifest));
+  changed = commit();
+  assert.throws(() => generateScopedContractLocks({ project, commit: changed, contractId: ids[0] }), /Missing or inactive/);
+  entries[1].dependencies = [];
+  manifest.contracts = entries.slice(0, 2);
+  write(root + '/initial-baseline.json', JSON.stringify(manifest));
+  changed = commit();
+  assert.throws(() => importInitialContractBaseline({ project, commit: changed }), /omitted/);
+  manifest.contracts = entries.map(entry => Object.fromEntries(Object.entries(entry).reverse()));
+  write(root + '/initial-baseline.json', JSON.stringify(manifest));
+  commit();
+  verifyScopedProductBaseline(project, product);
+  write(root + '/' + entries[2].folder + '/product/prd.md', 'changed unrelated');
+  manifest.revisionId = '2';
+  write(root + '/initial-baseline.json', JSON.stringify(manifest));
+  commit();
+  verifyScopedProductBaseline(project, product);
+  assert.throws(() => importInitialContractBaseline({ project, commit: git('rev-parse', 'HEAD') }), /lock differs/);
+  write(root + '/' + entries[1].folder + '/product/prd.md', 'changed dependency');
+  assert.throws(() => verifyScopedProductBaseline(project, product), /drift/);
+  assert.throws(() => generateScopedContractLocks({ project, commit: approved.slice(0, 12) }), /exact commit/);
+});

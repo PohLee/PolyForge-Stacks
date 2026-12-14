@@ -87,7 +87,9 @@ function bindContract(git, tree, revision, baseline, contractId) {
   const lockPath = folder + 'contract.lock.json';
   const files = [...tree.keys()].filter(path => path.startsWith(folder));
   const contractBlobs = readBlobs(tree, files, git);
-  const lock = validateContractLock(parse(lockPath, contractBlobs));
+  const candidateLock = parse(lockPath, contractBlobs);
+  if (candidateLock?.version === 2) throw new Error('Scoped baselines do not support signed local revisions. Use a scoped amendment.');
+  const lock = validateContractLock(candidateLock);
   const originalLock = validateContractLock(parse(lockPath, baseline.blobs));
   const record = revision.record;
   if (lock.contractId !== contractId || lock.epic !== originalLock.epic ||
@@ -125,6 +127,7 @@ function inspectRevision({ project, commit, root = 'knowledge/contracts', contra
   const tree = readTree(git, commit);
   const candidate = readRevision(git, tree, paths, contractId);
   const base = readBaseline({ project, commit: candidate.record.baselineCommit, root });
+  if (base.version === 2) throw new Error('Scoped baselines do not support signed local revisions. Use a scoped amendment.');
   const authority = revisionAuthority(project);
   let revision = bindContract(git, tree, candidate, base, contractId);
   const result = { project, git, tree, root, commit, contractId, base, authority, ...revision };
