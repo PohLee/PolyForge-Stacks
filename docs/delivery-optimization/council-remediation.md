@@ -262,6 +262,22 @@ default, separately from strict native snapshot validation. The Stacks Core CI
 fixture is refreshed and labeled as compatibility evidence; Graph CI and the
 clean local paired build establish the exact host/source pairing.
 
+## Ninth review and follow-up
+
+R9 reviewed Stacks `9fe7eb0` and Graph `18510bc`. Sonnet approved the scoped
+component (9/10), Haiku approved it (8/10), and Astra requested narrow changes
+(8.5/10). Sparse snapshot and destination-version counterexamples were closed.
+Two consistency cases remained: a late settlement could commit before a later
+main verifier threw, and explicit source execution-version contradictions did
+not invalidate an otherwise signed pass.
+
+R10 verifies the complete reconciliation proof set before one journal
+compare-and-set, and rejects explicit source execution-version contradictions.
+Historical records without the separate execution field retain their documented
+signed-record fallback; authenticated failure evidence keeps precedence. The
+regressions failed before these repairs and pass afterward. No host capability,
+budget, review gate or certification requirement is relaxed.
+
 ## Earlier validation evidence
 
 The host-foundation candidate passed 624 Stacks tests with one optional skip,

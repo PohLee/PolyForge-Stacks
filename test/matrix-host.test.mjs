@@ -360,3 +360,34 @@ test('R9: throwing reconciliation verification preserves the journal and project
  assert.deepEqual(await f.host.resume({operationId:'op',reconcile:true}),{status:'in_progress',reasonCode:'reconciliation_unverified'});
  assert.deepEqual(f.journal.read(),before);assert.deepEqual(f.host.status({operationId:'op'}),status);
 });
+
+test('R10: combined late and main reconciliation commits only after every proof validates',async t=>{
+ const f=fixture(t);let grant,entered;const gate=new Promise(r=>grant=r),begun=new Promise(r=>entered=r);let reserves=0;
+ f.reservationService.reserve=async c=>{if(++reserves===1){entered();await gate;}return {id:'r-'+c.attemptId}};
+ f.adapters.host.capture=async()=>{throw Error('lost')};
+ f.reservationService.reconcile=async c=>({disposition:'stopped',executionStopped:true,reservationReleased:true,context:c});
+ f.reservationService.verifyReconciliation=(p,c)=>canonical(p.context)===canonical(c);
+ const first=f.host.run({operationId:'op'});await begun;await f.host.resume({operationId:'op',reconcile:true});
+ f.reservationService.verifyRelease=()=>false;grant();await first;
+ const before=f.journal.read(),projection=f.host.status({operationId:'op'}),late=before.late[0];
+ assert.equal(late.releaseVerified,false);
+ f.reservationService.verifyReconciliation=(p,c)=>{if(c.reservationId===late.reservationId)return canonical(p.context)===canonical(c);throw Error('main verifier failed')};
+ assert.equal((await f.host.resume({operationId:'op',reconcile:true})).reasonCode,'reconciliation_unverified');
+ assert.deepEqual(f.journal.read(),before);assert.deepEqual(f.host.status({operationId:'op'}),projection);
+ f.reservationService.verifyReconciliation=(p,c)=>{assert.equal(f.journal.read().revision,before.revision);return canonical(p.context)===canonical(c)};
+ f.reservationService.verifyRelease=()=>true;f.adapters.host.capture=async({binding})=>f.result(binding);
+ assert.equal((await f.host.resume({operationId:'op',reconcile:true})).verdict,'captured');
+ assert.equal(f.journal.read().late[0].releaseVerified,true);
+});
+
+test('R10: source execution contradictions cannot supply passes but preserve historical failures',async t=>{
+ const f=fixture(t);let captures=0;f.adapters.host.capture=async({binding})=>{const value=f.result(binding);if(++captures===1)value.facts.measurementReliable=false;return value};
+ await f.host.run({operationId:'destination'});await f.host.run({operationId:'source'});
+ assert.equal(f.host.status({operationId:'destination'}).verdict,'captured');
+ f.journal.transact(s=>{s.attempts[1].executingProviderVersion='v2'});
+ assert.equal(f.host.status({operationId:'source'}).verdict,'unverified');assert.equal(f.host.status({operationId:'destination'}).verdict,'unverified');
+ f.journal.transact(s=>{delete s.attempts[1].executingProviderVersion});
+ assert.equal(f.host.status({operationId:'source'}).verdict,'captured');assert.equal(f.host.status({operationId:'destination'}).verdict,'captured');
+ f.journal.transact(s=>{const a=s.attempts[1];a.executingProviderVersion='v2';a.record.checkResults[0].result='fail';a.signature=f.signingService.sign(Buffer.from(`polyforge.matrix-row/1\n${canonical(a.record)}`));});
+ assert.equal(f.host.status({operationId:'destination'}).verdict,'fail');
+});

@@ -112,6 +112,22 @@ versions prevents cross-job reuse; a fresh verified pass in the destination job
 can still establish its own row result. Reconciliation verifier exceptions keep
 the journal unchanged and report verification as unavailable or unverified.
 
+Cross-job reuse requires at least one started destination-row attempt; zero
+attempts provide no execution scope. Older authenticated journals lacking the
+separate execution-version field may use their recorded version and matching
+echo. An explicitly present conflicting execution version invalidates a pass,
+including its use as source evidence. Authentic failures remain blocking.
+The separate execution metadata is protected by journal integrity and custody,
+not independently authenticated by the row signature; production custody remains
+an enabling prerequisite.
+
+One resume call gathers and verifies every applicable late-reservation and main
+attempt proof before any journal mutation. A single transaction revalidates the
+affected job, attempts and unresolved late entries, then applies all settlements.
+Any failed proof or stale snapshot leaves that call's journal effects unapplied.
+This atomicity describes the local journal, not a transaction across the broker's
+independent reconciliation service.
+
 The executable journal pins maxAttemptsPerRow (default 3) per job. Every row
 reservation attempt consumes this allowance. New authorized jobs also consume
 the independent matrixRuns and per-build job budgets; same-job resume does not.

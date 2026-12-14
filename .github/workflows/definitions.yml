@@ -22,7 +22,7 @@ jobs:
         with:
           repository: PohLee/Paperclip-PolyForge-Graph
           # Immutable Core compatibility fixture; Graph CI validates the new paired heads.
-          ref: bf0d79c5fe9673ac1892c115d1ad0e222b182ca6
+          ref: 18510bc93263ee7c8f72e486ff8f6d632c82a3c0
           path: Paperclip-PolyForge-Graph
           persist-credentials: false
       - uses: actions/setup-node@v4
