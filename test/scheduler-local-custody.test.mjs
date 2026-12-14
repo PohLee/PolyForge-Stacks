@@ -44,3 +44,27 @@ test('detects edited, truncated or appended-out-of-band records', () => {
 test('rejects relative directories', () => {
   assert.throws(() => createLocalCustody({ dir: 'relative', id: 'x' }), /scheduler_custody_unavailable/);
 });
+
+test('emptying the log while the head remains is detected, not reset to genesis', () => {
+  const { dir, custody } = make();
+  custody.compareAndCommit(0, next(custody.read().document));
+  writeFileSync(path.join(dir, 'ledger.jsonl'), '');
+  assert.throws(() => createLocalCustody({ dir, id: 'local' }), /scheduler_anchor_invalid/);
+  assert.throws(() => custody.read(), /scheduler_anchor_invalid/);
+});
+
+test('a crash between the log append and the head write is recovered on the next commit', () => {
+  const { dir, custody } = make();
+  custody.compareAndCommit(0, next(custody.read().document, { intents: [{ a: 1 }] }));
+  const head = path.join(dir, 'head.json'), log = path.join(dir, 'ledger.jsonl');
+  const lastHead = readFileSync(head, 'utf8');
+  custody.compareAndCommit(1, next(custody.read().document, { intents: [{ a: 2 }] }));
+  writeFileSync(head, lastHead); // simulate crash before the head moved to record 3
+  const reopened = createLocalCustody({ dir, id: 'local' });
+  assert.equal(reopened.read().document.revision, 2, 'the appended record is the committed state');
+  assert.equal(reopened.compareAndCommit(2, next(reopened.read().document)), true);
+  assert.equal(JSON.parse(readFileSync(head, 'utf8')).seq, 4);
+  // A head two records behind, or ahead of the log, is not recoverable.
+  writeFileSync(head, JSON.stringify({ seq: 1, hash: JSON.parse(readFileSync(log, 'utf8').split('\n')[0]).hash }));
+  assert.throws(() => reopened.read(), /scheduler_anchor_invalid/);
+});

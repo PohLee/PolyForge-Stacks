@@ -107,7 +107,7 @@ function build({ project, custody, inventory, releaseRoot, owner, observer, self
     if (!entry) fail('entry_unavailable');
     const caller = { actor: entry.actor, executionId: data.executionId, session: data.session, model: entry.model, vendor: entry.vendor };
     const payload = data.payload ?? {};
-    const nonce = nonceFor([action, runId, entry.entryId, payload]);
+    const nonce = nonceFor([action, runId, entry.entryId, payload, data.executionId, data.session]);
     // A retry must present the byte-identical envelope so the controller can
     // return the recorded result instead of rejecting a changed revision.
     const prior = custody.read().document.intents.find(i => i.operation?.nonce === nonce);
@@ -120,9 +120,21 @@ function build({ project, custody, inventory, releaseRoot, owner, observer, self
   }
 
   return {
-    custody, inventory,
-    enable: (runId, data = {}) => enableScheduling(ownerOp('enable', runId, data)),
-    plan: (runId, data = {}) => admitScheduling(ownerOp('plan', runId, data)),
+    project, custody, inventory,
+    // Retrying after a lost response must not fail: the operation revision and
+    // nonce change once the ledger advances, so recognize the committed result.
+    enable: (runId, data = {}) => {
+      const op = ownerOp('enable', runId, data), recorded = custody.read().document.enabled;
+      if (recorded && Object.hasOwn(recorded, runId) && recorded[runId].planDigest === op.operation.planDigest)
+        return { status: 'enabled', revision: ledgerRevision(), duplicate: true };
+      return enableScheduling(op);
+    },
+    plan: (runId, data = {}) => {
+      const ids = data.requestIds ?? [], held = custody.read().document.entries.filter(e => e.runId === runId && ids.includes(e.requestId));
+      if (ids.length && held.length === ids.length)
+        return { status: 'planned', revision: ledgerRevision(), duplicate: true, decision: { reservations: held } };
+      return admitScheduling(ownerOp('plan', runId, data));
+    },
     start: (runId, data) => confirmSchedulingStart(entryOp('start', runId, data)),
     exit: (runId, data) => confirmSchedulingExit(entryOp('exit', runId, data)),
     neverStarted: (runId, data) => confirmSchedulingNeverStarted(entryOp('never-started', runId, data)),

@@ -22,6 +22,7 @@ import {
   publishCouncil,
   decide,
   recover,
+  proposeScheduling,
   decisionSigningMessage,
   attestationSigningMessage,
   startChild,
@@ -46,6 +47,7 @@ const usage = `PolyForge portable runtime
   submit|review|decide --run ID --data FILE [--project DIR]
   schedule preview [--run ID] [--policy FILE] [--project DIR]
   schedule request|checkpoint|resume --run ID --data FILE [--project DIR]
+  schedule propose --run ID --data FILE [--project DIR]   (data: policy, pools, projectConfig, deliveryLimits)
   schedule dispatch --run ID --data FILE [--project DIR]   (data: entryId, prompt, opencodeUrl; password in POLYFORGE_OPENCODE_PASSWORD)
   schedule enable|plan|confirm-start|confirm-exit|confirm-never-started|reconcile --run ID --data FILE [--project DIR]
 
@@ -80,6 +82,10 @@ try {
       const action = { enable: 'enable', plan: 'plan', 'confirm-start': 'start', 'confirm-exit': 'exit',
         'confirm-never-started': 'neverStarted', reconcile: 'reconcile' }[scheduleCommand];
       result = host[action](opts.run, data);
+    } else if (scheduleCommand === 'propose') {
+      if (!opts.run || !opts.data || Object.keys(opts).some(option => !['run', 'data', 'project'].includes(option)))
+        throw new Error('schedule propose requires --run and --data; accepts --project');
+      result = proposeScheduling({ project: opts.project, runId: opts.run }, JSON.parse(readFileSync(opts.data, 'utf8')));
     } else if (scheduleCommand === 'dispatch') {
       if (!opts.run || !opts.data || Object.keys(opts).some(option => !['run', 'data', 'project'].includes(option)))
         throw new Error('schedule dispatch requires --run and --data; accepts --project');
@@ -87,7 +93,7 @@ try {
       const host = openLocalHost({ project: opts.project, home: process.env.POLYFORGE_HOME });
       const dispatcher = createOpenCodeDispatcher({ baseUrl: data.opencodeUrl ?? process.env.POLYFORGE_OPENCODE_URL,
         password: process.env.POLYFORGE_OPENCODE_PASSWORD });
-      result = await dispatchAndStart({ host, dispatcher, runId: opts.run, entryId: data.entryId, prompt: data.prompt, metadata: data.metadata });
+      result = await dispatchAndStart({ host, dispatcher, project: host.project, runId: opts.run, entryId: data.entryId, prompt: data.prompt, metadata: data.metadata });
     } else if (['request', 'checkpoint', 'resume'].includes(scheduleCommand)) {
       if (!opts.run || !opts.data || Object.keys(opts).some(option => !['run', 'data', 'project'].includes(option)))
         throw new Error('schedule command requires --run and --data; accepts --project');

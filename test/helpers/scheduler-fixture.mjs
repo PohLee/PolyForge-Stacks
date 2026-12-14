@@ -18,12 +18,12 @@ export function fixture(t) {
   const settings = { policy: { maxAgentsPerProject: 2, maxAgentsPerProvider: 2, costEstimate: { 'other-ready': 1 } }, pools: [{ poolId: 'pool', maxAgents: 2, observations: [{ source: 'provider', unit: 'credits', value: 100, total: 100, observedAt: new Date().toISOString(), ttlMs: 3600000 }] }], projectConfig: {}, deliveryLimits: {} };
   // Use the repository's own built release so the CLI subprocess resolves the same pin.
   const release = fileURLToPath(new URL('../..', import.meta.url)).replace(/[\\/]$/, ''), definition = readFileSync(path.join(release, 'dist', 'portable', 'adlc', 'definition.json'));
-  const state = { schemaVersion: 1, runId: 'run', project, stack: 'adlc', packId: pack.id, packVersion: pack.version, graphId: 'implementation', graphVersion: '0.2.0', definitionDigest: createHash('sha256').update(definition).digest('hex'), releaseId: path.basename(release), approvalMode: 'signed', mode: 'assisted', events: [], active: [], completed: { 'plan-tickets': true }, artifacts: { technical_tickets: { nodeId: 'plan-tickets', value: plan } }, schedulingProposal: settings };
+  const state = { schemaVersion: 1, runId: 'run', project, stack: 'adlc', packId: pack.id, packVersion: pack.version, graphId: 'implementation', graphVersion: '0.2.0', definitionDigest: createHash('sha256').update(definition).digest('hex'), releaseId: path.basename(release), approvalMode: 'signed', mode: 'assisted', events: [], active: [], completed: { 'plan-tickets': true }, artifacts: { technical_tickets: { nodeId: 'plan-tickets', value: plan } } };
   state.checksum = createHash('sha256').update(JSON.stringify(state)).digest('hex');
   const runFile = path.join(project, '.polyforge', 'local', 'runs', 'run.json'); mkdirSync(path.dirname(runFile), { recursive: true }); writeFileSync(runFile, JSON.stringify(state));
   const requests = tickets.map((ticket, i) => ({ requestId: `r${i + 1}`, ticketId: ticket.id, projectId: 'local', deliveryKey: 'run', role: 'development', pool: 'pool' }));
   writeDocument(path.join(schedulingRoot(project), 'deliveries', 'run', 'state.json'), { revision: 1, requests }, 0);
   const models = [{ agentId: 'worker', model: 'model', vendor: 'vendor', seats: ['development'] }];
-  return { project, home, release, models, requests };
+  return { project, home, release, models, requests, proposal: settings };
 }
 
