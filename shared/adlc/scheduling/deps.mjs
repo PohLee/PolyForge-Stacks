@@ -28,7 +28,7 @@ export function writesOverlap(a = [], b = []) { return a.some(x => b.some(y => {
 const reference = value => typeof value === 'string' && value.trim().length > 0;
 export function validWriteBoundaryEvidence(ticket) {
   return !!ticket && typeof ticket === 'object' && !Array.isArray(ticket) &&
-    (ticket.boundaries === undefined || Array.isArray(ticket.boundaries) && ticket.boundaries.every(reference)) &&
+    (ticket.boundaries === undefined || Array.isArray(ticket.boundaries) && Array.from(ticket.boundaries).every(reference)) &&
     (ticket.combinedCheck === undefined || reference(ticket.combinedCheck));
 }
 const hasWriteBoundary = ticket => validWriteBoundaryEvidence(ticket) && Array.isArray(ticket.boundaries) && ticket.boundaries.length > 0 && reference(ticket.combinedCheck);

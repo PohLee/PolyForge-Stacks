@@ -220,6 +220,31 @@ These changes do not supply the missing broker, production custody or live-host
 evidence. Scratch patches outside the repair repositories are not delivery
 inputs and must never be staged with these repairs.
 
+## Seventh review and follow-up
+
+R7 reviewed Stacks `6d8f4a5` and Graph `086c872`. Astra requested changes
+(7/10), Sonnet approved the partial delta (8/10), and Haiku requested narrow
+changes (7/10). The earlier R6 counterexamples passed, but additional adversarial
+probes found a null-attempt reconciliation race, passing evidence reused across
+different matrix scopes, missing recovery for failed late releases, an unused
+unverified grant that was not released, and sparse boundary arrays bypassing
+overlap checks. These remain correctness repairs within the gated components,
+not substitutes for production host acceptance.
+
+The follow-up tests every native array index, including holes. PostgreSQL tests
+assert the native evidence refusal code, distinguishing host validation from
+later kernel conflict checks. Capture version documentation refers to the
+self-consistent signed executing-attempt echo, not a later live provider version.
+The installed SDK's numeric RPC errors do not establish SQLSTATE preservation;
+actual cross-RPC retry remains unproven and is recorded in the host gap document.
+
+The R8 matrix repairs compare the reconciliation snapshot inside the commit,
+restrict passing reuse to its approved scope, settle exact late reservations
+even for completed jobs, and verify release of invalid grants before clearing
+their leases. Focused signed-journal tests cover stale proofs, contradictory
+reservation identities and positive recovery. They establish protocol behavior
+only, not production custody, browser capture or independent certification.
+
 ## Earlier validation evidence
 
 The host-foundation candidate passed 624 Stacks tests with one optional skip,

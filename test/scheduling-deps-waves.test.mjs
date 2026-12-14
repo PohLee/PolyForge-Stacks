@@ -27,7 +27,7 @@ test('write-conflict exceptions require typed boundary refs and a named combined
   const base = { id:'a', deliverable:'feature', owner:'dev', verification:'test', blockers:[], writes:['src/shared'], boundaries:['approved-ref'], combinedCheck:'joint-check' };
   const other = { ...base, id:'b' };
   assert.deepEqual(readySet({ tickets:[base] }, { activeTickets:[other] }).ready, ['a']);
-  for (const boundaries of [{length:1}, 'approved-ref', [null], [''], [], null]) {
+  for (const boundaries of [{length:1}, 'approved-ref', [null], [''], [], null, new Array(1), [, 'approved-ref']]) {
     assert.equal(readySet({ tickets:[base] }, { activeTickets:[{...other,boundaries}] }).ready.length, 0);
     assert.equal(readySet({ tickets:[{...base,boundaries}] }, { activeTickets:[other] }).ready.length, 0);
   }

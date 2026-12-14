@@ -52,14 +52,21 @@ queue or backfill from later heartbeat snapshots: those snapshots cannot prove
 the checkout and context at the missing start. Operational recovery of an event
 lost after retry exhaustion remains an integration requirement.
 The same bounded retry applies when the issue lookup or checkout-owner API
-throws those transaction errors. Genuine checkout mismatches remain unproved.
+exposes those transaction errors as top-level SQLSTATE codes. The installed
+SDK represents cross-RPC failures with numeric JSON-RPC error codes; preservation
+of the original SQLSTATE through that boundary is not established. Injected-error
+tests prove the callback policy, not production RPC retry. Wrapped or unclassified
+failures warn and remain unproved. Do not infer SQLSTATE from message text.
+Genuine checkout mismatches remain unproved. Retries have no backoff or durable
+queue; production contention handling remains an integration requirement.
 
 Native active-ticket snapshots must explicitly include a writes array for each
 ticket; read-only work declares an empty array rather than omitting the field.
 Optional boundary evidence must be an array of nonempty reference strings, with
 a nonempty string combinedCheck for the overlap exception. The shared kernel
 validates both the planned and active sides; a truthy length property is not
-boundary proof.
+boundary proof. Sparse arrays are invalid even when native JavaScript producers
+provide them without JSON serialization: every index must contain a reference.
 
 Only approved inseparableGroups and explicit coupled requests require atomic
 admission. Wave and candidate collections also drive review-strength comparison;

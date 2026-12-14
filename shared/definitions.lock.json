@@ -16,7 +16,7 @@
     "harness-context.mjs": "37686785bde4be7a4ba08cbfc33709454d9edd9fdf8e63f796ad1df592b399e4",
     "initial-contract-baseline.mjs": "4836b8216af5e3a291c0fa922c69c071e4529fdf9898c08341a27d374e71c4e9",
     "local-contract-revision.mjs": "7758ace02535360e0752a881d06882e6abf4a0d11d34973dba5b4850ad897162",
-    "matrix-host.mjs": "90fec833d183ccf013c6406ba41cd022e003469100b01a0a78ccd6dcb8c7c287",
+    "matrix-host.mjs": "b4c117c2ff3c7ec72d3c44f0046b77773db282b34c86636dfc38c2a35ea4be53",
     "project-memory.mjs": "dcee7dd6fc27615ebeaf1ebc3ce8e56df5efd61b515c771a2db30d8991a1eafa",
     "project-path.mjs": "9cec07c4bf7840c275f57963e8c6146ffdad540676157420c3789fd31cd0e64c",
     "review-evidence.mjs": "5295bfac313b2aa009e9738f08df239e8304cb4314cb3d912ebd69a775c2d92e",
@@ -34,8 +34,8 @@
     "adlc": {
       "pack": "adlc",
       "version": "1.1.0",
-      "release": "sha256:7c3befa57e0c22ccd90131638a356810f24b924f4cf75afa406af09414b76ef5",
-      "policy": "67e901715c0377a36dd5e5bb1a3ea15a7c59c61663b6f309161c50c1cd0a9461",
+      "release": "sha256:09c4980a2306626300315445acc4e2720895dd502e2bbba006f19ba6aec506eb",
+      "policy": "f6ad039160f7763aad5c58dcd709f5080b61c6ffa145660d8481dced7cb499bc",
       "documents": {
         "operatingPolicies": "98065805840c09e78a393aa0c0dce457274b2c8c3997969dc1c0b4e9c5538f98",
         "evidenceContracts": "e26c7fc226e24b8b09e431ba5b1286a8aed22627a520e0ee66419786ee7dca91"
@@ -186,7 +186,7 @@
         "implementation-continue@0.1.0": "5a333160ecf3939a36031c856c89cb3ffb02010b099020fc66ac277dfb471114"
       },
       "portable": {
-        "definition.json": "9970ea092b0e53d3cd26106f45b5dc971846274441a32aff54eb9f8fe82666cf",
+        "definition.json": "a86a581f378879c61356335d95425db66d4ba217926e2159f60c8efb45fa9b82",
         "workflows/request-triage@0.2.2.md": "d3a1a56f74d42139660a81d9b6ff3b3b93c5fdd7ed47da30044cbc0855c91344",
         "workflows/product-discovery@0.2.3.md": "c8562fd43d728b587fed5db08657b1a813eca5f96619b7af8a2b197d6fa09dc2",
         "workflows/implementation@0.1.7.md": "7820f65a044f33deb3eaf63a8cb372e7615bbec5856a407913489f3ce2b29f80",
@@ -333,7 +333,7 @@
         "roles/security-engineer/decision_model.md": "1cd460e4b3f8b25efd7e4c730254a99f971a50478e9b3ed475b6eecff347b2a7",
         "policies/operatingPolicies.md": "58f8de00c9ad747475cc402376b5f00ee0a62739ee06abfe77ff929e4cc81373",
         "policies/evidenceContracts.md": "e26c7fc226e24b8b09e431ba5b1286a8aed22627a520e0ee66419786ee7dca91",
-        "policy.md": "d94911990c65b81d0c480ef4b310edddb4ccc303d3fb8f740a6229b2f5ddafa1",
+        "policy.md": "d8c3dd8bc3fb62cf4217bf332aa91630affe0d82ccb545de90537501b3d20ce7",
         "tools/admission.mjs": "276c1282e6b57815f5123123f4a2c1909e255a829d195f4bdb63e8581a8bff2a",
         "tools/review-diversity.mjs": "471082347e9b6df7aa190e749601dacb02d66be568b6378fa746c6ebbf4fb3c5",
         "templates/contracts/2026/11/26112607_feat-orders_PRC-687256771405/contract.lock.json": "a9f9d6cb1041e0e2386923a83ec226d6b1df5f17824183704b504b7d54b805c3",

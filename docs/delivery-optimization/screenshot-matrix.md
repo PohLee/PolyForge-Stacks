@@ -86,8 +86,23 @@ when its job lease is null. Reconcile the exact old attempt before retrying.
 The local journal also holds reserving, capturing and settling jobs. Recheck
 those holds atomically after asynchronous reservation calls before invoking
 capture; independently verify release of any unused grant. A retained pass needs
-current version echo and sequence proof when read, rather than only at creation.
+self-consistent signed execution-version echo and sequence proof when read,
+rather than only at creation. This does not require matching a later live probe.
 Late unsigned failure payloads remain public unverified diagnostics.
+
+Reconciliation applies only if the observed lease and attempt snapshot still
+match inside the journal transaction. A proof requested before an attempt
+existed cannot clear a lease after that attempt appears. Reconcile unresolved
+late reservations by their original job, lease, attempt and reservation IDs,
+including after the job completed. Retain their settlement proofs and reject
+stale or contradictory proofs. A granted but unverified reservation is never
+used for capture: attempt verified release first, retaining an unsettled hold
+when release cannot be proved.
+
+Passing evidence reuse also requires the same approved plan, matrix, subject,
+comparison context and capture-provider scope. A shared build and row ID alone
+do not establish equivalent viewport or environment. Same-build authenticated
+failures remain conservative blockers across plan revisions.
 
 The executable journal pins maxAttemptsPerRow (default 3) per job. Every row
 reservation attempt consumes this allowance. New authorized jobs also consume

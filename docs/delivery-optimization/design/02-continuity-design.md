@@ -772,12 +772,21 @@ Release a now-unused reservation only with verified release evidence; otherwise
 keep it unsettled. Cross-journal and cross-project resource exclusion remains
 the broker's responsibility.
 
-Consuming retained passing captures requires current signed version/echo and
-sequence evidence. A historical signature alone cannot supply missing version
-proof. Preserve old signed failures and all diagnostics, including late unsigned
+Consuming retained passing captures requires a self-consistent signed execution
+version/echo and sequence evidence. This is the executing attempt's version,
+not the version returned by a later live probe. A historical signature alone
+cannot supply missing version proof. Preserve old signed failures and all diagnostics, including late unsigned
 payloads. Independent reconciliation changes execution settlement only; a late
 capture, if separately authenticated, is a new historical evidence event rather
 than a verdict inferred from that reconciliation.
+
+Passing reuse is limited to matching approved plan, matrix, subject, comparison
+context and provider scope; build and row identity alone are insufficient.
+Cross-plan same-build failures retain precedence. Reconciliation uses a journal
+compare-and-set over the observed attempt and lease, including the absence of
+an attempt for a pre-reservation proof. Late reservations have an exact-ID
+settlement path independent of the current job outcome. Unverified grants are
+released without capture, and only verified release clears their holds.
 
 **Independent verification** `verifyMatrixBundle(bundle, trust, expected)`; both hosts run it independently and parity compares the reports. Checks in order: (1) schema and canonical encoding; (2) signer trust, authority and validity window **against configured trust anchors** (`trust = {anchors:[{keyId, spki, role, validFrom, validTo, revoked}]}`); a public key inside the bundle is informational only; (3) signature validity; (4) file digests (PNG, geometry, events, logs); (5) subject, build digest, matrix digest and plan digest equal `expected`; (6) expected set complete and no duplicate selected rows; (7) every attempt present and every retry linked and authorized; (8) results recomputed from facts and equal to the signed ones; (9) selection recomputed and equal; (10) reconciliation against authoritative jobs. Output `VerificationReport{status:'verified'|'incomplete'|'rejected', perRow[], quarantined[{ref, reasonCode, explain}], diagnostics[]}`; quarantine codes: `wrong_version`, `replayed_old_version`, `duplicate_selected_row`, `missing_file`, `substitution`, `invalid_signature`, `unknown_signer`, `log_edited`, `attempt_omitted`, `row_omitted`, `partial_set_for_all`, `author_signed_independent`. Without trusted signing, diagnostics remain available but required verification is `incomplete` (R19). A successful subset **never** stands for all rows (R18).
 

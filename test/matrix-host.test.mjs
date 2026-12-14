@@ -124,7 +124,7 @@ test('fixture protocol: missing signing, resource proof, or changed basis fail c
  f.reservationService.verifyReservation=()=>false;
  const denied=await f.host.run({operationId:'denied'});assert.equal(denied.status,'interrupted');assert.equal(f.counts.capture,0);
  f.reservationService.verifyReservation=()=>true;f.comparison.candidate='different';
- assert.equal((await f.host.resume({operationId:'denied'})).status,'in_progress');
+ assert.equal((await f.host.resume({operationId:'denied'})).reasonCode,'matrix_basis_stale');
  f.reservationService.reconcile=async()=>({disposition:'stopped',executionStopped:true,reservationReleased:true,receipt:'fixture'});f.reservationService.verifyReconciliation=proof=>proof.receipt==='fixture';
  const resumed=await f.host.resume({operationId:'denied',reconcile:true});assert.equal(resumed.status,'interrupted');assert.equal(f.counts.capture,0);
 });
@@ -288,4 +288,38 @@ test('R6: journal save failure leaves live lease blocking other jobs',async t=>{
  const host=createMatrixHost({...f.config,journal});await assert.rejects(host.run({operationId:'a'}),/disk failure/);assert.equal(f.journal.read().attempts[0].state,'capturing');assert.equal((await host.run({operationId:'b'})).reasonCode,'resource_unsettled');assert.equal(f.counts.capture,1);
  failSave=false;f.reservationService.reconcile=async c=>({disposition:'stopped',executionStopped:true,reservationReleased:true,context:c});f.reservationService.verifyReconciliation=(p,c)=>canonical(p.context)===canonical(c);
  assert.equal((await host.resume({operationId:'a',reconcile:true})).verdict,'captured');assert.equal((await host.run({operationId:'b'})).verdict,'captured');
+});
+
+test('R8: reconciliation cannot clear a lease after an attempt appears',async t=>{
+ const f=fixture(t);let enter,go,proofReady,prove;const entered=new Promise(r=>enter=r),gate=new Promise(r=>go=r),proof=new Promise(r=>proofReady=r),proofGate=new Promise(r=>prove=r);let reads=0;
+ f.config.factsService.readComparison=async()=>{if(++reads===2){enter();await gate;}return structuredClone(f.comparison)};
+ f.reservationService.reconcile=async c=>{proofReady();await proofGate;return {disposition:'never_started',executionStopped:true,reservationReleased:true,context:c}};f.reservationService.verifyReconciliation=(p,c)=>canonical(p.context)===canonical(c);
+ let reserveEntered,reserveGo;const reserving=new Promise(r=>reserveEntered=r),reserveGate=new Promise(r=>reserveGo=r);f.reservationService.reserve=async c=>{reserveEntered();await reserveGate;return {id:'r-'+c.attemptId}};
+ const running=f.host.run({operationId:'op'});await entered;const resumed=f.host.resume({operationId:'op',reconcile:true});await proof;go();await reserving;prove();assert.equal((await resumed).status,'stale_attempt');reserveGo();assert.equal((await running).status,'completed');
+});
+
+test('R8: pass reuse requires the same approved scope',async t=>{
+ const f=fixture(t);await f.host.run({operationId:'old'});let enter,go;const entered=new Promise(r=>enter=r),gate=new Promise(r=>go=r);f.reservationService.reserve=async c=>{enter();await gate;return {id:'r-'+c.attemptId}};
+ const same=f.host.run({operationId:'same'});await entered;assert.equal(f.host.status({operationId:'same'}).rows[0].result,'pass');go();await same;
+ f.journal.transact(s=>{for(const a of s.attempts){delete a.record.sequence;delete a.record.observedProviderVersion;a.signature=f.signingService.sign(Buffer.from(`polyforge.matrix-row/1\n${canonical(a.record)}`));}});
+ assert.equal(f.host.status({operationId:'old'}).verdict,'unverified');
+ f.plan.rows[0].viewport.w=99;const host=createMatrixHost({...f.config,budget:{matrixRuns:3,maxPerBuild:3}});let enter2,go2;const entered2=new Promise(r=>enter2=r),gate2=new Promise(r=>go2=r);f.reservationService.reserve=async c=>{enter2();await gate2;return {id:'r-'+c.attemptId}};
+ const changed=host.run({operationId:'changed'});await entered2;assert.equal(host.status({operationId:'changed'}).rows[0].result,'unverified');go2();assert.equal((await changed).verdict,'captured');assert.equal(host.status({operationId:'old'}).verdict,'unverified');
+});
+
+test('R8: independently settle a late reservation for a completed job',async t=>{
+ const f=fixture(t);let grant,begin;const gate=new Promise(r=>grant=r),begun=new Promise(r=>begin=r);let calls=0;
+ f.reservationService.reserve=async c=>{if(++calls===1){begin();await gate;}return {id:'r-'+c.attemptId}};
+ f.reservationService.reconcile=async c=>({disposition:'stopped',executionStopped:true,reservationReleased:true,context:c});f.reservationService.verifyReconciliation=(p,c)=>canonical(p.context)===canonical(c);
+ const first=f.host.run({operationId:'op'});await begun;assert.equal((await f.host.resume({operationId:'op',reconcile:true})).status,'completed');f.reservationService.verifyRelease=()=>false;grant();await first;
+ const late=f.journal.read().late[0];assert.equal(late.releaseVerified,false);assert.equal((await f.host.run({operationId:'other'})).reasonCode,'resource_unsettled');
+ f.reservationService.reconcile=async c=>({disposition:'settled',executionStopped:true,reservationReleased:true,context:{...c,reservationId:'wrong'}});assert.equal((await f.host.resume({operationId:'op',reconcile:true})).reasonCode,'reconciliation_unverified');assert.equal(f.journal.read().late[0].releaseVerified,false);
+ let entered,continueProof;const pendingProof=new Promise(r=>entered=r),proofGate=new Promise(r=>continueProof=r);let proofs=0;
+ f.reservationService.reconcile=async c=>{if(++proofs===1){entered();await proofGate;}return {disposition:'settled',executionStopped:true,reservationReleased:true,context:c}};
+ const stale=f.host.resume({operationId:'op',reconcile:true});await pendingProof;assert.equal((await f.host.resume({operationId:'op',reconcile:true})).status,'completed');continueProof();assert.equal((await stale).status,'stale_attempt');assert.equal(f.journal.read().late[0].reconciliation.context.reservationId,late.reservationId);assert.equal((await f.host.resume({operationId:'op',reconcile:true})).status,'completed');f.reservationService.verifyRelease=()=>true;assert.equal((await f.host.run({operationId:'other'})).status,'completed');
+});
+
+test('R8: invalid granted reservations are released and verified before clearing',async t=>{
+ for(const mode of ['false','throw','unsettled']){const f=fixture(t);f.reservationService.verifyReservation=()=>{if(mode==='throw')throw Error('bad');return false};if(mode==='unsettled')f.reservationService.verifyRelease=()=>false;
+ const result=await f.host.run({operationId:'op'});const state=f.journal.read();assert.equal(result.status,'interrupted');assert.equal(f.counts.capture,0);assert.equal(f.counts.release,1);assert.equal(state.attempts[0].state,mode==='unsettled'?'unsettled':'cancelled');assert.equal(!!state.jobs[0].lease,mode==='unsettled');}
 });

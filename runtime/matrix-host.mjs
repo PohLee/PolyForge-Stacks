@@ -114,8 +114,14 @@ export function createMatrixHost({journal,factsService,impactService,planService
       // A new plan ID cannot erase a product failure on the same immutable
       // build and stable row. A newly approved build is checked independently;
       // the old build's attempts remain in the journal for audit.
-      const all=state.attempts.filter(a=>a.buildDigest===job.buildDigest && a.rowId===row.rowId && outcomeEvidence(a)).map(a=>({...a.record,correlated:a.correlated}));
-      for (const item of state.late) if (outcomeEvidence(item.payload) && item.payload?.record?.buildDigest===job.buildDigest && item.payload.record.rowId===row.rowId) all.push({...item.payload.record,correlated:item.payload.correlated});
+      const eligible=(a,sourceJobId)=>{
+        const r=a?.record, source=state.jobs.find(j=>j.jobId===sourceJobId);
+        if (!outcomeEvidence(a) || r?.buildDigest!==job.buildDigest || r.rowId!==row.rowId) return false;
+        if (r.checkResults?.some(c=>c.result==='fail')) return true;
+        return !!source && source.planDigest===job.planDigest && source.matrixDigest===job.matrixDigest && source.subjectVersion===job.subjectVersion && sha256(source.comparison)===sha256(job.comparison) && source.provider===job.provider && source.requestedProvider===job.requestedProvider && source.fallbackReason===job.fallbackReason && (source.jobId===job.jobId || r.providerVersion===job.providerVersion) && r.matrixDigest===job.matrixDigest && r.subjectVersion===job.subjectVersion && r.actualProvider===job.provider;
+      };
+      const all=state.attempts.filter(a=>eligible(a,a.jobId)).map(a=>({...a.record,correlated:a.correlated}));
+      for (const item of state.late) if (eligible(item.payload,item.jobId)) all.push({...item.payload.record,correlated:item.payload.correlated});
       const selected=selectAttempt(all,[]);
       return {rowId:row.rowId,selectedAttemptId:selected?.attemptId ?? null,result:!selected?'unverified':selected.checkResults.some(r=>r.result==='fail')?'fail':selected.correlated && selected.checkResults.every(r=>r.result==='pass')?'pass':'unverified'};
     });
@@ -184,7 +190,10 @@ export function createMatrixHost({journal,factsService,impactService,planService
         reservation=await reservationService.reserve({projectId,deliveryId,jobId,attemptId,lease,row:clone(row),provider:job.provider});
         if (!reservation?.id || reservationService.verifyReservation(reservation,{projectId,deliveryId,jobId,attemptId,lease,row:clone(row)})!==true) throw new Error('reservation_unverified');
       } catch {
-        mutateJob(jobId,lease,(s,j)=>{const a=s.attempts.find(x=>x.attemptId===attemptId);a.state='unsettled';a.reasonCode='reservation_unsettled';if(reservation?.id)a.reservationId=reservation.id;j.state='interrupted';return null;});
+        let receipt,settled=false;
+        if (reservation?.id) try {receipt=await reservationService.release({projectId,deliveryId,jobId,attemptId,reservation:clone(reservation)});settled=reservationService.verifyRelease(receipt,{projectId,deliveryId,jobId,attemptId,reservation:clone(reservation)})===true;} catch {}
+        const saved=mutateJob(jobId,lease,(s,j)=>{const a=s.attempts.find(x=>x.attemptId===attemptId);a.state=settled?'cancelled':'unsettled';a.reasonCode=settled?'reservation_unverified':'reservation_unsettled';if(reservation?.id)a.reservationId=reservation.id;if(settled){a.releaseReceipt=clone(receipt);j.lease=null;}j.state='interrupted';return null;});
+        if(saved?.status==='stale_attempt' && reservation?.id) journal.transact(s=>{s.late.push({jobId,matrixId:job.matrixId,attemptId,lease,reservationId:reservation.id,releaseVerified:settled,releaseReceipt:settled?clone(receipt):null,reasonCode:'late_reservation'});return null;});
         return status({operationId:job.operationId});
       }
       let stillFresh;
@@ -265,6 +274,16 @@ export function createMatrixHost({journal,factsService,impactService,planService
     if (!safeId(operationId)) fail('invalid_operation');
     const initial=journal.read(), job=find(initial,operationId);
     if(!job)return {status:'not_found'};
+    if (reconcile) {
+      for (const late of initial.late.filter(x=>x.jobId===job.jobId && x.reasonCode==='late_reservation' && x.releaseVerified!==true)) {
+        const context={projectId,deliveryId,jobId:late.jobId,lease:late.lease,attemptId:late.attemptId,reservationId:late.reservationId};
+        let proof;try {proof=await reservationService.reconcile(clone(context));} catch {return {status:'in_progress',reasonCode:'reconciliation_unavailable'};}
+        let valid=false;try {valid=!!proof && ['stopped','never_started','settled'].includes(proof.disposition) && proof.executionStopped===true && proof.reservationReleased===true && reservationService.verifyReconciliation(proof,context)===true;} catch {}
+        if(!valid)return {status:'in_progress',reasonCode:'reconciliation_unverified'};
+        const changed=journal.transact(s=>{const matches=s.late.filter(x=>x.reasonCode==='late_reservation' && x.jobId===late.jobId && x.lease===late.lease && x.attemptId===late.attemptId && x.reservationId===late.reservationId);if(matches.length!==1 || canonical(matches[0])!==canonical(late))return {status:'stale_attempt'};matches[0].releaseVerified=true;matches[0].reconciliation=clone(proof);return {status:'reconciled'};});
+        if(changed.status!=='reconciled')return changed;
+      }
+    }
     const a=job.lease
       ? attemptsFor(initial,job.jobId).findLast(x=>x.lease===job.lease && ['reserving','capturing','settling','unsettled','unknown'].includes(x.state))
       : reconcile ? attemptsFor(initial,job.jobId).find(x=>x.state==='unknown' && x.started) : null;
@@ -273,7 +292,7 @@ export function createMatrixHost({journal,factsService,impactService,planService
       const context={projectId,deliveryId,jobId:job.jobId,lease:a?.lease ?? job.lease,attemptId:a?.attemptId ?? null,reservationId:a?.reservationId ?? null};
       let proof;try {proof=await reservationService.reconcile(clone(context));} catch {return {status:'in_progress',reasonCode:'reconciliation_unavailable'};}
       if (!proof || !['stopped','never_started','settled'].includes(proof.disposition) || proof.executionStopped!==true || proof.reservationReleased!==true || reservationService.verifyReconciliation(proof,context)!==true) return {status:'in_progress',reasonCode:'reconciliation_unverified'};
-      const changed=journal.transact(s=>{const j=s.jobs.find(x=>x.jobId===job.jobId);const row=a && s.attempts.find(x=>x.attemptId===a.attemptId);if(!j || j.lease!==job.lease || (a && (!row || row.lease!==a.lease || row.state!==a.state))) return {status:'stale_attempt'};if(row){row.reconciliation=clone(proof);row.state=verifiedCapture(row) && proof.disposition==='settled'?'completed':'reconciled';}j.lease=null;j.state='interrupted';return {status:'reconciled'};});
+      const changed=journal.transact(s=>{const j=s.jobs.find(x=>x.jobId===job.jobId);const row=a && s.attempts.find(x=>x.attemptId===a.attemptId);if(!j || j.lease!==job.lease || (a && (!row || canonical(row)!==canonical(a))) || (!a && canonical(attemptsFor(s,job.jobId).filter(x=>x.lease===job.lease))!==canonical(attemptsFor(initial,job.jobId).filter(x=>x.lease===job.lease)))) return {status:'stale_attempt'};if(row){row.reconciliation=clone(proof);row.state=verifiedCapture(row) && proof.disposition==='settled'?'completed':'reconciled';}j.lease=null;j.state='interrupted';return {status:'reconciled'};});
       if(changed?.status!=='reconciled')return changed;
     }
     return execute(job.jobId);
