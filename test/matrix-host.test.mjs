@@ -300,7 +300,7 @@ test('R8: reconciliation cannot clear a lease after an attempt appears',async t=
 
 test('R8: pass reuse requires the same approved scope',async t=>{
  const f=fixture(t);await f.host.run({operationId:'old'});let enter,go;const entered=new Promise(r=>enter=r),gate=new Promise(r=>go=r);f.reservationService.reserve=async c=>{enter();await gate;return {id:'r-'+c.attemptId}};
- const same=f.host.run({operationId:'same'});await entered;assert.equal(f.host.status({operationId:'same'}).rows[0].result,'pass');go();await same;
+ const same=f.host.run({operationId:'same'});await entered;assert.equal(f.host.status({operationId:'same'}).rows[0].result,'unverified');go();await same;assert.equal(f.host.status({operationId:'same'}).rows[0].result,'pass');
  f.journal.transact(s=>{for(const a of s.attempts){delete a.record.sequence;delete a.record.observedProviderVersion;a.signature=f.signingService.sign(Buffer.from(`polyforge.matrix-row/1\n${canonical(a.record)}`));}});
  assert.equal(f.host.status({operationId:'old'}).verdict,'unverified');
  f.plan.rows[0].viewport.w=99;const host=createMatrixHost({...f.config,budget:{matrixRuns:3,maxPerBuild:3}});let enter2,go2;const entered2=new Promise(r=>enter2=r),gate2=new Promise(r=>go2=r);f.reservationService.reserve=async c=>{enter2();await gate2;return {id:'r-'+c.attemptId}};
@@ -322,4 +322,41 @@ test('R8: independently settle a late reservation for a completed job',async t=>
 test('R8: invalid granted reservations are released and verified before clearing',async t=>{
  for(const mode of ['false','throw','unsettled']){const f=fixture(t);f.reservationService.verifyReservation=()=>{if(mode==='throw')throw Error('bad');return false};if(mode==='unsettled')f.reservationService.verifyRelease=()=>false;
  const result=await f.host.run({operationId:'op'});const state=f.journal.read();assert.equal(result.status,'interrupted');assert.equal(f.counts.capture,0);assert.equal(f.counts.release,1);assert.equal(state.attempts[0].state,mode==='unsettled'?'unsettled':'cancelled');assert.equal(!!state.jobs[0].lease,mode==='unsettled');}
+});
+
+test('R9: reuse follows destination execution version, not its initial selection',async t=>{
+ for(const sourceVersion of ['v1','v2']) {
+  const f=fixture(t);let probes=0;f.adapters.host.probe=async()=>({usable:true,version:++probes===1?'v1':probes===2?'v2':sourceVersion});
+  let captures=0;f.adapters.host.capture=async({binding})=>{const capture=f.result(binding);capture.providerVersion=++captures===1?'v2':sourceVersion;if(captures===1)capture.facts.measurementReliable=false;return capture};
+  assert.equal((await f.host.run({operationId:'destination'})).verdict,'unverified');
+  assert.equal((await f.host.run({operationId:'source'})).verdict,'captured');
+  const destination=f.host.status({operationId:'destination'});
+  assert.equal(destination.verdict,sourceVersion==='v2'?'captured':'unverified');
+ }
+});
+test('R9: missing or contradictory destination execution versions forbid cross-job pass reuse',async t=>{
+ const f=fixture(t);await f.host.run({operationId:'source'});let entered,release;const begun=new Promise(r=>entered=r),gate=new Promise(r=>release=r);
+ f.reservationService.reserve=async c=>{entered();await gate;return {id:'r-'+c.attemptId}};
+ const pending=f.host.run({operationId:'destination'});await begun;
+ assert.equal(f.host.status({operationId:'destination'}).rows[0].result,'unverified');
+ release();await pending;
+ f.journal.transact(s=>{const a=s.attempts[1];a.record.checkResults.forEach(c=>c.result='unverified');a.executingProviderVersion=null;a.signature=f.signingService.sign(Buffer.from(`polyforge.matrix-row/1\n${canonical(a.record)}`));});
+ assert.equal(f.host.status({operationId:'destination'}).rows[0].result,'unverified');
+ f.journal.transact(s=>{const a=s.attempts[1];a.executingProviderVersion='v1';s.attempts.push({...structuredClone(a),attemptId:'conflicting',executingProviderVersion:'v2',record:{...structuredClone(a.record),attemptId:'conflicting',providerVersion:'v2',observedProviderVersion:'v2'}});});
+ assert.equal(f.host.status({operationId:'destination'}).rows[0].result,'unverified');
+});
+test('R9: destination execution echo must agree before another job can supply a pass',async t=>{
+ for(const echo of ['v2',null]) {
+  const f=fixture(t);await f.host.run({operationId:'source'});
+  f.adapters.host.capture=async({binding})=>({...f.result(binding),providerVersion:echo});
+  const destination=await f.host.run({operationId:'destination'});
+  assert.equal(destination.rows[0].result,'unverified');
+ }
+});
+test('R9: throwing reconciliation verification preserves the journal and projection',async t=>{
+ const f=fixture(t);f.adapters.host.capture=async()=>{throw Error('lost')};await f.host.run({operationId:'op'});
+ f.reservationService.reconcile=async()=>({disposition:'stopped',executionStopped:true,reservationReleased:true});f.reservationService.verifyReconciliation=()=>{throw Error('verifier unavailable')};
+ const before=f.journal.read(),status=f.host.status({operationId:'op'});
+ assert.deepEqual(await f.host.resume({operationId:'op',reconcile:true}),{status:'in_progress',reasonCode:'reconciliation_unverified'});
+ assert.deepEqual(f.journal.read(),before);assert.deepEqual(f.host.status({operationId:'op'}),status);
 });

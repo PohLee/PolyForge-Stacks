@@ -245,6 +245,23 @@ their leases. Focused signed-journal tests cover stale proofs, contradictory
 reservation identities and positive recovery. They establish protocol behavior
 only, not production custody, browser capture or independent certification.
 
+## Eighth review and follow-up
+
+R8 reviewed Stacks `60f0101` and Graph `bf0d79c`. Astra requested changes
+(7.5/10), Sonnet approved the partial delta (8.5/10), and Haiku requested narrow
+changes (7/10). The R7 recovery and scope counterexamples passed. Remaining
+probes found provider reuse tied to initial selection rather than destination
+execution, and sparse write paths bypassing conflict validation. A sparse
+active-ticket list also lacked the documented native refusal code.
+
+R9 binds cross-job reuse to consistent destination execution and echo evidence,
+rejects sparse active-ticket and write arrays in the shared kernel and host,
+and handles a throwing reconciliation verifier without mutation. Explicit empty
+write sets remain valid. Approved-plan optional write fields retain their schema
+default, separately from strict native snapshot validation. The Stacks Core CI
+fixture is refreshed and labeled as compatibility evidence; Graph CI and the
+clean local paired build establish the exact host/source pairing.
+
 ## Earlier validation evidence
 
 The host-foundation candidate passed 624 Stacks tests with one optional skip,

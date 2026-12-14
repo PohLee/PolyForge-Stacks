@@ -104,6 +104,14 @@ comparison context and capture-provider scope. A shared build and row ID alone
 do not establish equivalent viewport or environment. Same-build authenticated
 failures remain conservative blockers across plan revisions.
 
+For cross-job passing reuse, every started destination-row attempt must expose
+the same known execution version, with its recorded capability version matching
+the execution echo. The source pass must match that version. Initial job provider
+selection is never a substitute. Missing execution evidence or conflicting
+versions prevents cross-job reuse; a fresh verified pass in the destination job
+can still establish its own row result. Reconciliation verifier exceptions keep
+the journal unchanged and report verification as unavailable or unverified.
+
 The executable journal pins maxAttemptsPerRow (default 3) per job. Every row
 reservation attempt consumes this allowance. New authorized jobs also consume
 the independent matrixRuns and per-build job budgets; same-job resume does not.

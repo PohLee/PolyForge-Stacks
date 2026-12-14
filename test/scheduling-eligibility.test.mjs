@@ -39,4 +39,9 @@ test('eligibility derives only from bound host facts', () => {
   assert.equal(deriveEligibility({ request, plan, facts: { trusted: true } }).trusted, false);
   assert.equal(deriveEligibility({ request, plan, facts: { ...facts, impact: {} } }).trusted, false);
   assert.equal(deriveEligibility({ request, plan, facts: { ...facts, binding: { ...facts.binding, planRevision: 2 } } }).trusted, false);
+  for(const activeTickets of [new Array(1), [{id:'other',writes:new Array(1)}], [{id:'other',writes:[null]}]]) {
+    const invalid=deriveEligibility({request,plan,facts:{...facts,activeTickets}});
+    assert.equal(invalid.trusted,false);assert.equal(invalid.baselineReport.reason,'dependency_facts_missing');
+  }
+  assert.equal(deriveEligibility({request,plan,facts:{...facts,activeTickets:[{id:'other',writes:[]}]}}).trusted,true);
 });

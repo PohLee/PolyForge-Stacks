@@ -67,6 +67,19 @@ a nonempty string combinedCheck for the overlap exception. The shared kernel
 validates both the planned and active sides; a truthy length property is not
 boundary proof. Sparse arrays are invalid even when native JavaScript producers
 provide them without JSON serialization: every index must contain a reference.
+This includes write paths and the active-ticket list itself, not only boundary
+references. Native readers must provide an explicit dense writes array; an empty
+array denotes read-only work. The shared readiness and eligibility reducers reject
+malformed snapshots before checking conflicts. Only tickets from the approved
+plan may normalize the plan schema's optional omitted writes field to an empty
+array when projected as active work; missing native fields cannot use that default.
+
+Stacks CI uses an immutable Graph Core compatibility fixture, refreshed to
+`bf0d79c`; it is not a latest-paired-host claim. Graph CI checks its plugin head
+against the explicitly pinned Stacks head and performs the paired build. The
+local final build also records both exact clean source heads. Reciprocal Git
+commit pins cannot name each other's future commits, so these two validation
+purposes remain explicit and full paired claims use the latter evidence only.
 
 Only approved inseparableGroups and explicit coupled requests require atomic
 admission. Wave and candidate collections also drive review-strength comparison;

@@ -35,6 +35,18 @@ test('write-conflict exceptions require typed boundary refs and a named combined
     assert.equal(readySet({ tickets:[{...base,combinedCheck}] }, { activeTickets:[{...other,combinedCheck}] }).ready.length, 0);
   }
 });
+test('unknown sparse write sets never establish disjoint work or ready tickets', () => {
+  const ticket={id:'a',deliverable:'feature',owner:'dev',verification:'test',blockers:[],writes:['src/shared']};
+  for(const writes of [new Array(1), [, 'elsewhere'], [null], ['   '], null]) {
+    const result=readySet({tickets:[ticket]}, {activeTickets:[{id:'b',writes}]});
+    assert.deepEqual(result.ready,[]);assert.equal(result.blocks[0].reasons[0].cause,'dependency_facts_missing');
+    assert.deepEqual(readySet({tickets:[{...ticket,writes}]}).ready,[]);
+    assert.equal(writesOverlap(ticket.writes,writes),true);
+  }
+  const sparse=readySet({tickets:[ticket]}, {activeTickets:new Array(1)});
+  assert.deepEqual(sparse.ready,[]);assert.equal(sparse.blocks[0].reasons[0].cause,'dependency_facts_missing');
+  assert.deepEqual(readySet({tickets:[ticket]}, {activeTickets:[{id:'b',writes:[]}]}).ready,['a']);
+});
 test('F07 and F08: full per-ticket votes and fresh internal binding are required', () => {
   const candidate = { candidateId:'c1', waveId:'w', repositoryId:'repo', targetBranch:'delivery/d/integration', deliveryKey:'d', members:fixture('F07').members, ...fixture('F08'), requestedAt: 1, status:'sealed' };
   const ctx = reviewContext(candidate); assert(canPromote(candidate, ctx));

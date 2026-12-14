@@ -16,14 +16,14 @@
     "harness-context.mjs": "37686785bde4be7a4ba08cbfc33709454d9edd9fdf8e63f796ad1df592b399e4",
     "initial-contract-baseline.mjs": "4836b8216af5e3a291c0fa922c69c071e4529fdf9898c08341a27d374e71c4e9",
     "local-contract-revision.mjs": "7758ace02535360e0752a881d06882e6abf4a0d11d34973dba5b4850ad897162",
-    "matrix-host.mjs": "b4c117c2ff3c7ec72d3c44f0046b77773db282b34c86636dfc38c2a35ea4be53",
+    "matrix-host.mjs": "a1c232d01509fa52434521312e8600e12299aba88d48923ea018008e311b59f4",
     "project-memory.mjs": "dcee7dd6fc27615ebeaf1ebc3ce8e56df5efd61b515c771a2db30d8991a1eafa",
     "project-path.mjs": "9cec07c4bf7840c275f57963e8c6146ffdad540676157420c3789fd31cd0e64c",
     "review-evidence.mjs": "5295bfac313b2aa009e9738f08df239e8304cb4314cb3d912ebd69a775c2d92e",
     "run-id.mjs": "caa420b923dc8a3354b60baee4ed6bf5a9674c4a661de1546b57f6d76e595539",
     "scheduler-authority.mjs": "86581d68c844b175204dd2a7978e0f8f50d0370c50dbf0831881f2c224c1de64",
     "scheduler-controller.mjs": "a17122787d609510226c41a1559e7d07c6c7cfd91f1118ad1c9dd0f74f0f9dc9",
-    "scheduler-facts.mjs": "3707a36929930b168562682262f3f05ad05a9a0ed28af4970a77fdf2ccd6c982",
+    "scheduler-facts.mjs": "906900dc35f5efb32f87a629208304828dabf71e88d3a76f3250037500360f80",
     "scheduler-host.mjs": "090185ecf36c7e28508d8057f58f8d0ea43ec05d479c0f308ec481702100351b",
     "scheduler-store.mjs": "c74e13103d32961cdaa104bdfd8cbb732e7d5e70ab8adcdc491de26c9f69dfae",
     "seats.mjs": "196bab5777babac20f31c7e7fdf13f0189cde7657fe7f230b9aea222b2510645",
@@ -34,8 +34,8 @@
     "adlc": {
       "pack": "adlc",
       "version": "1.1.0",
-      "release": "sha256:09c4980a2306626300315445acc4e2720895dd502e2bbba006f19ba6aec506eb",
-      "policy": "f6ad039160f7763aad5c58dcd709f5080b61c6ffa145660d8481dced7cb499bc",
+      "release": "sha256:2dd86851baf7181c32c968c6e7f5e06e12b30fa581ffcfd7df95e412d2a76a2d",
+      "policy": "d4e212fec6c5a7e34afd20abb5061a490919408d99d9f8616b3eda64518c9045",
       "documents": {
         "operatingPolicies": "98065805840c09e78a393aa0c0dce457274b2c8c3997969dc1c0b4e9c5538f98",
         "evidenceContracts": "e26c7fc226e24b8b09e431ba5b1286a8aed22627a520e0ee66419786ee7dca91"
@@ -186,7 +186,7 @@
         "implementation-continue@0.1.0": "5a333160ecf3939a36031c856c89cb3ffb02010b099020fc66ac277dfb471114"
       },
       "portable": {
-        "definition.json": "a86a581f378879c61356335d95425db66d4ba217926e2159f60c8efb45fa9b82",
+        "definition.json": "512acdf9a6053cd93a847ed37be54cbe00c3cb168b6fdda24648ed45a862c58e",
         "workflows/request-triage@0.2.2.md": "d3a1a56f74d42139660a81d9b6ff3b3b93c5fdd7ed47da30044cbc0855c91344",
         "workflows/product-discovery@0.2.3.md": "c8562fd43d728b587fed5db08657b1a813eca5f96619b7af8a2b197d6fa09dc2",
         "workflows/implementation@0.1.7.md": "7820f65a044f33deb3eaf63a8cb372e7615bbec5856a407913489f3ce2b29f80",
@@ -333,7 +333,7 @@
         "roles/security-engineer/decision_model.md": "1cd460e4b3f8b25efd7e4c730254a99f971a50478e9b3ed475b6eecff347b2a7",
         "policies/operatingPolicies.md": "58f8de00c9ad747475cc402376b5f00ee0a62739ee06abfe77ff929e4cc81373",
         "policies/evidenceContracts.md": "e26c7fc226e24b8b09e431ba5b1286a8aed22627a520e0ee66419786ee7dca91",
-        "policy.md": "d8c3dd8bc3fb62cf4217bf332aa91630affe0d82ccb545de90537501b3d20ce7",
+        "policy.md": "a26726b103a320953d10da33c09b7a17e6e0d78c0815a14596b1a9daf8c933b9",
         "tools/admission.mjs": "276c1282e6b57815f5123123f4a2c1909e255a829d195f4bdb63e8581a8bff2a",
         "tools/review-diversity.mjs": "471082347e9b6df7aa190e749601dacb02d66be568b6378fa746c6ebbf4fb3c5",
         "templates/contracts/2026/11/26112607_feat-orders_PRC-687256771405/contract.lock.json": "a9f9d6cb1041e0e2386923a83ec226d6b1df5f17824183704b504b7d54b805c3",

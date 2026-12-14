@@ -24,8 +24,15 @@ export function applyAmendments(plan, amendments = []) {
 }
 
 const path = value => String(value).replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
-export function writesOverlap(a = [], b = []) { return a.some(x => b.some(y => { const p = path(x), q = path(y); return p === q || p.startsWith(`${q}/`) || q.startsWith(`${p}/`); })); }
 const reference = value => typeof value === 'string' && value.trim().length > 0;
+export const validWritePaths = value => Array.isArray(value) && Array.from(value).every(reference);
+export const validActiveTickets = value => Array.isArray(value) && Array.from(value).every(ticket =>
+  !!ticket && typeof ticket === 'object' && !Array.isArray(ticket) && reference(ticket.id) && validWritePaths(ticket.writes));
+export function writesOverlap(a = [], b = []) {
+  // Unknown write sets cannot establish that two executions are disjoint.
+  if (!validWritePaths(a) || !validWritePaths(b)) return true;
+  return a.some(x => b.some(y => { const p = path(x), q = path(y); return p === q || p.startsWith(`${q}/`) || q.startsWith(`${p}/`); }));
+}
 export function validWriteBoundaryEvidence(ticket) {
   return !!ticket && typeof ticket === 'object' && !Array.isArray(ticket) &&
     (ticket.boundaries === undefined || Array.isArray(ticket.boundaries) && Array.from(ticket.boundaries).every(reference)) &&
@@ -34,6 +41,9 @@ export function validWriteBoundaryEvidence(ticket) {
 const hasWriteBoundary = ticket => validWriteBoundaryEvidence(ticket) && Array.isArray(ticket.boundaries) && ticket.boundaries.length > 0 && reference(ticket.combinedCheck);
 export function readySet(plan, { completedIds = [], promotedIds = [], accessibleIds = [], amendments = [], activeTickets = [] } = {}) {
   const effective = applyAmendments(plan, amendments).plan;
+  if (!validActiveTickets(activeTickets) || effective.tickets.some(t => t.writes !== undefined && !validWritePaths(t.writes))) {
+    return {ready:[],integrable:[],blocks:effective.tickets.filter(t=>!completedIds.includes(t.id)).map(t=>({id:t.id,state:'dependency-wait',reasons:[{cause:'dependency_facts_missing',owner:'pe'}]})),plan:effective};
+  }
   const legacy = new Set(readyWorkTickets(effective, completedIds));
   const done = new Set(completedIds), promoted = new Set(promotedIds), accessible = new Set(accessibleIds);
   const ready = [], blocks = [], integrable = [];

@@ -114,11 +114,19 @@ export function createMatrixHost({journal,factsService,impactService,planService
       // A new plan ID cannot erase a product failure on the same immutable
       // build and stable row. A newly approved build is checked independently;
       // the old build's attempts remain in the journal for audit.
+      // The destination must have one known execution version for this row.
+      // Older journals can supply it from the host-recorded capture record.
+      const executions=attemptsFor(state,job.jobId).filter(a=>a.rowId===row.rowId && a.started);
+      const versions=executions.map(a=>{
+        const version=Object.hasOwn(a,'executingProviderVersion') ? a.executingProviderVersion : a.record?.providerVersion;
+        return a.record?.providerVersion===version && a.record?.observedProviderVersion===version ? version : null;
+      });
+      const destinationVersion=versions.length && versions.every(v=>typeof v==='string' && v.trim() && v===versions[0]) ? versions[0] : null;
       const eligible=(a,sourceJobId)=>{
         const r=a?.record, source=state.jobs.find(j=>j.jobId===sourceJobId);
         if (!outcomeEvidence(a) || r?.buildDigest!==job.buildDigest || r.rowId!==row.rowId) return false;
         if (r.checkResults?.some(c=>c.result==='fail')) return true;
-        return !!source && source.planDigest===job.planDigest && source.matrixDigest===job.matrixDigest && source.subjectVersion===job.subjectVersion && sha256(source.comparison)===sha256(job.comparison) && source.provider===job.provider && source.requestedProvider===job.requestedProvider && source.fallbackReason===job.fallbackReason && (source.jobId===job.jobId || r.providerVersion===job.providerVersion) && r.matrixDigest===job.matrixDigest && r.subjectVersion===job.subjectVersion && r.actualProvider===job.provider;
+        return !!source && source.planDigest===job.planDigest && source.matrixDigest===job.matrixDigest && source.subjectVersion===job.subjectVersion && sha256(source.comparison)===sha256(job.comparison) && source.provider===job.provider && source.requestedProvider===job.requestedProvider && source.fallbackReason===job.fallbackReason && (source.jobId===job.jobId || destinationVersion!==null && r.providerVersion===destinationVersion) && r.matrixDigest===job.matrixDigest && r.subjectVersion===job.subjectVersion && r.actualProvider===job.provider;
       };
       const all=state.attempts.filter(a=>eligible(a,a.jobId)).map(a=>({...a.record,correlated:a.correlated}));
       for (const item of state.late) if (eligible(item.payload,item.jobId)) all.push({...item.payload.record,correlated:item.payload.correlated});
@@ -206,7 +214,7 @@ export function createMatrixHost({journal,factsService,impactService,planService
         return status({operationId:job.operationId});
       }
       const binding={rowId:row.rowId,attemptId,contextId:`ctx_${randomUUID()}`,observationId:`obs_${randomUUID()}`,navigationId:`nav_${randomUUID()}`,buildDigest:job.buildDigest,viewport:clone(row.viewport),dpr:row.dpr};
-      const started=mutateJob(jobId,lease,(s)=>{if(held(s,jobId,attemptId))return {status:'waiting',reasonCode:'resource_unsettled'};const a=s.attempts.find(x=>x.attemptId===attemptId);a.state='capturing';a.started=true;a.reservationId=reservation.id;a.binding=binding;return {status:'started'};});
+      const started=mutateJob(jobId,lease,(s)=>{if(held(s,jobId,attemptId))return {status:'waiting',reasonCode:'resource_unsettled'};const a=s.attempts.find(x=>x.attemptId===attemptId);a.state='capturing';a.started=true;a.executingProviderVersion=typeof capability.version==='string' && capability.version.trim() ? capability.version : null;a.reservationId=reservation.id;a.binding=binding;return {status:'started'};});
       if (started?.status==='stale_attempt' || started?.status==='waiting') {
         let receipt,verified=false;
         try {receipt=await reservationService.release({projectId,deliveryId,jobId,attemptId,reservation:clone(reservation)});verified=reservationService.verifyRelease(receipt,{projectId,deliveryId,jobId,attemptId,reservation:clone(reservation)})===true;} catch {}
@@ -291,7 +299,8 @@ export function createMatrixHost({journal,factsService,impactService,planService
       if(!reconcile)return {status:'in_progress'};
       const context={projectId,deliveryId,jobId:job.jobId,lease:a?.lease ?? job.lease,attemptId:a?.attemptId ?? null,reservationId:a?.reservationId ?? null};
       let proof;try {proof=await reservationService.reconcile(clone(context));} catch {return {status:'in_progress',reasonCode:'reconciliation_unavailable'};}
-      if (!proof || !['stopped','never_started','settled'].includes(proof.disposition) || proof.executionStopped!==true || proof.reservationReleased!==true || reservationService.verifyReconciliation(proof,context)!==true) return {status:'in_progress',reasonCode:'reconciliation_unverified'};
+      let valid=false;try {valid=!!proof && ['stopped','never_started','settled'].includes(proof.disposition) && proof.executionStopped===true && proof.reservationReleased===true && reservationService.verifyReconciliation(proof,context)===true;} catch {}
+      if(!valid)return {status:'in_progress',reasonCode:'reconciliation_unverified'};
       const changed=journal.transact(s=>{const j=s.jobs.find(x=>x.jobId===job.jobId);const row=a && s.attempts.find(x=>x.attemptId===a.attemptId);if(!j || j.lease!==job.lease || (a && (!row || canonical(row)!==canonical(a))) || (!a && canonical(attemptsFor(s,job.jobId).filter(x=>x.lease===job.lease))!==canonical(attemptsFor(initial,job.jobId).filter(x=>x.lease===job.lease)))) return {status:'stale_attempt'};if(row){row.reconciliation=clone(proof);row.state=verifiedCapture(row) && proof.disposition==='settled'?'completed':'reconciled';}j.lease=null;j.state='interrupted';return {status:'reconciled'};});
       if(changed?.status!=='reconciled')return changed;
     }

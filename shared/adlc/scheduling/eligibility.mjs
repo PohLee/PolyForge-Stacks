@@ -1,5 +1,5 @@
 ﻿import { sha256 } from './canonical.mjs';
-import { readySet } from './deps.mjs';
+import { readySet, validActiveTickets } from './deps.mjs';
 import { checkPreReview } from './critical.mjs';
 import { compareBaseline, extractObligations } from './baseline.mjs';
 import { resolveBaseline } from './baseline-sources.mjs';
@@ -16,7 +16,7 @@ export function deriveEligibility({ request, plan, facts } = {}) {
     const source = resolveBaseline({ pin: facts.pin });
     const graph = facts.proposalPack.graphs?.find(g => g.id === facts.pin.graphId && g.version === facts.pin.graphVersion);
     if (source.status !== 'resolved' || facts.proposalPack.id !== facts.pin.packId || facts.proposalPack.version !== facts.pin.packVersion || !graph || sha256(graph) !== facts.pin.graphDigest) return failed(source.reason ?? 'pin_mismatch');
-    if (!Array.isArray(facts.completedIds) || !Array.isArray(facts.promotedIds) || !Array.isArray(facts.accessibleIds) || !Array.isArray(facts.activeTickets)) return failed('dependency_facts_missing');
+    if (!Array.isArray(facts.completedIds) || !Array.isArray(facts.promotedIds) || !Array.isArray(facts.accessibleIds) || !validActiveTickets(facts.activeTickets)) return failed('dependency_facts_missing');
     if (facts.impact?.ticketId !== request.ticketId || facts.impact?.planDigest !== digest || !['low', 'medium', 'high'].includes(facts.impact?.risk)) return failed('impact_unverified');
     const ticket = plan.tickets.find(t => t.id === request.ticketId);
     if (!ticket) return failed('unknown_ticket');

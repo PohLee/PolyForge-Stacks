@@ -26,7 +26,8 @@ export function verifiedSchedulingFacts({ project, deliveryKey, checkpointDigest
   // Isolated legacy dispatchers need explicit occupancy accounting, which this
   // adapter does not yet provide.
   if (claims.legacyDispatchers !== 'drained') throw new Error('legacy_snapshot_insufficient');
-  const activeTickets = entries.filter(e => !['released', 'exited'].includes(e.state)).map(e => plan.tickets.find(t => t.id === e.ticketId)).filter(Boolean);
+  const approvedTicket = ticket => ({...ticket,writes:ticket.writes === undefined ? [] : ticket.writes});
+  const activeTickets = entries.filter(e => !['released', 'exited'].includes(e.state)).map(e => plan.tickets.find(t => t.id === e.ticketId)).filter(Boolean).map(approvedTicket);
   const result = {}, assignments = {};
   for (const request of requests) {
     const impact = claims.impacts.find(item => item.ticketId === request.ticketId);
@@ -38,7 +39,7 @@ export function verifiedSchedulingFacts({ project, deliveryKey, checkpointDigest
       binding: { requestId: request.requestId, ticketId: request.ticketId, projectId: request.projectId, planDigest: digest, planRevision, graphDigest: pin.graphDigest },
       approvedPlan: { revision: planRevision, digest, baselineDigest: digest }, pin, proposalPack, projectConfig, deliveryLimits,
       impact, completedIds: claims.completedIds, promotedIds: claims.promotedIds, accessibleIds: claims.accessibleIds,
-      activeTickets: [...activeTickets, ...requests.filter(other => other.requestId !== request.requestId).map(other => plan.tickets.find(t => t.id === other.ticketId)).filter(Boolean)],
+      activeTickets: [...activeTickets, ...requests.filter(other => other.requestId !== request.requestId).map(other => plan.tickets.find(t => t.id === other.ticketId)).filter(Boolean).map(approvedTicket)],
       seat: inventory ? { requestId: request.requestId, planDigest: digest, graphDigest: pin.graphDigest, status: 'available' } : null,
       candidate: null, evidence: [], runnerResults: [],
     } });
