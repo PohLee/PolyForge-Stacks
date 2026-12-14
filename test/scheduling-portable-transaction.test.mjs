@@ -80,11 +80,7 @@ test('signed anchored admission commits whole groups and blocks freeze', async t
   assert.throws(()=>status(engineOpts),/scheduler_host_unavailable/);
   assert.throws(()=>hook(engineOpts),/scheduler_host_unavailable/);
   assert.throws(()=>submit(engineOpts,{}),/scheduler_host_unavailable/);
-  const cli = fileURLToPath(new URL('../runtime/cli.mjs', import.meta.url));
-  for (const action of ['enable','plan','confirm-start','confirm-exit','confirm-never-started','reconcile']) {
-    const result=spawnSync(process.execPath,[cli,'schedule',action,'--run','run','--data','ignored.json','--project',project],{encoding:'utf8',cwd:process.cwd()});
-    assert.notEqual(result.status,0); assert.match(result.stderr,/scheduler_host_unavailable/);
-  }
+  // The CLI now drives the local host; its end-to-end behavior is covered in scheduler-local-host.test.mjs.
   const requests = plan.tickets.map((ticket,i) => ({ requestId:`r${i+1}`, ticketId:ticket.id, projectId:'p', deliveryKey:'delivery', role:'development', pool:'pool', groupId:'batch' }));
   const delivery = path.join(schedulingRoot(project),'deliveries','delivery');
   writeDocument(path.join(delivery,'state.json'), { revision:1, requests, eligibility:{r1:{trusted:true}} }, 0);

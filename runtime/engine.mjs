@@ -13,6 +13,9 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { localSchedulingEnabled, localUnsettledEntries } from './scheduler-local-state.mjs';
+import { sha256 } from '../shared/adlc/scheduling/canonical.mjs';
+import { normalizePolicy } from '../shared/adlc/scheduling/index.mjs';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { evaluateAdmission, evaluateSubmission } from '../shared/adlc/runtime/small-change.mjs';
@@ -154,8 +157,17 @@ export function readCheckpoint({ project, runId, releaseRoot } = {}) {
 function requireSchedulingHost(c) {
   if (c.graph.id === 'implementation-continue' && c.graph.version === '0.1.0')
     fail('parent_obligation_state_and_inherited_budgets_required');
-  if (c.graph.id === 'implementation' && c.graph.version === '0.2.0' || c.state.inputs?.delivery_scheduling)
-    fail('scheduler_host_unavailable: authenticated broker and idempotent harness dispatch required');
+  // A scheduled run may start and plan its tickets without a host. Once
+  // plan-tickets has completed, status, submit, review, decide and the other
+  // gated calls refuse until the local host has an enable
+  // record for this run and this exact plan. That is an enable check, not proof
+  // of admission: no reservation is required to continue.
+  if ((c.graph.id === 'implementation' && c.graph.version === '0.2.0' || c.state.inputs?.delivery_scheduling) &&
+      c.state.completed?.['plan-tickets']) {
+    const plan = c.state.artifacts?.technical_tickets?.value;
+    if (!plan || !localSchedulingEnabled(c.state.project, c.state.runId, sha256(plan)))
+      fail('scheduler_host_unavailable: run `schedule propose` and `schedule enable` for the current plan before continuing a scheduled run');
+  }
 }
 function event(state, type, details) {
   state.events.push({ sequence: state.events.length + 1, time: new Date().toISOString(), type, ...details });
@@ -366,8 +378,8 @@ export function start({
   }
   if (graph.id === 'implementation-continue' && graph.version === '0.1.0')
     fail('parent_obligation_state_and_inherited_budgets_required');
-  if ((graph.id === 'implementation' && graph.version === '0.2.0') || inputs.delivery_scheduling)
-    fail('baseline_unprovable: portable scheduling admission is not yet available');
+  if (inputs.delivery_scheduling && !(graph.id === 'implementation' && graph.version === '0.2.0'))
+    fail('delivery_scheduling_requires_implementation_0.2.0');
   const state = {
     schemaVersion: 1,
     runId,
@@ -1453,6 +1465,33 @@ export function decide(opts, proposal) {
     return c.state;
   }, proposal);
 }
+// Records the lead's scheduling proposal (policy, pools, project config and
+// delivery limits) in the checkpoint through the engine's own locked write.
+// It runs before the enable gate by design: enable needs this proposal.
+export function proposeScheduling(opts, proposal) {
+  guard();
+  return lock(opts.project, opts.runId, () => {
+    const c = readCheckpoint(opts);
+    if (!(c.graph.id === 'implementation' && c.graph.version === '0.2.0' || c.state.inputs?.delivery_scheduling))
+      fail('Run is not a scheduled delivery');
+    if (c.state.handoff) fail('Run is frozen for handoff');
+    if (!c.state.completed?.['plan-tickets']) fail('approved_plan_checkpoint_required');
+    const plain = value => value && typeof value === 'object' && !Array.isArray(value);
+    if (!plain(proposal) || !plain(proposal.policy) || !Array.isArray(proposal.pools) || !plain(proposal.projectConfig) || !plain(proposal.deliveryLimits))
+      fail('Scheduling proposal requires policy, pools, projectConfig and deliveryLimits');
+    const next = { policy: proposal.policy, pools: proposal.pools, projectConfig: proposal.projectConfig, deliveryLimits: proposal.deliveryLimits };
+    // Reject what enable would reject, before saving: a saved bad proposal cannot be replaced.
+    try { normalizePolicy(next.policy); } catch (error) { fail(`Invalid scheduling policy: ${error.message}`); }
+    const caps = [next.policy.maxAgentsPerProject, next.policy.maxAgentsPerProvider].filter(v => v !== undefined);
+    if (caps.some(v => !Number.isSafeInteger(v) || v < 1)) fail('Invalid scheduling policy: agent caps must be positive integers');
+    if (c.state.schedulingProposal && sha256(c.state.schedulingProposal) === sha256(next)) return { status: 'unchanged' };
+    if (c.state.schedulingProposal) fail('scheduling_proposal_exists');
+    c.state.schedulingProposal = structuredClone(next);
+    event(c.state, 'propose-scheduling', { digest: sha256(next) });
+    save(opts.project, c.state);
+    return { status: 'proposed', digest: sha256(next) };
+  });
+}
 export function recover(opts) {
   return mutation(opts, 'recover', (c) => {
     for (const record of [...c.state.decisions, ...c.state.reviews]) {
@@ -1484,6 +1523,8 @@ export async function freezeForHandoff(opts, stage) {
     if (previous) {
       const scheduler = c.state.scheduling && schedulerStatus({ project: c.state.project, deliveryKey: c.state.runId });
       if (scheduler?.unsettled.length) fail('scheduler_unsettled: active executions require reconciliation before handoff');
+      if ((c.graph.id === 'implementation' && c.graph.version === '0.2.0' || c.state.inputs?.delivery_scheduling) &&
+          localUnsettledEntries(c.state.project, c.state.runId).length) fail('scheduler_unsettled: local host reservations require exit and reconciliation before handoff');
       if (
         c.state.ends.some((e) => e.output === 'backlog_held') ||
         c.state.childOf ||
@@ -1517,7 +1558,8 @@ export async function freezeForHandoff(opts, stage) {
       pending?.discard();
     }
     };
-    return c.state.scheduling ? withLocks([schedulingRoot(c.state.project)], freeze) : freeze();
+    const scheduledRun = c.state.scheduling || c.graph.id === 'implementation' && c.graph.version === '0.2.0' || c.state.inputs?.delivery_scheduling;
+    return scheduledRun ? withLocks([schedulingRoot(c.state.project)], freeze) : freeze();
   });
 }
 

@@ -17,6 +17,7 @@ const validId = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-
 // authenticates its digest, and attestor signatures authenticate execution facts.
 function checkpoint({ project, runId, releaseRoot }) {
   const loaded = readCheckpoint({ project, runId, releaseRoot }), { state, definition, graph } = loaded;
+  if (state.handoff) fail('run_frozen_for_handoff');
   if (state.approvalMode === 'harness' || !['assisted', 'autonomous', 'manual'].includes(state.mode)) fail('signed_checkpoint_required');
   const record = state.artifacts?.technical_tickets, plan = record?.value, settings = state.schedulingProposal;
   if (!state.completed?.['plan-tickets'] || record?.nodeId !== 'plan-tickets' || !plan || !Number.isSafeInteger(plan.version) || !settings?.policy || !Array.isArray(settings.pools) || !settings.projectConfig || !settings.deliveryLimits) fail('approved_plan_checkpoint_required');

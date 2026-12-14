@@ -10,7 +10,7 @@ Production activation still requires these host capabilities:
 
 - Protected atomic custody with a rollback-resistant head, plus anchoring for the continuity owner ledger. A checksum or a same-user file permission is insufficient.
 - Authenticated, idempotent harness dispatch. The current hook emits routing instructions; it cannot itself create an execution and obtain a durable receipt bound to the reservation, actor, session and model.
-- Protected broker discovery and IPC. Command JSON cannot install a caller identity, custody implementation or attestor. The CLI reports this capability gap instead of activating scheduling.
+- Protected broker discovery and IPC. Command JSON cannot install a caller identity, custody implementation or attestor. Under the owner-accepted local trust level below, the local host constructs these itself.
 - An attestor that observes actual executions and provider usage. Locally generated fixture signatures establish the receipt protocol only.
 
 OpenCode 2.5.1 is now the selected live-test harness. Its local API provides
@@ -32,6 +32,67 @@ job starts; resuming one job does not create an extra regression or job charge.
 Reservation reconciliation cannot turn an unsigned or unverified capture into a
 completed result. Requested provider, actual provider and fallback reason remain
 in the signed row evidence.
+
+### Owner-accepted local trust level (Portable)
+
+The owner decided that Portable standalone use does not need the protected
+custody, broker or independent attestor described above. This is a deliberate
+reduction of the PRD's strongest evidence tier, recorded here so it is not read
+as an implementation of it. Portable now runs scheduling through a local host
+(`runtime/scheduler-local-host.mjs`):
+
+- **Ledger:** `scheduler-local-custody.mjs` keeps an append-only, hash-chained
+  ledger outside the workspace (`~/.polyforge/hosts/<project>/custody`). It
+  detects edits, truncation and out-of-band appends. It does not resist anyone
+  who can rewrite both the log and its head file, including the machine owner,
+  and it is not a rollback-resistant anchor. Agents are told by prompt policy
+  not to touch it.
+- **Signatures:** the host holds the owner and observer keys itself and signs
+  when the lead runs a `schedule` command. The controller's binding, nonce,
+  replay and state checks still run unchanged, but a signature here does not
+  prove that a human approved the action or that an independent observer saw
+  the execution. `localProfile` declares `operator-protected` custody for the
+  controller without any protection check behind it.
+- **Dispatch and receipts:** `opencode-dispatch.mjs` and `scheduler-dispatch.mjs`
+  create the session and prompt with deterministic IDs derived from the
+  repository common root, run and entry (session and prompt creation idempotency
+  checked by hand against a real OpenCode 2.5.1 server with `resume:false`, no
+  model call; the repository tests use a fake). Before the first request an attempt record binds
+  the reservation to one OpenCode server; a retry against another server is
+  refused. Only the call that created that record may release the reservation,
+  and only when session creation itself was rejected with a 4xx and the session
+  is proved absent (404). Every other failure leaves it reserved for an explicit
+  retry. Concurrent dispatches of one entry are not serialized: run one lead per
+  run. Only the session ID reaches the ledger. The message ID and the requested
+  and reported model are printed in the command result, not stored. There is no
+  independent attestor: cost and model data are best-effort records for spot
+  checks.
+  Whether OpenCode runs the session in the intended project directory is not
+  verified; dispatch sends none.
+- **Engine gate:** a scheduled run may start and plan tickets without a host.
+  After `plan-tickets` completes, `status`, `submit`, `review`, `decide` and the
+  other gated engine calls refuse until the steps below are done: `schedule propose` (records the proposal in
+  the checkpoint) and `schedule enable` are required. The gate checks that this
+  run has its own enable record for the current plan. It is an enable check,
+  not proof of admission, and `publishCouncil` has no gate call. Handoff freeze
+  refuses while this run has unreleased local reservations, holds the scheduling
+  root lock while it freezes, and admission is refused against a frozen checkpoint.
+- **Known limitations:**
+  - A lock left behind by a killed process (for example
+    `custody/lock/.scheduler.lock`) is never cleared automatically and blocks every
+    later open with a `Scheduling scope is locked` error that names the file.
+    Confirm no process is using it, then delete it; the ledger repairs itself on
+    the next commit.
+  - Requests have no timeout, so a hung OpenCode server hangs the CLI while the
+    entry stays reserved.
+  - Reworking the approved plan after `enable` is not supported (start a new run).
+  - `schedule checkpoint` and `resume` do not read the local ledger.
+  - The path from `start` through real graph progression to `propose`/`enable` has
+    not been exercised, only checkpoints with a completed `plan-tickets`.
+  - Scheduled runs must use assisted (signed) mode.
+  - Key-file permissions on Windows are not verified.
+- **Still not delivered:** Graph/Paperclip, real model execution evidence, the
+  130 live-host records and independent certification.
 
 ## Graph
 
