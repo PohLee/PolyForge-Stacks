@@ -1,5 +1,6 @@
 ﻿import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { canonical } from '../shared/adlc/scheduling/canonical.mjs';
 import { parseContractFolder, validateContractDocument, validateContractIndexEntry,
   validateContractLock, validateContractPath } from '../shared/adlc/product-method-contracts.mjs';
 
@@ -135,5 +136,5 @@ export function scopedBaseline(context, manifest, indexRows, contractId, generat
     declarations: contractIds.map(id => declaration(ctx, id).entry), sources: ctx.sources,
     files: [...blobs].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([path, bytes]) => ({ path, digest: hash(bytes) })) };
   return { ...ctx, id: ctx.manifest.id, revisionId: ctx.manifest.revisionId, version: 2,
-    contractIds, baselineDigest: hash(Buffer.from(JSON.stringify(scope))), inspected, blobs };
+    contractIds, baselineDigest: hash(canonical(scope)), inspected, blobs };
 }

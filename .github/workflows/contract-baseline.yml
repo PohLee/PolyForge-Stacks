@@ -13,6 +13,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: validator
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -21,6 +28,5 @@ jobs:
         env:
           CONTRACT_ROOT: ${{ inputs.root }}
         run: |
-          release=$(node -p "require('./.agents/polyforge/stack.lock.json').release")
-          node ".agents/polyforge/releases/$release/bin/polyforge.mjs" import-baseline \
-            --commit "$(git rev-parse HEAD)" --root "$CONTRACT_ROOT"
+          node validator/runtime/cli.mjs import-baseline --project candidate \
+            --commit "$(git -C candidate rev-parse HEAD)" --root "$CONTRACT_ROOT"

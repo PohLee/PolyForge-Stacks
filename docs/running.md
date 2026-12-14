@@ -4,7 +4,9 @@ Start in the project root. Read `.agents/polyforge/index.md` and the selected st
 
 ## Use per-contract locks for a new baseline
 
-Version 2 is opt-in. Existing runs keep their pinned release and original baseline commit. To migrate, keep the active entries in `INDEX.json` and put the matching entries in `initial-baseline.json`. Copy each backlog reference from its old lock. Declare direct dependency IDs and shared paths explicitly. Use `sources` for repository paths that apply to every contract. List a shared file only under its consumers when it applies to a subset.
+Version 2 is opt-in. Existing runs keep their pinned release and original baseline commit. Migrate in a separate worktree while legacy runs are active. Their checkouts still need the original manifest and lock bytes. Keep projects that publish contracts through Paperclip on the legacy format until the host supports v2.
+
+Keep the active entries in `INDEX.json` and put the matching entries in `initial-baseline.json`. Copy each backlog reference from its old lock. Declare direct dependency IDs and shared paths explicitly. Use `sources` for repository paths that apply to every contract. List a shared file only under its consumers when it applies to a subset.
 
 ```json
 {
@@ -40,9 +42,11 @@ For technical design, omit `--for implementation` and start `technical-design`. 
 
 In personal manual mode, show the owner the contract changes, selected IDs, commit and scope digest in the start proposal. Record the explicit verdict, then retry the same start with the same run ID. Regenerating a lock or writing review text grants no approval. Recovery checks the confirmation receipt again.
 
-In signed assisted mode the project evidence attestor verifies the repository, authorized reviewer, approved PR review and exact reviewed commit. Sign the start with `currentContracts: true`, `initialBaselineReviewed: true` and `approvedPullRequest` containing `repository`, numeric `pullNumber`, numeric `reviewId` and `headSha` equal to the imported commit. The runtime verifies the project-bound signature and the pinned inputs. The attestor performs the GitHub lookup.
+In signed assisted mode the project evidence attestor verifies the repository, authorized reviewer, approved PR review and exact reviewed commit. Sign the start with `currentContracts: true`, `initialBaselineReviewed: true` and `approvedPullRequest` containing `repository`, numeric `pullNumber`, numeric `reviewId` and `headSha` equal to the imported commit. The attestor performs the GitHub lookup. The runtime verifies the project-bound signature and the pinned inputs at start and during subsequent validation. Keep `POLYFORGE_AUTHORITY` available and retain the original attestor's public key in that trust file for the life of the run.
 
-For whole-project CI, run `polyforge import-baseline --commit "$(git rev-parse HEAD)"` without a contract selector. This checks all declarations, active index coverage, locks and file contents without starting a workflow. Projects that commit their project-scoped installation can call the reusable workflow in their pull request checks, pinned to the Stacks release commit.
+Run from a checkout whose HEAD contains the reviewed commit in its Git history. After a squash or rebase merge that replaces that commit, use a separate worktree at the reviewed PR head to run against its approval. To start on the new merge commit, obtain a new personal approval on that commit.
+
+For whole-project CI, run `polyforge import-baseline --commit "$(git rev-parse HEAD)"` without a contract selector. This checks all declarations, active index coverage, locks and file contents without starting a workflow. Pin the reusable workflow in your GitHub pull request checks to a reviewed Stacks commit. It loads the validator from that commit and reads the candidate project in a separate checkout.
 
 ```yaml
 on: [pull_request]

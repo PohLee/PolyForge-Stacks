@@ -55,9 +55,10 @@ for (const format of ['sha1', 'sha256']) test(`scoped baseline isolates contract
   write(root + '/initial-baseline.json', JSON.stringify(manifest));
   changed = commit();
   assert.throws(() => importInitialContractBaseline({ project, commit: changed }), /omitted/);
-  manifest.contracts = entries;
+  manifest.contracts = entries.map(entry => Object.fromEntries(Object.entries(entry).reverse()));
   write(root + '/initial-baseline.json', JSON.stringify(manifest));
   commit();
+  verifyScopedProductBaseline(project, product);
   write(root + '/' + entries[2].folder + '/product/prd.md', 'changed unrelated');
   manifest.revisionId = '2';
   write(root + '/initial-baseline.json', JSON.stringify(manifest));

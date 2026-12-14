@@ -101,6 +101,39 @@ export function requireContractCommit(git, commit, message) {
   if (!resolved || resolved !== commit) throw new Error(message);
 }
 
+export function hasScopedProductPin(project, pins) {
+  if (!Array.isArray(pins)) return false;
+  const byCommit = new Map();
+  for (const pin of pins) {
+    if (pin?.section !== 'product' || !isGitObjectId(pin.commit) || typeof pin.contractId !== 'string') continue;
+    if (!byCommit.has(pin.commit)) byCommit.set(pin.commit, new Set());
+    byCommit.get(pin.commit).add(pin.contractId.toLowerCase());
+  }
+  const git = contractGit(project);
+  for (const [commit, contractIds] of byCommit) {
+    try {
+      requireContractCommit(git, commit, 'Product pin is not a local commit');
+    } catch {
+      // Legacy or hosted pins can refer to objects outside the local checkout.
+      continue;
+    }
+    const tree = readTree(git, commit);
+    const manifests = [...tree.keys()].filter(path => /(^|\/)initial-baseline\.json$/.test(path) &&
+      ['100644', '100755'].includes(tree.get(path).mode));
+    if (!manifests.length) continue;
+    for (const bytes of readBlobs(tree, manifests, git).values()) {
+      let record;
+      try { record = JSON.parse(bytes); }
+      catch { continue; }
+      if (record?.kind === 'initial-project-baseline' && record.version === 2 &&
+          Array.isArray(record.contracts) && record.contracts.some(entry =>
+            typeof entry?.contractId === 'string' && contractIds.has(entry.contractId.toLowerCase())))
+        return true;
+    }
+  }
+  return false;
+}
+
 export function generateScopedContractLocks({ project, commit, root = 'knowledge/contracts', contractId } = {}) {
   return readBaseline({ project, commit, root, contractId, generate: true });
 }
@@ -232,7 +265,7 @@ function verifyScopedCheckout(project, baseline, contractId) {
   const currentHead = () => git(['rev-parse', '--verify', 'HEAD^{commit}']).toString('ascii').trim();
   const head = currentHead();
   try { git(['merge-base', '--is-ancestor', commit, head]); }
-  catch { throw new Error('The reviewed baseline commit is not in the current checkout history'); }
+  catch { throw new Error('The reviewed baseline commit is not in the current checkout history. Use a checkout containing the reviewed commit.'); }
   const current = head === commit ? baseline : readBaseline({ project, commit: head, root, contractId });
   if (current.version !== 2 || current.baselineDigest !== baseline.baselineDigest) throw new Error('Scoped initial contract baseline drift in the current Git commit');
   const checkout = realpathSync.native(project);

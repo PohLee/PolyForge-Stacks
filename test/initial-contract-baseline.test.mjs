@@ -93,8 +93,13 @@ test('generated locks need a separate approval for the pinned scope before desig
     const input = run('import-baseline', '--commit', head, '--contract', entries[0].contractId,
       ...(graph === 'implementation' ? ['--for', graph] : []));
     const file = join(project, '.git', graph + '.json');
-    writeFileSync(file, json(input));
     const args = ['--stack', 'adlc', '--graph', graph, '--inputs', file, '--mode', 'manual', '--run', graph];
+    if (graph === 'technical-design') {
+      const { initial_contract_baseline, ...pinsOnly } = input;
+      writeFileSync(file, json(pinsOnly));
+      assert.match(invoke('start', ...args).stderr, /requires scoped inputs from import-baseline/);
+    }
+    writeFileSync(file, json(input));
     const proposal = run('start', ...args);
     assert.equal(proposal.status, 'awaiting-confirmation');
     assert.deepEqual(proposal.proposal.claims.reviewedScope, input.initial_contract_baseline);
@@ -127,6 +132,8 @@ test('generated locks need a separate approval for the pinned scope before desig
     else assert.equal(result.status, 0, result.stderr);
   }
   assert.equal(run('recover', '--run', 'signed-scope').initialContractBaseline.commit, head);
+  delete env.POLYFORGE_AUTHORITY;
+  assert.match(invoke('recover', '--run', 'signed-scope').stderr, /POLYFORGE_AUTHORITY.*original attestor public key/);
 });
 
 test('imports every reviewed product contract from the exact committed baseline', t => {

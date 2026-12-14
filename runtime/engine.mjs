@@ -34,7 +34,7 @@ import { readPendingConfirmation, recordConfirmation, readConfirmation } from '.
 import { projectPath, sameProjectPath } from './project-path.mjs';
 import { verifyFrozenRedTests } from './frozen-red-tests.mjs';
 import { verifyLocalContractRevision } from './local-contract-revision.mjs';
-import { verifyInitialImplementationBaseline, verifyScopedProductBaseline } from './initial-contract-baseline.mjs';
+import { hasScopedProductPin, verifyInitialImplementationBaseline, verifyScopedProductBaseline } from './initial-contract-baseline.mjs';
 import { projectContractRun, validateDomain } from './domain.mjs';
 import { reviewHandoffs } from '../shared/adlc-creative-team/contracts/review-handoff.mjs';
 import { previousContractedEntry, targetEntryVersion } from '../shared/adlc/product-method-contracts.mjs';
@@ -371,6 +371,9 @@ export function start({
   if (graph.id === prJuries && !requestedPrReview) fail('Start the PR review with juries-start --pr NUMBER');
   const usesInitialBaseline = Object.hasOwn(inputs, 'initial_contract_baseline');
   const usesLocalRevision = Object.hasOwn(inputs, 'local_contract_revision');
+  const scoped = inputs.initial_contract_baseline?.version === 2;
+  if (definition.id === 'adlc' && graph.id === 'technical-design' && !scoped && hasScopedProductPin(project, inputs.contract_pins))
+    fail('Technical design with a v2 baseline pin requires scoped inputs from import-baseline --contract ID');
   if (usesInitialBaseline && usesLocalRevision) fail('Select either an initial baseline or a local contract revision');
   if (usesLocalRevision) {
     const personal = mode === 'manual' && approvalMode === 'harness' && !attestation;
@@ -382,13 +385,15 @@ export function start({
   if (usesInitialBaseline) {
     const personal = mode === 'manual' && approvalMode === 'harness' && !attestation;
     const assisted = mode === 'assisted' && approvalMode === 'signed';
-    const scopedDesign = inputs.initial_contract_baseline?.version === 2 && graph.id === 'technical-design' &&
+    const scopedDesign = scoped && graph.id === 'technical-design' &&
       ['0.1.7', '0.1.8', '0.1.9', '0.1.10'].includes(graph.version);
     const implementation = graph.id === 'implementation' && ['0.1.11', '0.1.12', '0.1.13', '0.1.14'].includes(graph.version);
     if (definition.id !== 'adlc' || !(implementation || scopedDesign) ||
-        childOf || !(personal || assisted))
+        childOf || !(personal || assisted)) {
+      if (scoped) fail('Scoped baselines require a supported local technical-design or implementation workflow in personal manual or signed assisted mode');
       fail('Reviewed initial baselines require local implementation@0.1.11, 0.1.12, 0.1.13 or 0.1.14 in personal manual or signed assisted mode');
-    if (personal && inputs.initial_contract_baseline?.version === 2) {
+    }
+    if (personal && scoped) {
       attestation = { method: 'harness', claims: scopedClaims(inputs) };
     }
   }
@@ -1111,7 +1116,10 @@ function verifyScopedApproval(state, releaseRoot) {
       fail('Missing scoped contract owner confirmation receipt');
     return;
   }
-  checkPrApproval(state.inputs, attestation, verifyStartAttestation(options));
+  const attestor = verifyStartAttestation(options);
+  if (!attestor)
+    fail('Cannot verify the scoped start signature. Set POLYFORGE_AUTHORITY to the project trust file that includes the original attestor public key.');
+  checkPrApproval(state.inputs, attestation, attestor);
 }
 
 function decisionSubjects(state) {
