@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createLocalCustody } from '../runtime/scheduler-local-custody.mjs';
@@ -67,4 +67,27 @@ test('a crash between the log append and the head write is recovered on the next
   // A head two records behind, or ahead of the log, is not recoverable.
   writeFileSync(head, JSON.stringify({ seq: 1, hash: JSON.parse(readFileSync(log, 'utf8').split('\n')[0]).hash }));
   assert.throws(() => reopened.read(), /scheduler_anchor_invalid/);
+});
+
+test('a crash during initialization and a torn final append are both recovered', () => {
+  const a = make(); rmSync(path.join(a.dir, 'head.json'));
+  const reopened = createLocalCustody({ dir: a.dir, id: 'local' });
+  assert.equal(reopened.read().document.revision, 0, 'genesis without a head is repaired');
+  const b = make(); b.custody.compareAndCommit(0, next(b.custody.read().document));
+  appendFileSync(path.join(b.dir, 'ledger.jsonl'), '{"seq":3,"prev":"x"'); // append that never finished
+  assert.equal(b.custody.read().document.revision, 1, 'the unfinished append is not committed');
+  assert.equal(b.custody.compareAndCommit(1, next(b.custody.read().document)), true);
+  assert.equal(createLocalCustody({ dir: b.dir, id: 'local' }).read().document.revision, 2);
+});
+
+test('readers do not see false tampering while a writer commits', async () => {
+  const { dir, custody } = make();
+  const code = `import { createLocalCustody } from ${JSON.stringify(new URL('../runtime/scheduler-local-custody.mjs', import.meta.url).href)};
+const c = createLocalCustody({ dir: ${JSON.stringify(dir)}, id: 'local' });
+for (let i = 0; i < 60; i++) { const d = c.read().document; c.compareAndCommit(d.revision, { ...d, revision: d.revision + 1 }); }`;
+  const writer = import('node:child_process').then(({ spawn }) => new Promise(resolve => { const p = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: 'inherit' }); p.on('exit', resolve); }));
+  let failures = 0, reads = 0, done = false; writer.then(() => { done = true; });
+  while (!done) { try { custody.read(); reads++; } catch (error) { failures++; } await new Promise(r => setImmediate(r)); }
+  assert.equal(failures, 0, `${failures} false errors in ${reads} reads`);
+  assert.ok(custody.read().document.revision >= 1);
 });

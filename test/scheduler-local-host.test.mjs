@@ -88,3 +88,35 @@ test('proposal is required, recorded once, and the gate needs this run own enabl
   assert.equal(localSchedulingEnabled(project, 'constructor', 'sha256:x', home), false, 'inherited properties are not enable records');
   assert.equal(localSchedulingEnabled(project, 'run', 'sha256:other', home), false, 'a different plan digest is not enabled');
 });
+
+test('plan replay returns the stored decision and never revives a released reservation', t => {
+  const { project, home, release, models, proposal } = fixture(t);
+  proposeScheduling({ project, runId: 'run', releaseRoot: release }, proposal);
+  const host = openLocalHost({ project, home, models, releaseRoot: release });
+  host.enable('run', {});
+  const first = host.plan('run', { requestIds: ['r1', 'r2'] }), again = host.plan('run', { requestIds: ['r1', 'r2'] });
+  assert.equal(again.duplicate, true); assert.deepEqual(again.decision, JSON.parse(JSON.stringify(first.decision)), 'stored result, as persisted');
+  host.neverStarted('run', { entryId: 'r1', executionId: 'x', session: 'y' });
+  assert.throws(() => host.plan('run', { requestIds: ['r1', 'r2'] }), /request_already_reserved|entry|reserved/);
+  assert.throws(() => host.plan('run', { requestIds: ['r1'] }), /request_already_reserved|entry|reserved/);
+});
+
+test('enable with a different lead is not a replay, and a rejected proposal is replaced before enable is possible', t => {
+  const { project, home, release, models, proposal } = fixture(t);
+  assert.throws(() => proposeScheduling({ project, runId: 'run', releaseRoot: release }, { ...proposal, policy: { ...proposal.policy, maxAgentsPerProject: 0 } }), /Invalid scheduling policy/);
+  proposeScheduling({ project, runId: 'run', releaseRoot: release }, proposal);
+  const host = openLocalHost({ project, home, models, releaseRoot: release });
+  host.enable('run', { leadExecutionId: 'lead-a' });
+  assert.throws(() => host.enable('run', { leadExecutionId: 'lead-b' }), /already_enabled|lead/);
+});
+
+test('admission is refused against a frozen checkpoint', t => {
+  const { project, home, release, models, proposal } = fixture(t);
+  proposeScheduling({ project, runId: 'run', releaseRoot: release }, proposal);
+  const host = openLocalHost({ project, home, models, releaseRoot: release });
+  host.enable('run', {});
+  const file = path.join(project, '.polyforge', 'local', 'runs', 'run.json'), state = JSON.parse(readFileSync(file, 'utf8'));
+  delete state.checksum; state.handoff = { transferId: 'tx', time: new Date().toISOString() };
+  state.checksum = createHash('sha256').update(JSON.stringify(state)).digest('hex'); writeFileSync(file, JSON.stringify(state));
+  assert.throws(() => host.plan('run', { requestIds: ['r1'] }), /run_frozen_for_handoff/);
+});

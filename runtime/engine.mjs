@@ -15,6 +15,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { localSchedulingEnabled, localUnsettledEntries } from './scheduler-local-state.mjs';
 import { sha256 } from '../shared/adlc/scheduling/canonical.mjs';
+import { normalizePolicy } from '../shared/adlc/scheduling/index.mjs';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { evaluateAdmission, evaluateSubmission } from '../shared/adlc/runtime/small-change.mjs';
@@ -1478,6 +1479,10 @@ export function proposeScheduling(opts, proposal) {
     if (!plain(proposal) || !plain(proposal.policy) || !Array.isArray(proposal.pools) || !plain(proposal.projectConfig) || !plain(proposal.deliveryLimits))
       fail('Scheduling proposal requires policy, pools, projectConfig and deliveryLimits');
     const next = { policy: proposal.policy, pools: proposal.pools, projectConfig: proposal.projectConfig, deliveryLimits: proposal.deliveryLimits };
+    // Reject what enable would reject, before saving: a saved bad proposal cannot be replaced.
+    try { normalizePolicy(next.policy); } catch (error) { fail(`Invalid scheduling policy: ${error.message}`); }
+    const caps = [next.policy.maxAgentsPerProject, next.policy.maxAgentsPerProvider].filter(v => v !== undefined);
+    if (caps.some(v => !Number.isSafeInteger(v) || v < 1)) fail('Invalid scheduling policy: agent caps must be positive integers');
     if (c.state.schedulingProposal && sha256(c.state.schedulingProposal) === sha256(next)) return { status: 'unchanged' };
     if (c.state.schedulingProposal) fail('scheduling_proposal_exists');
     c.state.schedulingProposal = structuredClone(next);
@@ -1552,7 +1557,8 @@ export async function freezeForHandoff(opts, stage) {
       pending?.discard();
     }
     };
-    return c.state.scheduling ? withLocks([schedulingRoot(c.state.project)], freeze) : freeze();
+    const scheduledRun = c.state.scheduling || c.graph.id === 'implementation' && c.graph.version === '0.2.0' || c.state.inputs?.delivery_scheduling;
+    return scheduledRun ? withLocks([schedulingRoot(c.state.project)], freeze) : freeze();
   });
 }
 

@@ -1,26 +1,47 @@
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { commonRoot } from './project-path.mjs';
 import { dispatchIds } from './opencode-dispatch.mjs';
 
 const dispatchable = new Set(['reserved', 'sent', 'starting']);
 
-// Dispatch a reserved entry, then record the start. IDs are deterministic, so a
-// crash or a failed prompt can be retried without a second session or message.
-// A failure releases the reservation only when OpenCode proves no session
-// exists; any uncertain outcome leaves it reserved for an explicit retry.
+// Dispatch a reserved entry, then record the start. IDs are deterministic
+// (project common root, run, entry), so a crash or a failed prompt can be
+// retried without a second session or message.
+//
+// Before the first request an attempt record is created exclusively. It binds
+// the reservation to one OpenCode server, so a retry against another server is
+// refused. Only the call that created the record may release the reservation,
+// and only when session creation itself was rejected and the session is proved
+// absent (404). Every other failure leaves it reserved for an explicit retry.
+// Concurrent dispatches of one entry are not serialized; run one lead per run.
 export async function dispatchAndStart({ host, dispatcher, project, runId, entryId, prompt, metadata }) {
   const entry = host.custody.read().document.entries.find(e => e.entryId === entryId && e.runId === runId);
   if (!entry) throw new Error('entry_unavailable');
-  const { sessionId } = dispatchIds({ project, runId, entryId });
-  if (entry.state === 'running' && entry.session === sessionId)
-    return { status: 'start', duplicate: true, entry };
+  const { sessionId } = dispatchIds({ project: commonRoot(project), runId, entryId });
+  if (entry.state === 'running' && entry.session === sessionId) return { status: 'start', duplicate: true, entry };
   if (!dispatchable.has(entry.state)) throw new Error('entry_not_dispatchable');
+
+  const dir = path.join(host.dir, 'dispatch'), file = path.join(dir, `${sessionId}.json`);
+  mkdirSync(dir, { recursive: true });
+  let creator = false;
+  try { closeSync(openSync(file, 'wx', 0o600)); writeFileSync(file, JSON.stringify({ server: dispatcher.baseUrl, entryId, runId })); creator = true; }
+  catch (error) { if (error.code !== 'EEXIST') throw error; }
+  if (!creator) {
+    let recorded;
+    try { recorded = JSON.parse(readFileSync(file, 'utf8')); } catch { recorded = null; }
+    if (recorded && recorded.server !== dispatcher.baseUrl) throw new Error('dispatch_server_mismatch');
+  }
   let receipt;
   try {
-    receipt = await dispatcher.dispatch({ project, runId, entryId, title: `${runId}:${entry.ticketId ?? entryId}`,
+    receipt = await dispatcher.dispatch({ project: commonRoot(project), runId, entryId, title: `${runId}:${entry.ticketId ?? entryId}`,
       model: entry.model ? { providerID: entry.vendor, id: entry.model } : undefined, text: prompt,
       metadata: { ...metadata, reservation: entryId, runId } });
   } catch (error) {
     let absent = false;
-    try { absent = (await dispatcher.sessionExists(sessionId)) === false; } catch { /* uncertain: keep the reservation */ }
+    if (creator && error.stage === 'session' && error.status >= 400 && error.status < 500) {
+      try { absent = (await dispatcher.sessionExists(sessionId)) === false; } catch { /* uncertain: keep the reservation */ }
+    }
     if (absent) host.neverStarted(runId, { entryId, executionId: sessionId, session: sessionId });
     throw error;
   }

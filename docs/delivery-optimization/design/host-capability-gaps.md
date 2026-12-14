@@ -54,14 +54,18 @@ as an implementation of it. Portable now runs scheduling through a local host
   the execution. `localProfile` declares `operator-protected` custody for the
   controller without any protection check behind it.
 - **Dispatch and receipts:** `opencode-dispatch.mjs` and `scheduler-dispatch.mjs`
-  create the session and prompt with deterministic IDs derived from project,
-  run and entry (idempotency verified on OpenCode 2.5.1 for session and prompt
-  creation). A failed dispatch releases the reservation only when OpenCode
-  returns 404 for the session; any uncertain outcome (accepted prompt with a lost
-  reply, a failing probe) leaves it reserved for an explicit retry. Only the
-  session ID reaches the ledger. The message ID and the requested and reported
-  model are printed in the command result, not stored. There is no independent
-  attestor: cost and model data are best-effort records for spot checks.
+  create the session and prompt with deterministic IDs derived from the
+  repository common root, run and entry (session and prompt creation idempotency
+  verified on OpenCode 2.5.1). Before the first request an attempt record binds
+  the reservation to one OpenCode server; a retry against another server is
+  refused. Only the call that created that record may release the reservation,
+  and only when session creation itself was rejected with a 4xx and the session
+  is proved absent (404). Every other failure leaves it reserved for an explicit
+  retry. Concurrent dispatches of one entry are not serialized: run one lead per
+  run. Only the session ID reaches the ledger. The message ID and the requested
+  and reported model are printed in the command result, not stored. There is no
+  independent attestor: cost and model data are best-effort records for spot
+  checks.
   Whether OpenCode runs the session in the intended project directory is not
   verified; dispatch sends none.
 - **Engine gate:** a scheduled run may start and plan tickets without a host.
@@ -69,7 +73,8 @@ as an implementation of it. Portable now runs scheduling through a local host
   the checkpoint) and `schedule enable` are required. The gate checks that this
   run has its own enable record for the current plan. It is an enable check,
   not proof of admission, and `publishCouncil` has no gate call. Handoff freeze
-  refuses while this run has unreleased local reservations.
+  refuses while this run has unreleased local reservations, holds the scheduling
+  root lock while it freezes, and admission is refused against a frozen checkpoint.
 - **Known limitations:** reworking the approved plan after `enable` is not
   supported (start a new run); `schedule checkpoint` and `resume` do not read the
   local ledger; the end-to-end path from `start` through real graph progression

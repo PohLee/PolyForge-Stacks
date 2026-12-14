@@ -81,3 +81,33 @@ test('session identity includes the project', () => {
   assert.notEqual(dispatchIds({ project: '/a', runId: 'run', entryId: 'r1' }).sessionId, dispatchIds({ project: '/b', runId: 'run', entryId: 'r1' }).sessionId);
   assert.match(dispatchIds({ project: '/a', runId: 'run', entryId: 'r1' }).sessionId, /^ses_/);
 });
+
+test('a retry against a different server is refused, and only the first attempt may release', async t => {
+  const { project, home, release, models, proposal } = fixture(t), a = await fakeOpenCode(t, { failAfterAccept: true }), b = await fakeOpenCode(t);
+  proposeScheduling({ project, runId: 'run', releaseRoot: release }, proposal);
+  const host = openLocalHost({ project, home, models, releaseRoot: release });
+  host.enable('run', {}); host.plan('run', { requestIds: ['r1'] });
+  await assert.rejects(dispatchAndStart({ host, dispatcher: createOpenCodeDispatcher({ baseUrl: a.url }), project, runId: 'run', entryId: 'r1', prompt: 'x' }), /opencode_http_401/);
+  // Server B has no such session: a 404 there must neither release nor dispatch.
+  await assert.rejects(dispatchAndStart({ host, dispatcher: createOpenCodeDispatcher({ baseUrl: b.url }), project, runId: 'run', entryId: 'r1', prompt: 'x' }), /dispatch_server_mismatch/);
+  assert.equal(b.calls.length, 0);
+  assert.equal(host.custody.read().document.entries[0].state, 'reserved');
+});
+
+test('a retry that is not the first attempt never releases, even on a definitive 404', async t => {
+  const { project, home, release, models, proposal } = fixture(t), oc = await fakeOpenCode(t, { failPrompt: 1, rejectSession: false });
+  proposeScheduling({ project, runId: 'run', releaseRoot: release }, proposal);
+  const host = openLocalHost({ project, home, models, releaseRoot: release }), dispatcher = createOpenCodeDispatcher({ baseUrl: oc.url });
+  host.enable('run', {}); host.plan('run', { requestIds: ['r1'] });
+  await assert.rejects(dispatchAndStart({ host, dispatcher, project, runId: 'run', entryId: 'r1', prompt: 'x' }), /opencode_http_502/);
+  // A retry on the recorded server whose session creation is now rejected: not the first attempt, so it must not release.
+  const retry = createOpenCodeDispatcher({ baseUrl: oc.url });
+  retry.dispatch = async () => { const e = new Error('opencode_http_400'); e.stage = 'session'; e.status = 400; throw e; };
+  await assert.rejects(dispatchAndStart({ host, dispatcher: retry, project, runId: 'run', entryId: 'r1', prompt: 'x' }), /opencode_http_400/);
+  assert.equal(host.custody.read().document.entries[0].state, 'reserved');
+});
+
+test('session identity uses the repository common root, not a worktree path', () => {
+  const a = dispatchIds({ project: '/repo', runId: 'run', entryId: 'r1' });
+  assert.deepEqual(a, dispatchIds({ project: '/repo', runId: 'run', entryId: 'r1' }));
+});

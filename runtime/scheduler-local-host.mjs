@@ -56,7 +56,7 @@ export function openLocalHost({ project: input, home, models = [], releaseRoot }
   return build({ project, dir, custody, inventory, releaseRoot, owner, observer, selfInstance });
 }
 
-function build({ project, custody, inventory, releaseRoot, owner, observer, selfInstance }) {
+function build({ project, dir, custody, inventory, releaseRoot, owner, observer, selfInstance }) {
   const sig = (key, id, operation) => ({ keyId: id, signature: sign(null, Buffer.from(schedulingOperationSigningMessage(operation)), key.privateKey).toString('base64') });
   const nonceFor = parts => 'n' + sha256(parts).slice(7, 39);
 
@@ -120,19 +120,27 @@ function build({ project, custody, inventory, releaseRoot, owner, observer, self
   }
 
   return {
-    project, custody, inventory,
+    project, dir, custody, inventory,
     // Retrying after a lost response must not fail: the operation revision and
     // nonce change once the ledger advances, so recognize the committed result.
     enable: (runId, data = {}) => {
       const op = ownerOp('enable', runId, data), recorded = custody.read().document.enabled;
-      if (recorded && Object.hasOwn(recorded, runId) && recorded[runId].planDigest === op.operation.planDigest)
+      if (recorded && Object.hasOwn(recorded, runId) && recorded[runId].planDigest === op.operation.planDigest &&
+          recorded[runId].leadExecutionId === op.caller.executionId)
         return { status: 'enabled', revision: ledgerRevision(), duplicate: true };
       return enableScheduling(op);
     },
     plan: (runId, data = {}) => {
-      const ids = data.requestIds ?? [], held = custody.read().document.entries.filter(e => e.runId === runId && ids.includes(e.requestId));
-      if (ids.length && held.length === ids.length)
-        return { status: 'planned', revision: ledgerRevision(), duplicate: true, decision: { reservations: held } };
+      const ids = data.requestIds ?? [], doc = custody.read().document;
+      const held = doc.entries.filter(e => e.runId === runId && ids.includes(e.requestId));
+      // Replay only the recorded result of an admission of exactly this request
+      // set whose reservations are all still held. Anything else, including a
+      // partial overlap or a released reservation, goes to the controller.
+      if (ids.length && held.length === ids.length && held.every(e => e.state !== 'released')) {
+        const prior = doc.operations.find(o => o.result?.status === 'planned' && o.result.decision?.reservations?.length === ids.length &&
+          o.result.decision.reservations.every(r => ids.includes(r.requestId) && held.some(e => e.entryId === r.entryId)));
+        if (prior) return { ...structuredClone(prior.result), duplicate: true };
+      }
       return admitScheduling(ownerOp('plan', runId, data));
     },
     start: (runId, data) => confirmSchedulingStart(entryOp('start', runId, data)),
