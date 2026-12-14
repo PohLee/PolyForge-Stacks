@@ -51,7 +51,8 @@ function load(logFile, headFile) {
 }
 
 // Unlocked readers can still observe a commit in progress; retry before
-// declaring tampering. Locked writers never need this.
+// declaring tampering. Locked writers never need this. A lock left behind by a
+// killed process is not cleared automatically (see scheduler-store withLocks).
 function loadStable(logFile, headFile) {
   let error;
   for (let attempt = 0; attempt < 8; attempt++) {
@@ -82,7 +83,8 @@ export function createLocalCustody({ dir, id }) {
   // head failure is repaired by the next writer rather than reported as failure.
   const append = document => {
     const { record: current, torn } = load(logFile, headFile);
-    if (torn) truncateSync(logFile, readFileSync(logFile, 'utf8').lastIndexOf('\n') + 1);
+    // Byte offset, not a character offset: records may contain non-ASCII text.
+    if (torn) truncateSync(logFile, readFileSync(logFile).lastIndexOf(0x0a) + 1);
     if (current?.headBehind) writeHead(current.seq, current.hash);
     const seq = (current?.seq ?? 0) + 1, prev = current?.hash ?? null, hash = linkHash(seq, prev, document);
     const fd = openSync(logFile, 'a', 0o600);

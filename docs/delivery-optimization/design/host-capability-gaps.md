@@ -56,7 +56,8 @@ as an implementation of it. Portable now runs scheduling through a local host
 - **Dispatch and receipts:** `opencode-dispatch.mjs` and `scheduler-dispatch.mjs`
   create the session and prompt with deterministic IDs derived from the
   repository common root, run and entry (session and prompt creation idempotency
-  verified on OpenCode 2.5.1). Before the first request an attempt record binds
+  checked by hand against a real OpenCode 2.5.1 server with `resume:false`, no
+  model call; the repository tests use a fake). Before the first request an attempt record binds
   the reservation to one OpenCode server; a retry against another server is
   refused. Only the call that created that record may release the reservation,
   and only when session creation itself was rejected with a 4xx and the session
@@ -69,13 +70,19 @@ as an implementation of it. Portable now runs scheduling through a local host
   Whether OpenCode runs the session in the intended project directory is not
   verified; dispatch sends none.
 - **Engine gate:** a scheduled run may start and plan tickets without a host.
-  After `plan-tickets` completes, `schedule propose` (records the proposal in
+  After `plan-tickets` completes, `status`, `submit`, `review`, `decide` and the
+  other gated engine calls refuse until the steps below are done: `schedule propose` (records the proposal in
   the checkpoint) and `schedule enable` are required. The gate checks that this
   run has its own enable record for the current plan. It is an enable check,
   not proof of admission, and `publishCouncil` has no gate call. Handoff freeze
   refuses while this run has unreleased local reservations, holds the scheduling
   root lock while it freezes, and admission is refused against a frozen checkpoint.
-- **Known limitations:** reworking the approved plan after `enable` is not
+- **Known limitations:** a lock left behind by a killed process (for example
+  `custody/.scheduler.lock`) is never cleared automatically and blocks every later
+  open with a `Scheduling scope is locked` error that names the file; confirm no
+  process is using it, then delete it, and the ledger repairs itself on the next
+  commit. Requests have no timeout, so a hung OpenCode server hangs the CLI while
+  the entry stays reserved.  reworking the approved plan after `enable` is not
   supported (start a new run); `schedule checkpoint` and `resume` do not read the
   local ledger; the end-to-end path from `start` through real graph progression
   to `propose`/`enable` has not been exercised, only checkpoints with a completed

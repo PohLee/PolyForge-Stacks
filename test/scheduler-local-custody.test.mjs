@@ -91,3 +91,19 @@ for (let i = 0; i < 60; i++) { const d = c.read().document; c.compareAndCommit(d
   assert.equal(failures, 0, `${failures} false errors in ${reads} reads`);
   assert.ok(custody.read().document.revision >= 1);
 });
+
+test('torn-append recovery truncates by bytes when committed records contain non-ASCII text', () => {
+  const { dir, custody } = make();
+  custody.compareAndCommit(0, next(custody.read().document, { intents: [{ project: 'C:/项目/测试 — résumé' }] }));
+  appendFileSync(path.join(dir, 'ledger.jsonl'), '{"seq":3,"prev":"unfinished 项目"');
+  assert.equal(custody.compareAndCommit(1, next(custody.read().document)), true);
+  const reopened = createLocalCustody({ dir, id: 'local' });
+  assert.equal(reopened.read().document.revision, 2);
+  assert.equal(reopened.read().document.intents[0].project, 'C:/项目/测试 — résumé');
+});
+
+test('a leftover lock from a killed process is reported by name, not silently cleared', () => {
+  const { dir } = make();
+  writeFileSync(path.join(dir, 'lock', '.scheduler.lock'), '');
+  assert.throws(() => createLocalCustody({ dir, id: 'local' }), /Scheduling scope is locked.*\.scheduler\.lock/);
+});

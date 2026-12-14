@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { openLocalHost } from '../runtime/scheduler-local-host.mjs';
 import { createOpenCodeDispatcher, dispatchIds } from '../runtime/opencode-dispatch.mjs';
 import { dispatchAndStart } from '../runtime/scheduler-dispatch.mjs';
@@ -110,4 +112,27 @@ test('a retry that is not the first attempt never releases, even on a definitive
 test('session identity uses the repository common root, not a worktree path', () => {
   const a = dispatchIds({ project: '/repo', runId: 'run', entryId: 'r1' });
   assert.deepEqual(a, dispatchIds({ project: '/repo', runId: 'run', entryId: 'r1' }));
+});
+
+test('an empty or corrupt attempt record refuses dispatch instead of disabling the server binding', async t => {
+  const { project, home, release, models, proposal } = fixture(t), oc = await fakeOpenCode(t);
+  proposeScheduling({ project, runId: 'run', releaseRoot: release }, proposal);
+  const host = openLocalHost({ project, home, models, releaseRoot: release }), dispatcher = createOpenCodeDispatcher({ baseUrl: oc.url });
+  host.enable('run', {}); host.plan('run', { requestIds: ['r1'] });
+  const { sessionId } = dispatchIds({ project: (await import('../runtime/project-path.mjs')).commonRoot(project), runId: 'run', entryId: 'r1' });
+  mkdirSync(path.join(host.dir, 'dispatch'), { recursive: true });
+  for (const content of ['', '{"nope":']) {
+    writeFileSync(path.join(host.dir, 'dispatch', `${sessionId}.json`), content);
+    await assert.rejects(dispatchAndStart({ host, dispatcher, project, runId: 'run', entryId: 'r1', prompt: 'x' }), /dispatch_attempt_record_invalid/);
+  }
+  assert.equal(oc.calls.length, 0);
+});
+
+test('a failed release does not hide the original OpenCode error', async t => {
+  const { project, home, release, models, proposal } = fixture(t), oc = await fakeOpenCode(t, { rejectSession: true });
+  proposeScheduling({ project, runId: 'run', releaseRoot: release }, proposal);
+  const host = openLocalHost({ project, home, models, releaseRoot: release });
+  host.enable('run', {}); host.plan('run', { requestIds: ['r1'] });
+  host.neverStarted = () => { throw new Error('release_failed'); };
+  await assert.rejects(dispatchAndStart({ host, dispatcher: createOpenCodeDispatcher({ baseUrl: oc.url }), project, runId: 'run', entryId: 'r1', prompt: 'x' }), /opencode_http_400/);
 });

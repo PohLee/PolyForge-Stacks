@@ -1,5 +1,5 @@
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { instanceId } from '../shared/adlc/continuity/index.mjs';
 import { normalizePolicy, sha256 } from '../shared/adlc/scheduling/index.mjs';
@@ -27,10 +27,18 @@ const FIXED_ISSUED = '2020-01-01T00:00:00.000Z', FIXED_EXPIRES = '2100-01-01T00:
 const fail = code => { throw new Error(code); };
 
 
+const atomicWrite = (file, text) => {
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, text, { mode: 0o600 });
+  renameSync(temp, file);
+};
+
+// Exclusive create, then read back, so two first-time opens agree on one key.
 function loadKey(file) {
   if (!existsSync(file)) {
     const pair = generateKeyPairSync('ed25519');
-    writeFileSync(file, pair.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+    try { writeFileSync(file, pair.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600, flag: 'wx' }); }
+    catch (error) { if (error.code !== 'EEXIST') throw error; }
   }
   const privateKey = createPrivateKey(readFileSync(file, 'utf8'));
   return { privateKey, publicKey: createPublicKey(privateKey), publicPem: createPublicKey(privateKey).export({ type: 'spki', format: 'pem' }) };
@@ -44,12 +52,12 @@ export function openLocalHost({ project: input, home, models = [], releaseRoot }
   const owner = loadKey(path.join(dir, 'owner.pem')), observer = loadKey(path.join(dir, 'observer.pem')), instance = loadKey(path.join(dir, 'instance.pem'));
   const custodyId = `local:${path.basename(dir)}`, authorityFile = path.join(dir, 'authority.json');
   const modelsFile = path.join(dir, 'models.json');
-  if (models.length) writeFileSync(modelsFile, JSON.stringify(models));
+  if (models.length) atomicWrite(modelsFile, JSON.stringify(models));
   const inventory = existsSync(modelsFile) ? JSON.parse(readFileSync(modelsFile, 'utf8')) : [];
-  writeFileSync(authorityFile, JSON.stringify({ project, scheduling: { enabled: true, custodyId },
+  atomicWrite(authorityFile, JSON.stringify({ project, scheduling: { enabled: true, custodyId },
     keys: [{ id: OWNER, kind: 'human', roles: ['human-owner'], publicKey: owner.publicPem },
       { id: OBSERVER, kind: 'attestor', roles: ['evidence-attestor'], publicKey: observer.publicPem }],
-    models: inventory }), { mode: 0o600 });
+    models: inventory }));
   process.env.POLYFORGE_AUTHORITY = authorityFile;
   const custody = createLocalCustody({ dir: path.join(dir, 'custody'), id: custodyId });
   const selfInstance = instanceId(instance.publicKey);
@@ -126,7 +134,7 @@ function build({ project, dir, custody, inventory, releaseRoot, owner, observer,
     enable: (runId, data = {}) => {
       const op = ownerOp('enable', runId, data), recorded = custody.read().document.enabled;
       if (recorded && Object.hasOwn(recorded, runId) && recorded[runId].planDigest === op.operation.planDigest &&
-          recorded[runId].leadExecutionId === op.caller.executionId)
+          recorded[runId].leadExecutionId === op.caller.executionId && recorded[runId].leadActorId === op.factsReceipt.claims.leadActorId)
         return { status: 'enabled', revision: ledgerRevision(), duplicate: true };
       return enableScheduling(op);
     },

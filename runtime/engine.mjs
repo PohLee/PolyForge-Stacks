@@ -157,8 +157,9 @@ export function readCheckpoint({ project, runId, releaseRoot } = {}) {
 function requireSchedulingHost(c) {
   if (c.graph.id === 'implementation-continue' && c.graph.version === '0.1.0')
     fail('parent_obligation_state_and_inherited_budgets_required');
-  // A scheduled run may be inspected and may plan its tickets without a host.
-  // Once the plan exists, engine calls refuse until the local host has an enable
+  // A scheduled run may start and plan its tickets without a host. Once
+  // plan-tickets has completed, status, submit, review, decide and the other
+  // gated calls refuse until the local host has an enable
   // record for this run and this exact plan. That is an enable check, not proof
   // of admission: no reservation is required to continue.
   if ((c.graph.id === 'implementation' && c.graph.version === '0.2.0' || c.state.inputs?.delivery_scheduling) &&

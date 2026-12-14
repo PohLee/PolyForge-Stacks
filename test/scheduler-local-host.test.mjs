@@ -120,3 +120,19 @@ test('admission is refused against a frozen checkpoint', t => {
   state.checksum = createHash('sha256').update(JSON.stringify(state)).digest('hex'); writeFileSync(file, JSON.stringify(state));
   assert.throws(() => host.plan('run', { requestIds: ['r1'] }), /run_frozen_for_handoff/);
 });
+
+test('two first-time opens agree on one set of keys', t => {
+  const { project, home, release, models } = fixture(t);
+  const a = openLocalHost({ project, home, models, releaseRoot: release }), b = openLocalHost({ project, home, releaseRoot: release });
+  assert.equal(a.dir, b.dir);
+  assert.equal(JSON.parse(readFileSync(path.join(a.dir, 'authority.json'), 'utf8')).keys.length, 2);
+});
+
+test('enable replay with a different lead actor is not a replay', t => {
+  const { project, home, release, models, proposal } = fixture(t);
+  proposeScheduling({ project, runId: 'run', releaseRoot: release }, proposal);
+  const host = openLocalHost({ project, home, models, releaseRoot: release });
+  host.enable('run', { leadActorId: 'lead-a' });
+  assert.throws(() => host.enable('run', { leadActorId: 'lead-b' }), /already_enabled|lead/);
+  assert.equal(host.enable('run', { leadActorId: 'lead-a' }).duplicate, true);
+});

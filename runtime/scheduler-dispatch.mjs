@@ -1,4 +1,4 @@
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { commonRoot } from './project-path.mjs';
 import { dispatchIds } from './opencode-dispatch.mjs';
@@ -24,13 +24,19 @@ export async function dispatchAndStart({ host, dispatcher, project, runId, entry
 
   const dir = path.join(host.dir, 'dispatch'), file = path.join(dir, `${sessionId}.json`);
   mkdirSync(dir, { recursive: true });
+  // The record is written whole to a temp file and linked into place, so it is
+  // never visible empty. link fails if the record exists: that call is a retry.
   let creator = false;
-  try { closeSync(openSync(file, 'wx', 0o600)); writeFileSync(file, JSON.stringify({ server: dispatcher.baseUrl, entryId, runId })); creator = true; }
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, JSON.stringify({ server: dispatcher.baseUrl, entryId, runId }), { mode: 0o600 });
+  try { linkSync(temp, file); creator = true; }
   catch (error) { if (error.code !== 'EEXIST') throw error; }
+  finally { unlinkSync(temp); }
   if (!creator) {
     let recorded;
     try { recorded = JSON.parse(readFileSync(file, 'utf8')); } catch { recorded = null; }
-    if (recorded && recorded.server !== dispatcher.baseUrl) throw new Error('dispatch_server_mismatch');
+    if (typeof recorded?.server !== 'string') throw new Error('dispatch_attempt_record_invalid');
+    if (recorded.server !== dispatcher.baseUrl) throw new Error('dispatch_server_mismatch');
   }
   let receipt;
   try {
@@ -42,7 +48,8 @@ export async function dispatchAndStart({ host, dispatcher, project, runId, entry
     if (creator && error.stage === 'session' && error.status >= 400 && error.status < 500) {
       try { absent = (await dispatcher.sessionExists(sessionId)) === false; } catch { /* uncertain: keep the reservation */ }
     }
-    if (absent) host.neverStarted(runId, { entryId, executionId: sessionId, session: sessionId });
+    // Never let a failed release hide the original dispatch error.
+    if (absent) { try { host.neverStarted(runId, { entryId, executionId: sessionId, session: sessionId }); } catch { /* reservation stays; the dispatch error below is the cause */ } }
     throw error;
   }
   const started = host.start(runId, { entryId, executionId: receipt.sessionId, session: receipt.sessionId });
