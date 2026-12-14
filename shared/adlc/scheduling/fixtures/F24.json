@@ -1,0 +1,35 @@
+{
+  "schema": "polyforge.scheduling-fixture/1",
+  "id": "F24",
+  "pins": {
+    "kernel": "1.0.0",
+    "policy": "deliveryScheduling@1"
+  },
+  "initial": {
+    "seats": [
+      "a",
+      "b",
+      "c"
+    ],
+    "originals": [
+      {
+        "findingId": "f1",
+        "seat": "a",
+        "text": "one"
+      },
+      {
+        "findingId": "f2",
+        "seat": "b",
+        "text": "duplicate"
+      },
+      {
+        "findingId": "f3",
+        "seat": "c",
+        "text": "different"
+      }
+    ]
+  },
+  "steps": [],
+  "branches": [],
+  "controls": []
+}

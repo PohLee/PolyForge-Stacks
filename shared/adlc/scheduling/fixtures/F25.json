@@ -1,0 +1,18 @@
+{
+  "schema": "polyforge.scheduling-fixture/1",
+  "id": "F25",
+  "pins": {
+    "kernel": "1.0.0",
+    "policy": "deliveryScheduling@1"
+  },
+  "initial": {
+    "scopeKey": "wave1",
+    "baselineRound": null,
+    "noImprovement": 0,
+    "status": "active",
+    "examples": []
+  },
+  "steps": [],
+  "branches": [],
+  "controls": []
+}

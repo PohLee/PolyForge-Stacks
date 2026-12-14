@@ -1,0 +1,99 @@
+{
+  "schema": "polyforge.scheduling-fixture/1",
+  "id": "F12",
+  "prd": [
+    "P1-01"
+  ],
+  "pins": {
+    "kernel": "1.0.0",
+    "policy": "deliveryScheduling@1"
+  },
+  "capabilities": {},
+  "initial": {
+    "policy": {
+      "maxAgentsPerProject": 2
+    },
+    "pools": [
+      {
+        "poolId": "a",
+        "maxAgents": 3
+      }
+    ],
+    "requests": [
+      {
+        "requestId": "db",
+        "ticketId": "db",
+        "projectId": "p1",
+        "waveId": "w1",
+        "deliveryKey": "d1",
+        "pool": "a",
+        "role": "development",
+        "class": "other-ready",
+        "readyAt": "2026-01-01T00:00:00Z",
+        "groupId": "g",
+        "resources": [
+          {
+            "kind": "databaseJob",
+            "mode": "shared"
+          },
+          {
+            "kind": "fullSuite",
+            "mode": "shared"
+          }
+        ]
+      },
+      {
+        "requestId": "suite",
+        "ticketId": "suite",
+        "projectId": "p1",
+        "waveId": "w1",
+        "deliveryKey": "d1",
+        "pool": "a",
+        "role": "development",
+        "class": "other-ready",
+        "readyAt": "2026-01-01T00:00:00Z",
+        "groupId": "g"
+      }
+    ],
+    "ledger": [
+      {
+        "entryId": "legacy",
+        "state": "running",
+        "projectId": "p1",
+        "waveId": "w1",
+        "deliveryKey": "d1",
+        "pool": "a"
+      }
+    ],
+    "expected": [],
+    "writerLease": true,
+    "legacyDispatchers": "drained",
+    "eligibility": {
+      "db": {
+        "trusted": true,
+        "dependenciesSatisfied": true,
+        "preReview": {
+          "status": "pass"
+        },
+        "baselineReport": {
+          "status": "accept"
+        },
+        "seatResolvable": true
+      },
+      "suite": {
+        "trusted": true,
+        "dependenciesSatisfied": true,
+        "preReview": {
+          "status": "pass"
+        },
+        "baselineReport": {
+          "status": "accept"
+        },
+        "seatResolvable": true
+      }
+    }
+  },
+  "steps": [],
+  "branches": [],
+  "controls": []
+}

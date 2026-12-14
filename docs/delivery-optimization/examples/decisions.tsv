@@ -1,0 +1,8 @@
+schemaVersion	seq	eventId	decisionId	atUtc	projectId	deliveryId	runId	scopeRef	subjectVersion	actorRef	role	modelRef	action	status	choice	reason	alternative	evidenceRef	authorityRef	supersedes
+1	1	E1	D1	2026-12-13T01:00:00Z	demo	delivery-1	run-1	wave-1	subject@1	agent-1	lead-engineer	unknown	check-order	proposed	Check phone layout first	Narrow screens may hide Download	Start on desktop	scope@1	pending:A1	
+1	2	E2	D1	2026-12-13T01:01:00Z	demo	delivery-1	run-1	wave-1	subject@1	owner-1	project-owner		check-order	approved	Check phone layout first	Within scope	Start on desktop	scope@1	approval:A1	
+1	3	E3	D1	2026-12-13T01:02:00Z	demo	delivery-1	run-1	wave-1	subject@1	agent-1	lead-engineer	unknown	check-order	executed	Check phone layout first	Phone check ran	Start on desktop	operation:O1	approval:A1	
+1	4	E4	D2	2026-12-13T01:03:00Z	demo	delivery-1	run-1	wave-1	subject@1	agent-1	lead-engineer	unknown	check-order	proposed	Check desktop before tablet	Tablet maintenance\nResume later	Wait for tablet	schedule@2	pending:A2	D1
+1	5	E5	D2	2026-12-13T01:04:00Z	demo	delivery-1	run-1	wave-1	subject@1	owner-1	project-owner		check-order	approved	Check desktop before tablet	Both checks remain required	Wait for tablet	schedule@2	approval:A2	D1
+1	6	E6	D1	2026-12-13T01:04:00Z	demo	delivery-1	run-1	wave-1	subject@1	agent-1	lead-engineer	unknown	check-order	superseded	Replace remaining order with D2	New order approved	Keep original order	decision:D2	approval:A2	
+1	7	E7	D2	2026-12-13T01:06:00Z	demo	delivery-1	run-1	wave-1	subject@1	agent-1	lead-engineer	unknown	check-order	executed	Check desktop before tablet	Desktop check started	Wait for tablet	operation:O2	approval:A2	D1

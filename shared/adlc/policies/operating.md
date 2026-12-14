@@ -62,3 +62,5 @@ Contracted output and artifact versions stay immutable per attempt. Their first 
 Implementation selects backend, frontend, fullstack or parallel after planning; all active branches join into one integrated candidate for independent review. Architecture context names an accepted baseline and decision or a reviewed non-applicability rationale. Invariants retain stable IDs across revisions, and acceptance does not imply implementation completion.
 
 Optional code delivery records required checks, review, approvals and merge observations on the exact PR head. The host verifies current repository state and eligibility. A ready/merged code-delivery decision does not authorize a production action.
+
+For scheduling-enabled delivery, pin the policy and baseline report. The scheduler reserves work and the host starts and verifies it. Existing approval, evidence, independent review and stop obligations remain in force across Waves and segments.

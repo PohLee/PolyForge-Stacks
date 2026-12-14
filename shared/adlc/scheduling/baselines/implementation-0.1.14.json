@@ -1,0 +1,3032 @@
+{
+  "commit": "bbffde3",
+  "packDigest": "sha256:b40c161e354f7afa0ed14f3131b458f4ae642e41672c68b222b7af064c5383fc",
+  "graphDigest": "sha256:1dabba3eacfdbcdd081b2745c5d9212b874966875b5e6c1ea7c49bdd4e5f6b4e",
+  "pack": {
+    "id": "adlc",
+    "version": "1.0.4",
+    "graphs": [
+      {
+        "id": "implementation",
+        "version": "0.1.14",
+        "start": "assess-spike-readiness",
+        "description": "G-T2 implementation started by a technical contract merge.",
+        "requiredRunInputs": [
+          "contract_pins",
+          "contract_merge_receipt"
+        ],
+        "nodes": [
+          {
+            "id": "assess-spike-readiness",
+            "type": "task",
+            "role": "principal-engineer",
+            "purpose": "Before writing a spike plan, read the pinned contract and inspect the base revision. Identify the material technical uncertainty and what the result would change. Use spike_readiness with outcome ready, skip or blocked, a concrete reason, baseCommit and evidenceRefs. Record required capabilities, who owns each, its shared trackingRef, required acceptance evidence and whether that evidence is present. Claim or link the existing work item per capability. Choose blocked when required evidence or a real prerequisite is missing. Honor a contract-required spike. Choose skip only when existing evidence or ordinary task tests resolve the risk.",
+            "produces": [
+              "spike_readiness"
+            ],
+            "requiredInputs": [
+              "contract_pins",
+              "contract_merge_receipt"
+            ],
+            "decisionTraceRequired": true,
+            "review": {
+              "decisionType": "spike-readiness-review",
+              "maxSelfReviews": 5,
+              "supervisorRole": "cto-caio"
+            }
+          },
+          {
+            "id": "spike-readiness-route",
+            "type": "decision",
+            "role": "principal-engineer",
+            "outcomes": [
+              "ready",
+              "skip",
+              "blocked"
+            ],
+            "decisionType": "technical-routing",
+            "requiredInputs": [
+              "spike_readiness"
+            ],
+            "candidateNodes": [
+              "assess-spike-readiness"
+            ],
+            "candidateKinds": [
+              "spike_readiness"
+            ]
+          },
+          {
+            "id": "spike-prerequisites-blocked",
+            "type": "end",
+            "output": "spike_prerequisites_blocked"
+          },
+          {
+            "id": "inspect-spike",
+            "type": "task",
+            "role": "principal-engineer",
+            "purpose": "Prepare the bounded experiment for the reviewed uncertainty. Set required to true and state a falsifiable hypothesis, threshold and budget. Set baseCommit to the assessed commit and recheck readiness if it changes.",
+            "produces": [
+              "spike_plan"
+            ],
+            "requiredInputs": [
+              "contract_pins",
+              "contract_merge_receipt",
+              "spike_readiness"
+            ],
+            "decisionTraceRequired": true,
+            "review": {
+              "decisionType": "review-disposition",
+              "maxSelfReviews": 5,
+              "supervisorRole": "cto-caio"
+            }
+          },
+          {
+            "id": "spike-route",
+            "type": "decision",
+            "role": "principal-engineer",
+            "outcomes": [
+              "required"
+            ],
+            "decisionType": "technical-routing",
+            "requiredInputs": [
+              "spike_plan"
+            ],
+            "candidateNodes": [
+              "inspect-spike"
+            ],
+            "candidateKinds": [
+              "spike_plan"
+            ]
+          },
+          {
+            "id": "run-spike",
+            "type": "task",
+            "role": "lead-engineer",
+            "purpose": "Use an isolated branch within the PE budget. Report the conclusion and evidence against the threshold and discard prototype code. Record outcome as pass, pe or product. Return to PE on failure or G-P3 when all viable options change commitments. Delegate the prototype to an independent developer via a child issue titled [spikePlanId] followed by the objective. Cite assignee and successful executionId in the conclusion, including negative experiments.",
+            "produces": [
+              "spike_conclusion"
+            ],
+            "requiredInputs": [
+              "contract_pins",
+              "spike_plan"
+            ],
+            "decisionTraceRequired": true,
+            "review": {
+              "decisionType": "review-disposition",
+              "maxSelfReviews": 5,
+              "supervisorRole": "principal-engineer"
+            }
+          },
+          {
+            "id": "spike-result",
+            "type": "decision",
+            "role": "principal-engineer",
+            "outcomes": [
+              "pass",
+              "pe",
+              "product"
+            ],
+            "decisionType": "technical-routing",
+            "requiredInputs": [
+              "spike_conclusion"
+            ],
+            "candidateNodes": [
+              "run-spike"
+            ],
+            "candidateKinds": [
+              "spike_conclusion"
+            ]
+          },
+          {
+            "id": "return-to-pe",
+            "type": "end",
+            "output": "return_to_pe"
+          },
+          {
+            "id": "return-to-product",
+            "type": "end",
+            "output": "return_to_product"
+          },
+          {
+            "id": "plan-tickets",
+            "type": "task",
+            "role": "lead-engineer",
+            "purpose": "Create independently verifiable vertical slices. Cite contract_pins on every ticket and list blocking ticket dependencies and likely touched files. Set each ticket assignee to a Paperclip developer agent ID and orchestrate work against its dependencies.",
+            "produces": [
+              "technical_tickets"
+            ],
+            "requiredInputs": [
+              "contract_pins"
+            ],
+            "decisionTraceRequired": true,
+            "review": {
+              "decisionType": "review-disposition",
+              "maxSelfReviews": 5,
+              "supervisorRole": "cto-caio"
+            }
+          },
+          {
+            "id": "build-tickets",
+            "type": "task",
+            "role": "lead-engineer",
+            "purpose": "Use one worktree per ticket in dependency order. Commit a failing test before changes, implement and self-review. Report done, notDone, skipped, blocked and unverified with ticketId on each entry. For done cite worktree, redCommit, greenCommit and selfReviewRef. Pause affected tickets at spec blockers. Create a Paperclip child issue under this build task for each assigned developer, with a title starting [ticketId] and an isolated worktree. For every done ticket include the successful child heartbeat executionId in the ledger.",
+            "produces": [
+              "completion_ledger"
+            ],
+            "requiredInputs": [
+              "contract_pins",
+              "technical_tickets"
+            ],
+            "decisionTraceRequired": true,
+            "review": {
+              "supervisorRole": "principal-engineer",
+              "maxSelfReviews": 5,
+              "decisionType": "review-disposition"
+            }
+          },
+          {
+            "id": "ticket-route",
+            "type": "decision",
+            "role": "principal-engineer",
+            "outcomes": [
+              "integrate",
+              "amend"
+            ],
+            "decisionType": "technical-routing",
+            "requiredInputs": [
+              "completion_ledger"
+            ],
+            "candidateNodes": [
+              "build-tickets"
+            ],
+            "candidateKinds": [
+              "completion_ledger"
+            ]
+          },
+          {
+            "id": "amendment-request",
+            "type": "task",
+            "role": "lead-engineer",
+            "purpose": "Return a spec-amendment-request to the PE. Record question, evidence, options, impact, affected tickets, owner, due date and resume condition. Wait for the recorded response: accepted publishes a new version, rejected resumes original scope or closes, timed-out escalates to the owner, superseded closes for reassessment. Restart affected tickets only from the accepted technical contract merge event.",
+            "produces": [
+              "return_request"
+            ],
+            "requiredInputs": [
+              "contract_pins",
+              "completion_ledger"
+            ],
+            "decisionTraceRequired": true,
+            "review": {
+              "decisionType": "review-disposition",
+              "maxSelfReviews": 5,
+              "supervisorRole": "principal-engineer"
+            }
+          },
+          {
+            "id": "amendment",
+            "type": "decision",
+            "role": "principal-engineer",
+            "outcomes": [
+              "accepted",
+              "rejected",
+              "timed-out",
+              "superseded"
+            ],
+            "decisionType": "technical-routing",
+            "requiredInputs": [
+              "return_request"
+            ],
+            "candidateNodes": [
+              "amendment-request"
+            ],
+            "candidateKinds": [
+              "return_request"
+            ]
+          },
+          {
+            "id": "amendment-accepted",
+            "type": "end",
+            "output": "amendment_accepted"
+          },
+          {
+            "id": "amendment-rejected",
+            "type": "end",
+            "output": "amendment_rejected"
+          },
+          {
+            "id": "amendment-timed-out",
+            "type": "end",
+            "output": "amendment_timed_out"
+          },
+          {
+            "id": "amendment-superseded",
+            "type": "end",
+            "output": "amendment_superseded"
+          },
+          {
+            "id": "integrate-candidate",
+            "type": "task",
+            "role": "lead-engineer",
+            "purpose": "Run the full TDD plan on the integrated candidate before opening a PR. Cite contract_pins in the PR and record its head. Follow CI and review comments.  Own babysit-pr through checks and requested changes. Bind subsequent review and QA to the resulting head. Include LE watcher ownership, CI status, deduplicated event dispositions and outstanding work in implementation_pr.handoff per engineering-delivery.",
+            "produces": [
+              "implementation_candidate",
+              "integration_test_report",
+              "implementation_pr"
+            ],
+            "requiredInputs": [
+              "contract_pins",
+              "completion_ledger"
+            ],
+            "decisionTraceRequired": true,
+            "review": {
+              "decisionType": "review-disposition",
+              "maxSelfReviews": 5,
+              "supervisorRole": "principal-engineer"
+            },
+            "deliveryMilestone": true
+          },
+          {
+            "id": "independent-implementation-review",
+            "type": "task",
+            "role": "principal-engineer",
+            "purpose": "Inspect the integrated code, tests, architecture invariants and requirements from a distinct execution identity; report defects by severity.",
+            "decisionTraceRequired": true,
+            "independentOf": [
+              "build-tickets",
+              "integrate-candidate"
+            ],
+            "produces": [
+              "implementation_review"
+            ],
+            "review": {
+              "decisionType": "review-disposition",
+              "supervisorRole": "cto-caio",
+              "maxSelfReviews": 5
+            },
+            "requiredInputs": [
+              "contract_pins",
+              "implementation_candidate",
+              "integration_test_report"
+            ]
+          },
+          {
+            "id": "implementation-gate",
+            "type": "decision",
+            "role": "cto-caio",
+            "decisionType": "implementation-acceptance",
+            "outcomes": [
+              "accept",
+              "rework",
+              "human"
+            ],
+            "requiredInputs": [
+              "implementation_review",
+              "implementation_candidate",
+              "code_council_publication"
+            ],
+            "candidateNodes": [
+              "integrate-candidate",
+              "publish-code-council"
+            ],
+            "candidateKinds": [
+              "implementation_candidate",
+              "code_council_publication"
+            ],
+            "reworkTarget": "inspect-spike",
+            "maxReworks": 3
+          },
+          {
+            "id": "implementation-complete",
+            "type": "end",
+            "output": "implementation_acceptance"
+          },
+          {
+            "id": "receive-pe-return",
+            "type": "task",
+            "role": "principal-engineer",
+            "purpose": "Accept ownership of the spike return. Read the current spike-result decision and its reviewed plan and conclusion. Record the source run and decision IDs, your actor ID, the outstanding dependencies with their owners and tracking references, the next action, evidence and the condition for a separately authorized retry. Reuse tracking references for shared prerequisites. See engineering-delivery.",
+            "produces": [
+              "spike_return_receipt"
+            ],
+            "requiredInputs": [
+              "contract_pins",
+              "spike_plan",
+              "spike_conclusion"
+            ],
+            "decisionTraceRequired": true,
+            "review": {
+              "decisionType": "spike-return-receipt-review",
+              "maxSelfReviews": 5,
+              "supervisorRole": "cto-caio"
+            }
+          },
+          {
+            "id": "receive-product-return",
+            "type": "task",
+            "role": "product-owner",
+            "purpose": "Accept ownership of the spike return. Read the current spike-result decision and its reviewed plan and conclusion. Record the source run and decision IDs, your actor ID, the outstanding dependencies with their owners and tracking references, the next action, evidence and the condition for a separately authorized retry. Reuse tracking references for shared prerequisites. See engineering-delivery.",
+            "produces": [
+              "spike_return_receipt"
+            ],
+            "requiredInputs": [
+              "contract_pins",
+              "spike_plan",
+              "spike_conclusion"
+            ],
+            "decisionTraceRequired": true,
+            "review": {
+              "decisionType": "spike-return-receipt-review",
+              "maxSelfReviews": 5,
+              "supervisorRole": "cpo"
+            }
+          },
+          {
+            "id": "council-a",
+            "type": "task",
+            "decisionTraceRequired": true,
+            "role": "cto-caio",
+            "seat": {
+              "name": "council-a",
+              "distinctVendor": true,
+              "minSeats": 3,
+              "onUnavailable": "wait",
+              "waitDeadlineMs": 900000
+            },
+            "freshContextRequired": true,
+            "independentOf": [
+              "build-tickets",
+              "integrate-candidate",
+              "independent-implementation-review"
+            ],
+            "requiredInputs": [
+              "implementation_pr",
+              "contract_pins"
+            ],
+            "produces": [
+              "code_review_a"
+            ],
+            "purpose": "Review the complete integrated PR diff in a fresh read-only child execution. Check the exact repository, pullNumber and headSha. Submit your own opinion with seat, repository, pullNumber, headSha, score (0-10), summary and findings (strings with locations). Record an empty array for no findings."
+          },
+          {
+            "id": "council-b",
+            "type": "task",
+            "decisionTraceRequired": true,
+            "role": "qa-engineer",
+            "seat": {
+              "name": "council-b",
+              "distinctVendor": true,
+              "minSeats": 3,
+              "onUnavailable": "wait",
+              "waitDeadlineMs": 900000
+            },
+            "freshContextRequired": true,
+            "independentOf": [
+              "build-tickets",
+              "integrate-candidate",
+              "independent-implementation-review"
+            ],
+            "requiredInputs": [
+              "implementation_pr",
+              "contract_pins"
+            ],
+            "produces": [
+              "code_review_b"
+            ],
+            "purpose": "Review the complete integrated PR diff in a fresh read-only child execution. Check the exact repository, pullNumber and headSha. Submit your own opinion with seat, repository, pullNumber, headSha, score (0-10), summary and findings (strings with locations). Record an empty array for no findings."
+          },
+          {
+            "id": "council-c",
+            "type": "task",
+            "decisionTraceRequired": true,
+            "role": "security-engineer",
+            "seat": {
+              "name": "council-c",
+              "distinctVendor": true,
+              "minSeats": 3,
+              "onUnavailable": "wait",
+              "waitDeadlineMs": 900000
+            },
+            "freshContextRequired": true,
+            "independentOf": [
+              "build-tickets",
+              "integrate-candidate",
+              "independent-implementation-review"
+            ],
+            "requiredInputs": [
+              "implementation_pr",
+              "contract_pins"
+            ],
+            "produces": [
+              "code_review_c"
+            ],
+            "purpose": "Review the complete integrated PR diff in a fresh read-only child execution. Check the exact repository, pullNumber and headSha. Submit your own opinion with seat, repository, pullNumber, headSha, score (0-10), summary and findings (strings with locations). Record an empty array for no findings."
+          },
+          {
+            "id": "code-council-join",
+            "type": "join",
+            "mode": "all"
+          },
+          {
+            "id": "publish-code-council",
+            "type": "task",
+            "decisionTraceRequired": true,
+            "role": "lead-engineer",
+            "requiredInputs": [
+              "implementation_pr",
+              "contract_pins",
+              "code_review_a",
+              "code_review_b",
+              "code_review_c"
+            ],
+            "produces": [
+              "code_council_publication"
+            ],
+            "purpose": "Publish all three authenticated opinions as one comment review on the exact project PR. Hosted: submit the code_council_publication envelope with id and version; the host writes the review and attaches its receipt. Portable: run polyforge juries-publish --run ID and submit the returned receipt."
+          }
+        ],
+        "edges": [
+          {
+            "from": "assess-spike-readiness",
+            "to": "spike-readiness-route"
+          },
+          {
+            "from": "spike-readiness-route",
+            "when": "ready",
+            "to": "inspect-spike"
+          },
+          {
+            "from": "spike-readiness-route",
+            "when": "skip",
+            "to": "plan-tickets"
+          },
+          {
+            "from": "spike-readiness-route",
+            "when": "blocked",
+            "to": "spike-prerequisites-blocked"
+          },
+          {
+            "from": "inspect-spike",
+            "to": "spike-route"
+          },
+          {
+            "from": "spike-route",
+            "to": "run-spike",
+            "when": "required"
+          },
+          {
+            "from": "run-spike",
+            "to": "spike-result"
+          },
+          {
+            "from": "spike-result",
+            "to": "plan-tickets",
+            "when": "pass"
+          },
+          {
+            "from": "spike-result",
+            "to": "receive-pe-return",
+            "when": "pe"
+          },
+          {
+            "from": "spike-result",
+            "to": "receive-product-return",
+            "when": "product"
+          },
+          {
+            "from": "plan-tickets",
+            "to": "build-tickets"
+          },
+          {
+            "from": "build-tickets",
+            "to": "ticket-route"
+          },
+          {
+            "from": "ticket-route",
+            "to": "amendment-request",
+            "when": "amend"
+          },
+          {
+            "from": "amendment-request",
+            "to": "amendment"
+          },
+          {
+            "from": "amendment",
+            "to": "amendment-accepted",
+            "when": "accepted"
+          },
+          {
+            "from": "amendment",
+            "to": "amendment-rejected",
+            "when": "rejected"
+          },
+          {
+            "from": "amendment",
+            "to": "amendment-timed-out",
+            "when": "timed-out"
+          },
+          {
+            "from": "amendment",
+            "to": "amendment-superseded",
+            "when": "superseded"
+          },
+          {
+            "from": "ticket-route",
+            "to": "integrate-candidate",
+            "when": "integrate"
+          },
+          {
+            "from": "integrate-candidate",
+            "to": "independent-implementation-review"
+          },
+          {
+            "from": "implementation-gate",
+            "to": "implementation-complete",
+            "when": "accept"
+          },
+          {
+            "from": "receive-pe-return",
+            "to": "return-to-pe"
+          },
+          {
+            "from": "receive-product-return",
+            "to": "return-to-product"
+          },
+          {
+            "from": "independent-implementation-review",
+            "to": "council-a"
+          },
+          {
+            "from": "council-a",
+            "to": "code-council-join"
+          },
+          {
+            "from": "independent-implementation-review",
+            "to": "council-b"
+          },
+          {
+            "from": "council-b",
+            "to": "code-council-join"
+          },
+          {
+            "from": "independent-implementation-review",
+            "to": "council-c"
+          },
+          {
+            "from": "council-c",
+            "to": "code-council-join"
+          },
+          {
+            "from": "code-council-join",
+            "to": "publish-code-council"
+          },
+          {
+            "from": "publish-code-council",
+            "to": "implementation-gate"
+          }
+        ],
+        "compatibility": {
+          "coreRange": ">=0.8.13 <0.9.0"
+        }
+      }
+    ],
+    "decisionRules": [
+      {
+        "type": "discovery-disposition",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "discovery_brief",
+          "user_research_record",
+          "evidence_ledger",
+          "discovery_options"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "discovery-disposition",
+        "mode": "assisted",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "discovery_brief",
+          "user_research_record",
+          "evidence_ledger",
+          "discovery_options"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "discovery-disposition",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "discovery_brief",
+          "user_research_record",
+          "evidence_ledger",
+          "discovery_options"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "experiment-disposition",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "experiment_record",
+          "evidence_ledger"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "experiment-disposition",
+        "mode": "assisted",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "experiment_record",
+          "evidence_ledger"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "experiment-disposition",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "experiment_record",
+          "evidence_ledger"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "backlog-human-approval",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "admission_plan"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "backlog-human-approval",
+        "mode": "assisted",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "admission_plan"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "backlog-human-approval",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "admission_plan"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "backlog-routing",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "routing_evidence"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "backlog-routing",
+        "mode": "assisted",
+        "allowedRoles": [
+          "cpo"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "routing_evidence"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "backlog-routing",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "cpo"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "routing_evidence"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "product-council-disposition",
+        "mode": "manual",
+        "allowedRoles": [
+          "cpo"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "product_council_opinion"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "product-council-disposition",
+        "mode": "assisted",
+        "allowedRoles": [
+          "cpo"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "product_council_opinion"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "product-council-disposition",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "cpo"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "product_council_opinion"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "requirements-acceptance",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "requirements_draft",
+          "readiness_report",
+          "accepted_intent"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "requirements-acceptance",
+        "mode": "assisted",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "requirements_draft",
+          "readiness_report",
+          "accepted_intent"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "requirements-acceptance",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "requirements_draft",
+          "readiness_report",
+          "accepted_intent"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "verification-acceptance",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "fixed_candidate_identity",
+          "qa_report",
+          "security_report",
+          "regression_report",
+          "acceptance_matrix"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "verification-acceptance",
+        "mode": "assisted",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "fixed_candidate_identity",
+          "qa_report",
+          "security_report",
+          "regression_report",
+          "acceptance_matrix"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "verification-acceptance",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "cpo"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "fixed_candidate_identity",
+          "qa_report",
+          "security_report",
+          "regression_report",
+          "acceptance_matrix"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "product-scope-change",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "current_product_decision",
+          "proposed_change",
+          "user_impact"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "product-scope-change",
+        "mode": "assisted",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "current_product_decision",
+          "proposed_change",
+          "user_impact"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "product-scope-change",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "current_product_decision",
+          "proposed_change",
+          "user_impact"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "product-decision-replacement",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "superseded_decision_id",
+          "replacement_rationale",
+          "impact_analysis"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "product-decision-replacement",
+        "mode": "assisted",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "superseded_decision_id",
+          "replacement_rationale",
+          "impact_analysis"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "product-decision-replacement",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "superseded_decision_id",
+          "replacement_rationale",
+          "impact_analysis"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cpo/decision_model.md",
+        "sourceDigest": "abd72bcc9a0dbad3f1ab5a87f9c6a8caa1ade6c511a3881ed3ca00c8eda0cde8"
+      },
+      {
+        "type": "priority-adjustment",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "current_priority",
+          "tradeoffs",
+          "affected_commitments"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/product-manager/decision_model.md",
+        "sourceDigest": "cc6f4c7f3bbeb3d8ed544914c142e1da9396d88c999e89fabd824eb5e1e93dc9"
+      },
+      {
+        "type": "priority-adjustment",
+        "mode": "assisted",
+        "allowedRoles": [
+          "product-manager"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "current_priority",
+          "tradeoffs",
+          "affected_commitments"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/product-manager/decision_model.md",
+        "sourceDigest": "cc6f4c7f3bbeb3d8ed544914c142e1da9396d88c999e89fabd824eb5e1e93dc9"
+      },
+      {
+        "type": "priority-adjustment",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "product-manager"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "current_priority",
+          "tradeoffs",
+          "affected_commitments"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/product-manager/decision_model.md",
+        "sourceDigest": "cc6f4c7f3bbeb3d8ed544914c142e1da9396d88c999e89fabd824eb5e1e93dc9"
+      },
+      {
+        "type": "competitive-watch-routing",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "competitive_diff"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/product-manager/decision_model.md",
+        "sourceDigest": "cc6f4c7f3bbeb3d8ed544914c142e1da9396d88c999e89fabd824eb5e1e93dc9"
+      },
+      {
+        "type": "competitive-watch-routing",
+        "mode": "assisted",
+        "allowedRoles": [
+          "product-manager"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "competitive_diff"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/product-manager/decision_model.md",
+        "sourceDigest": "cc6f4c7f3bbeb3d8ed544914c142e1da9396d88c999e89fabd824eb5e1e93dc9"
+      },
+      {
+        "type": "competitive-watch-routing",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "product-manager"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "competitive_diff"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/product-manager/decision_model.md",
+        "sourceDigest": "cc6f4c7f3bbeb3d8ed544914c142e1da9396d88c999e89fabd824eb5e1e93dc9"
+      },
+      {
+        "type": "graph-routing",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "versioned_requirement",
+          "work_classification_rationale"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/product-owner/decision_model.md",
+        "sourceDigest": "7c60e2e7c74f0a830f5f89dcf565b93f8b43c4ba63e222ff57e1c2421c0d5ea1"
+      },
+      {
+        "type": "graph-routing",
+        "mode": "assisted",
+        "allowedRoles": [
+          "product-owner"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "versioned_requirement",
+          "work_classification_rationale"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/product-owner/decision_model.md",
+        "sourceDigest": "7c60e2e7c74f0a830f5f89dcf565b93f8b43c4ba63e222ff57e1c2421c0d5ea1"
+      },
+      {
+        "type": "graph-routing",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "product-owner"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "versioned_requirement",
+          "work_classification_rationale"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/product-owner/decision_model.md",
+        "sourceDigest": "7c60e2e7c74f0a830f5f89dcf565b93f8b43c4ba63e222ff57e1c2421c0d5ea1"
+      },
+      {
+        "type": "request-triage",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "triage_report",
+          "source_request"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/product-owner/decision_model.md",
+        "sourceDigest": "7c60e2e7c74f0a830f5f89dcf565b93f8b43c4ba63e222ff57e1c2421c0d5ea1"
+      },
+      {
+        "type": "request-triage",
+        "mode": "assisted",
+        "allowedRoles": [
+          "product-owner"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "triage_report",
+          "source_request"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/product-owner/decision_model.md",
+        "sourceDigest": "7c60e2e7c74f0a830f5f89dcf565b93f8b43c4ba63e222ff57e1c2421c0d5ea1"
+      },
+      {
+        "type": "request-triage",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "product-owner"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "triage_report",
+          "source_request"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/product-owner/decision_model.md",
+        "sourceDigest": "7c60e2e7c74f0a830f5f89dcf565b93f8b43c4ba63e222ff57e1c2421c0d5ea1"
+      },
+      {
+        "type": "architecture-acceptance",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "architecture_baseline",
+          "architecture_review"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "architecture-acceptance",
+        "mode": "assisted",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "architecture_baseline",
+          "architecture_review"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "architecture-acceptance",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "architecture_baseline",
+          "architecture_review"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "technical-design-acceptance",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "technical_design",
+          "design_comprehension",
+          "design_audit"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "technical-design-acceptance",
+        "mode": "assisted",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "technical_design",
+          "design_comprehension",
+          "design_audit"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "technical-design-acceptance",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "technical_design",
+          "design_comprehension",
+          "design_audit"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "design-drift-disposition",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "design_drift_report",
+          "accepted_technical_design",
+          "code_sha"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "design-drift-disposition",
+        "mode": "assisted",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "design_drift_report",
+          "accepted_technical_design",
+          "code_sha"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "design-drift-disposition",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "design_drift_report",
+          "accepted_technical_design",
+          "code_sha"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "code-delivery-disposition",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "delivery_report",
+          "delivery_assessment"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "code-delivery-disposition",
+        "mode": "assisted",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "delivery_report",
+          "delivery_assessment"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "code-delivery-disposition",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "delivery_report",
+          "delivery_assessment"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "technical-approach",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "options",
+          "architecture_impact",
+          "risk_assessment"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "technical-approach",
+        "mode": "assisted",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "options",
+          "architecture_impact",
+          "risk_assessment"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "technical-approach",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "options",
+          "architecture_impact",
+          "risk_assessment"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "implementation-readiness",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "readiness_report",
+          "versioned_requirement",
+          "product_decision_refs"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "implementation-readiness",
+        "mode": "assisted",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "readiness_report",
+          "versioned_requirement",
+          "product_decision_refs"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "implementation-readiness",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "readiness_report",
+          "versioned_requirement",
+          "product_decision_refs"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "implementation-acceptance",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "candidate_versions",
+          "independent_review",
+          "test_reports"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "implementation-acceptance",
+        "mode": "assisted",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "candidate_versions",
+          "independent_review",
+          "test_reports"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "implementation-acceptance",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "candidate_versions",
+          "independent_review",
+          "test_reports"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "release-process-start",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "release_plan",
+          "preflight_report",
+          "communication_plan",
+          "verification_decision"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "release-process-start",
+        "mode": "assisted",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "release_plan",
+          "preflight_report",
+          "communication_plan",
+          "verification_decision"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "release-process-start",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "release_plan",
+          "preflight_report",
+          "communication_plan",
+          "verification_decision"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "release-process-outcome",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "release_execution_record",
+          "post_release_report",
+          "release_plan"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "release-process-outcome",
+        "mode": "assisted",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "release_execution_record",
+          "post_release_report",
+          "release_plan"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "release-process-outcome",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "release_execution_record",
+          "post_release_report",
+          "release_plan"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "monitoring-triage",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "observation_record",
+          "health_assessment",
+          "monitoring_plan_identity"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "monitoring-triage",
+        "mode": "assisted",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "observation_record",
+          "health_assessment",
+          "monitoring_plan_identity"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "monitoring-triage",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "observation_record",
+          "health_assessment",
+          "monitoring_plan_identity"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/cto-caio/decision_model.md",
+        "sourceDigest": "967c1202efbad65c95b08a4b172aad403042dbb625f1b1d86a344f628f604633"
+      },
+      {
+        "type": "review-disposition",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "artifact_version",
+          "review_findings",
+          "self_review_history"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/principal-engineer/decision_model.md",
+        "sourceDigest": "4ada5f307d87c065a7f731fceb3efa1be07f9d1bcb0b0518749c6606cacd3355"
+      },
+      {
+        "type": "review-disposition",
+        "mode": "assisted",
+        "allowedRoles": [
+          "cpo",
+          "cto-caio",
+          "principal-engineer",
+          "product-manager"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "artifact_version",
+          "review_findings",
+          "self_review_history"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/principal-engineer/decision_model.md",
+        "sourceDigest": "4ada5f307d87c065a7f731fceb3efa1be07f9d1bcb0b0518749c6606cacd3355"
+      },
+      {
+        "type": "review-disposition",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "cpo",
+          "cto-caio",
+          "principal-engineer",
+          "product-manager"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "artifact_version",
+          "review_findings",
+          "self_review_history"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/principal-engineer/decision_model.md",
+        "sourceDigest": "4ada5f307d87c065a7f731fceb3efa1be07f9d1bcb0b0518749c6606cacd3355"
+      },
+      {
+        "type": "small-change-independent-review",
+        "mode": "manual",
+        "allowedRoles": [
+          "principal-engineer"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "artifact_version",
+          "review_findings",
+          "self_review_history"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/principal-engineer/decision_model.md",
+        "sourceDigest": "4ada5f307d87c065a7f731fceb3efa1be07f9d1bcb0b0518749c6606cacd3355"
+      },
+      {
+        "type": "implementation-routing",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "versioned_requirement",
+          "work_classification"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/principal-engineer/decision_model.md",
+        "sourceDigest": "4ada5f307d87c065a7f731fceb3efa1be07f9d1bcb0b0518749c6606cacd3355"
+      },
+      {
+        "type": "implementation-routing",
+        "mode": "assisted",
+        "allowedRoles": [
+          "principal-engineer"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "versioned_requirement",
+          "work_classification"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/principal-engineer/decision_model.md",
+        "sourceDigest": "4ada5f307d87c065a7f731fceb3efa1be07f9d1bcb0b0518749c6606cacd3355"
+      },
+      {
+        "type": "implementation-routing",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "principal-engineer"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "versioned_requirement",
+          "work_classification"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/principal-engineer/decision_model.md",
+        "sourceDigest": "4ada5f307d87c065a7f731fceb3efa1be07f9d1bcb0b0518749c6606cacd3355"
+      },
+      {
+        "type": "implementation-shape",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "implementation_plan",
+          "scope_rationale"
+        ],
+        "requiresHuman": true,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/principal-engineer/decision_model.md",
+        "sourceDigest": "4ada5f307d87c065a7f731fceb3efa1be07f9d1bcb0b0518749c6606cacd3355"
+      },
+      {
+        "type": "implementation-shape",
+        "mode": "assisted",
+        "allowedRoles": [
+          "principal-engineer"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "implementation_plan",
+          "scope_rationale"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/principal-engineer/decision_model.md",
+        "sourceDigest": "4ada5f307d87c065a7f731fceb3efa1be07f9d1bcb0b0518749c6606cacd3355"
+      },
+      {
+        "type": "implementation-shape",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "principal-engineer"
+        ],
+        "allowedKinds": [
+          "agent",
+          "human"
+        ],
+        "requiredEvidence": [
+          "implementation_plan",
+          "scope_rationale"
+        ],
+        "requiresHuman": false,
+        "continueWhen": "A durable Decision Record has been written and all required evidence points to the artifact version examined.",
+        "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient.",
+        "source": "roles/principal-engineer/decision_model.md",
+        "sourceDigest": "4ada5f307d87c065a7f731fceb3efa1be07f9d1bcb0b0518749c6606cacd3355"
+      },
+      {
+        "type": "technical-routing",
+        "mode": "manual",
+        "allowedRoles": [
+          "principal-engineer",
+          "product-owner",
+          "cpo"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "routing_evidence"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "technical-routing",
+        "mode": "assisted",
+        "allowedRoles": [
+          "principal-engineer",
+          "product-owner",
+          "cpo"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "routing_evidence"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "technical-routing",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "principal-engineer",
+          "product-owner",
+          "cpo"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "routing_evidence"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "architecture-improvement-authorization",
+        "mode": "manual",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "architecture_authorization"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "architecture-improvement-authorization",
+        "mode": "assisted",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "architecture_authorization"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "architecture-improvement-authorization",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "architecture_authorization"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "retro-governance-approval",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "retro_report"
+        ],
+        "requiresHuman": true
+      },
+      {
+        "type": "retro-governance-approval",
+        "mode": "assisted",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "retro_report"
+        ],
+        "requiresHuman": true
+      },
+      {
+        "type": "retro-governance-approval",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "retro_report"
+        ],
+        "requiresHuman": true
+      },
+      {
+        "type": "technical-contract-approval",
+        "mode": "manual",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "technical_approval_manifest"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "technical-contract-approval",
+        "mode": "assisted",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "technical_approval_manifest"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "technical-contract-approval",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "technical_approval_manifest"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "pr-verification-acceptance",
+        "mode": "manual",
+        "allowedRoles": [
+          "cpo"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "verification_manifest"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "pr-verification-acceptance",
+        "mode": "assisted",
+        "allowedRoles": [
+          "cpo"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "verification_manifest"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "pr-verification-acceptance",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "cpo"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "verification_manifest"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "pr-verification-exception",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "acceptance_exception"
+        ],
+        "requiresHuman": true
+      },
+      {
+        "type": "pr-verification-exception",
+        "mode": "assisted",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "acceptance_exception"
+        ],
+        "requiresHuman": true
+      },
+      {
+        "type": "pr-verification-exception",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "acceptance_exception"
+        ],
+        "requiresHuman": true
+      },
+      {
+        "type": "implementation-merge-approval",
+        "mode": "manual",
+        "allowedRoles": [
+          "human-owner"
+        ],
+        "allowedKinds": [
+          "human"
+        ],
+        "requiredEvidence": [
+          "merge_evidence"
+        ],
+        "requiresHuman": true
+      },
+      {
+        "type": "implementation-merge-approval",
+        "mode": "assisted",
+        "allowedRoles": [
+          "human-owner",
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "human",
+          "agent"
+        ],
+        "requiredEvidence": [
+          "merge_evidence"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "implementation-merge-approval",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "human-owner",
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "human",
+          "agent"
+        ],
+        "requiredEvidence": [
+          "merge_evidence"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "spike-readiness-review",
+        "mode": "manual",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "artifact_version",
+          "review_findings",
+          "self_review_history"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "spike-readiness-review",
+        "mode": "assisted",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "artifact_version",
+          "review_findings",
+          "self_review_history"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "spike-readiness-review",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "cto-caio"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "artifact_version",
+          "review_findings",
+          "self_review_history"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "spike-return-receipt-review",
+        "mode": "manual",
+        "allowedRoles": [
+          "cto-caio",
+          "cpo"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "artifact_version",
+          "review_findings",
+          "self_review_history"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "spike-return-receipt-review",
+        "mode": "assisted",
+        "allowedRoles": [
+          "cto-caio",
+          "cpo"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "artifact_version",
+          "review_findings",
+          "self_review_history"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "spike-return-receipt-review",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "cto-caio",
+          "cpo"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "artifact_version",
+          "review_findings",
+          "self_review_history"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "escalation-receipt-review",
+        "mode": "manual",
+        "allowedRoles": [
+          "principal-engineer"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "artifact_version",
+          "review_findings",
+          "self_review_history"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "escalation-receipt-review",
+        "mode": "assisted",
+        "allowedRoles": [
+          "principal-engineer"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "artifact_version",
+          "review_findings",
+          "self_review_history"
+        ],
+        "requiresHuman": false
+      },
+      {
+        "type": "escalation-receipt-review",
+        "mode": "autonomous",
+        "allowedRoles": [
+          "principal-engineer"
+        ],
+        "allowedKinds": [
+          "agent"
+        ],
+        "requiredEvidence": [
+          "artifact_version",
+          "review_findings",
+          "self_review_history"
+        ],
+        "requiresHuman": false
+      }
+    ],
+    "technicalSeats": [
+      {
+        "name": "implementation-goldfish",
+        "judgeVendorNotIn": [
+          "spec-author"
+        ],
+        "minSeats": 2,
+        "onUnavailable": "block"
+      },
+      {
+        "name": "council-a",
+        "distinctVendor": true,
+        "minSeats": 3,
+        "onUnavailable": "wait",
+        "waitDeadlineMs": 900000
+      },
+      {
+        "name": "council-b",
+        "distinctVendor": true,
+        "minSeats": 3,
+        "onUnavailable": "wait",
+        "waitDeadlineMs": 900000
+      },
+      {
+        "name": "council-c",
+        "distinctVendor": true,
+        "minSeats": 3,
+        "onUnavailable": "wait",
+        "waitDeadlineMs": 900000
+      }
+    ],
+    "policies": {
+      "reviewDiversity": {
+        "primary": "distinctVendor",
+        "fallback": "family-or-version",
+        "require": "trusted-model-identity-and-independent-execution",
+        "unavailable": "stop",
+        "judgeVendorNotIn": "mandatory"
+      },
+      "acceptanceProof": {
+        "coverage": "every-criterion-once",
+        "fail": "blocks-accept",
+        "unverified": "human-owner-exception-with-reason-risk-and-matrix-version"
+      },
+      "requestTriage": {
+        "outcomes": [
+          "ready",
+          "needs-info",
+          "closed"
+        ],
+        "followUp": "prior-needs-info-report-and-reporter-update",
+        "route": "optional-ready-handoff",
+        "hold": "stop-automatic-progression"
+      },
+      "workPlanning": {
+        "dependencies": "acyclic-known-ticket-IDs",
+        "frontier": "completed-blockers-only",
+        "completion": "every-ticket-on-integrated-candidate"
+      },
+      "applicationVerification": {
+        "profile": "optional-project-local",
+        "proof": "mapped-journey-and-evidence-retained-after-cleanup",
+        "execution": "host"
+      },
+      "shadowVerification": {
+        "graph": "verification",
+        "task": "qa",
+        "trigger": "before-dispatch",
+        "reviewer": "same-agent",
+        "required": true,
+        "action": "review",
+        "maxTasks": 1,
+        "maxConcurrent": 1,
+        "maxDurationSeconds": 900,
+        "nonAccept": "pause-parent-run"
+      },
+      "correctionGuardrails": {
+        "graduation": "human-owner-two-interventions-enforcement-proof-negative-control"
+      },
+      "implementationShape": [
+        "backend",
+        "frontend",
+        "fullstack",
+        "parallel"
+      ],
+      "architecture": {
+        "baseline": "accepted-version-and-decision",
+        "invariants": "stable-INV-IDs",
+        "implementationStatus": "separate-from-acceptance"
+      },
+      "technicalDesign": {
+        "scope": "complex-or-high-impact-feature",
+        "comprehension": "fresh-host-session",
+        "reviewAxes": [
+          "zoom-out-reuse",
+          "comprehension",
+          "failure-modes",
+          "implementation-feasibility"
+        ],
+        "findings": "individual-dispositions",
+        "drift": "pinned-code-SHA-and-accepted-design"
+      },
+      "codeDelivery": {
+        "optional": true,
+        "evidence": "pinned-PR-head",
+        "actions": "observe-only",
+        "productionAuthority": false
+      },
+      "lifecycle": {
+        "entryPaths": [
+          "idea",
+          "planned-feature",
+          "clear-change",
+          "defect",
+          "production-signal"
+        ],
+        "artifactChain": [
+          "source-request",
+          "discovery-evidence",
+          "accepted-intent",
+          "accepted-spec",
+          "implementation-plan",
+          "candidate-and-tests",
+          "independent-review",
+          "fixed-candidate-verification",
+          "acceptance-decision",
+          "release-plan",
+          "host-execution-event",
+          "production-observation"
+        ],
+        "planningDepth": "scale-to-uncertainty-and-impact",
+        "readiness": "pass-concerns-fail-with-explicit-gaps",
+        "releaseAndMonitor": "pack-graphs-require-host-supplied-execution-and-observation"
+      },
+      "discovery": {
+        "decision": [
+          "advance",
+          "more-research",
+          "stop"
+        ],
+        "requiredRecord": "sourced-intent-and-evidence-ledger",
+        "buildCommitment": false
+      },
+      "productMethods": {
+        "request": "literal-ask-versus-problem",
+        "claims": [
+          "fact",
+          "inference",
+          "assumption"
+        ],
+        "experiment": [
+          "planned",
+          "executed",
+          "evidence-collected",
+          "supported",
+          "unsupported",
+          "inconclusive"
+        ],
+        "requirements": "accepted-pinned-baseline",
+        "competitiveWatch": "sourced-diff-or-no-material-change",
+        "decisionAuthority": "CPO-for-build-or-scope"
+      },
+      "releaseProcess": {
+        "pipeline": "unselected",
+        "scope": "operational-flow-only",
+        "certification": false,
+        "execution": "host-supplied-event",
+        "startAuthority": "authenticated-human",
+        "outcomeAuthority": "authenticated-human"
+      },
+      "productionMonitoring": {
+        "unit": "one-observation-window",
+        "symptoms": [
+          "latency",
+          "traffic",
+          "errors",
+          "saturation"
+        ],
+        "missingTelemetry": "unknown",
+        "ingestionAndScheduling": "host-responsibility"
+      },
+      "selfReview": {
+        "maxRoundsPerSubmission": 5,
+        "exitWhen": "No P0/P1 remains or round 5 completes",
+        "supervisorRequired": true,
+        "limitIsApproval": false,
+        "preserveAttempts": true
+      },
+      "productMemory": {
+        "beforeChange": [
+          "active_product_decisions",
+          "change_history",
+          "known_constraints"
+        ],
+        "behaviorChangeRequires": "product-decision-replacement",
+        "proposalRequired": true,
+        "supersession": "append-and-link",
+        "missingContext": "escalate-unknown"
+      },
+      "evidence": {
+        "handoff": "versioned-artifact-identity",
+        "reportsBindTo": "exact-candidate-version",
+        "changedCandidate": "invalidate-affected-reports-and-reverify",
+        "preserveStaleReports": true
+      },
+      "audit": {
+        "decisions": "all-human-and-agent",
+        "states": [
+          "accept",
+          "reject",
+          "rework",
+          "defer",
+          "escalate",
+          "supersede"
+        ],
+        "writeBeforeProceed": true,
+        "appendOnly": true
+      },
+      "cpoCtoConflict": {
+        "protocolVersion": 2,
+        "source": "PolyLens collision and synthesis methods adapted to CPO/CTO",
+        "dimensions": [
+          "scope",
+          "timeline",
+          "resources",
+          "risk",
+          "successCriteria"
+        ],
+        "classes": [
+          "priority",
+          "scope",
+          "risk",
+          "resource",
+          "fundamental"
+        ],
+        "humanDispositions": [
+          "continue",
+          "rework",
+          "stop"
+        ],
+        "steps": [
+          "preserve-original-positions-and-evidence",
+          "deduplicate-and-classify-conflicts",
+          "propose-resolution-by-class",
+          "request-revised-position-from-both",
+          "record-convergence-or-pause-for-human"
+        ],
+        "unresolved": "human-owner",
+        "appliesInEveryMode": true
+      }
+    },
+    "graphStartRoles": {
+      "request-triage": [
+        "product-owner",
+        "cpo",
+        "human-owner"
+      ],
+      "system-architecture": [
+        "principal-engineer",
+        "cto-caio",
+        "human-owner"
+      ],
+      "code-delivery": [
+        "principal-engineer",
+        "cto-caio",
+        "human-owner"
+      ],
+      "architecture-improvement": [
+        "principal-engineer",
+        "human-owner"
+      ],
+      "retro-correct": [
+        "principal-engineer",
+        "human-owner"
+      ],
+      "technical-design": [
+        "principal-engineer",
+        "cto-caio",
+        "human-owner"
+      ],
+      "design-drift": [
+        "principal-engineer",
+        "cto-caio",
+        "human-owner"
+      ],
+      "product-discovery": [
+        "product-owner",
+        "cpo",
+        "human-owner"
+      ],
+      "product-experiment": [
+        "product-manager",
+        "cpo",
+        "human-owner"
+      ],
+      "requirements-baseline": [
+        "product-owner",
+        "cpo",
+        "human-owner"
+      ],
+      "external-intel-rerank": [
+        "external-product-analyst",
+        "product-manager",
+        "cpo",
+        "human-owner"
+      ],
+      "competitive-watch": [
+        "external-product-analyst",
+        "product-manager",
+        "cpo",
+        "human-owner"
+      ],
+      "small-change": [
+        "human-owner"
+      ],
+      "bug-fast-lane": [
+        "product-owner",
+        "principal-engineer",
+        "human-owner"
+      ],
+      "implementation": [
+        "product-owner",
+        "principal-engineer",
+        "cto-caio",
+        "human-owner"
+      ],
+      "verification": [
+        "product-owner",
+        "cpo",
+        "cto-caio",
+        "human-owner"
+      ],
+      "release-process": [
+        "product-owner",
+        "cto-caio",
+        "human-owner"
+      ],
+      "release-observation": [
+        "lead-engineer",
+        "cto-caio",
+        "human-owner"
+      ],
+      "production-monitoring": [
+        "qa-engineer",
+        "cto-caio",
+        "human-owner"
+      ],
+      "system-architecture-workflow": [
+        "principal-engineer",
+        "cto-caio",
+        "human-owner"
+      ],
+      "code-delivery-workflow": [
+        "principal-engineer",
+        "cto-caio",
+        "human-owner"
+      ],
+      "architecture-review-composed": [
+        "principal-engineer",
+        "cto-caio",
+        "human-owner"
+      ]
+    }
+  }
+}

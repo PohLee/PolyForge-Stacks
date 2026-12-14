@@ -9,14 +9,30 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: PolyForge-Stacks
+    env:
+      PINNED_CORE_ARTIFACT: ${{ github.workspace }}/Paperclip-PolyForge-Graph
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: PolyForge-Stacks
+      - uses: actions/checkout@v4
+        with:
+          repository: PohLee/Paperclip-PolyForge-Graph
+          # Immutable Core compatibility fixture; Graph CI validates the new paired heads.
+          ref: 18510bc93263ee7c8f72e486ff8f6d632c82a3c0
+          path: Paperclip-PolyForge-Graph
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - run: npm ci --ignore-scripts
+        working-directory: Paperclip-PolyForge-Graph
       - run: npm run build
       - run: npm run check
-      - run: npm run test:portable
+      - run: npm test
       - run: npm run test:archive
       - run: node scripts/sync-design-publication.mjs --check
   native-harness:

@@ -118,6 +118,7 @@ function summary(state) {
     version: state.graphVersion,
     definitionDigest: state.definitionDigest,
     revision: state.revision,
+    ...(state.handoff?.schedulingStateDigest ? { schedulingStateDigest: state.handoff.schedulingStateDigest } : {}),
     mode: state.mode,
     completed: Object.keys(state.completed),
     pending: state.active,

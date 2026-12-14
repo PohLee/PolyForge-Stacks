@@ -1,0 +1,29 @@
+{
+  "schema": "polyforge.scheduling-fixture/1",
+  "initial": {
+    "waves": [
+      {
+        "id": "w1",
+        "tickets": [
+          {
+            "id": "t1",
+            "devMinutes": 60
+          }
+        ],
+        "promotionMinutes": 20
+      },
+      {
+        "id": "w2",
+        "tickets": [
+          {
+            "id": "t2",
+            "devMinutes": 60
+          }
+        ],
+        "promotionMinutes": 20
+      }
+    ]
+  },
+  "events": [],
+  "id": "F22"
+}

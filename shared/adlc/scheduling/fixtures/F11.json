@@ -1,0 +1,65 @@
+{
+  "schema": "polyforge.scheduling-fixture/1",
+  "id": "F11",
+  "prd": [
+    "P1-01"
+  ],
+  "pins": {
+    "kernel": "1.0.0",
+    "policy": "deliveryScheduling@1"
+  },
+  "capabilities": {},
+  "initial": {
+    "policy": {
+      "maxAgentsPerProject": 1
+    },
+    "pools": [
+      {
+        "poolId": "a",
+        "maxAgents": 3
+      }
+    ],
+    "requests": [
+      {
+        "requestId": "child",
+        "ticketId": "child",
+        "projectId": "p1",
+        "waveId": "w1",
+        "deliveryKey": "d1",
+        "pool": "a",
+        "role": "development",
+        "class": "other-ready",
+        "readyAt": "2026-01-01T00:00:00Z"
+      }
+    ],
+    "ledger": [
+      {
+        "entryId": "lead",
+        "state": "running",
+        "projectId": "p1",
+        "waveId": "w1",
+        "deliveryKey": "d1",
+        "pool": "a"
+      }
+    ],
+    "expected": [],
+    "writerLease": true,
+    "legacyDispatchers": "drained",
+    "eligibility": {
+      "child": {
+        "trusted": true,
+        "dependenciesSatisfied": true,
+        "preReview": {
+          "status": "pass"
+        },
+        "baselineReport": {
+          "status": "accept"
+        },
+        "seatResolvable": true
+      }
+    }
+  },
+  "steps": [],
+  "branches": [],
+  "controls": []
+}

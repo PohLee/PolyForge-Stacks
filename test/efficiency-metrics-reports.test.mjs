@@ -1,0 +1,18 @@
+﻿import test from 'node:test';
+import assert from 'node:assert/strict';
+import { rational } from '../shared/adlc/efficiency/stats.mjs';
+import { computeMetrics, computeReviewCosts } from '../shared/adlc/efficiency/metrics.mjs';
+import { buildReport, reproduceReport, aggregate } from '../shared/adlc/efficiency/reports.mjs';
+import { cacheKey, walkClosure } from '../shared/adlc/efficiency/context.mjs';
+import { countFailures, assertNoRepeat } from '../shared/adlc/efficiency/escalation.mjs';
+const scope = { companyId: 'c', projectId: 'p' }, scoped = row => ({ scope, ...row });
+const attempts = [100,100,100,140].map((_,i) => scoped({ attemptId: `a${i}`, ticketId: `t${i}` }));
+const tickets = attempts.map(a => scoped({ ticketId: a.ticketId, verified: true, integrated: true }));
+const events = [100,100,100,140].map((amount,i) => scoped({ type: 'cost.recorded', body: { costKey: `u${i}`, attemptId: `a${i}`, unit: 'tokens', amount, trusted: true } }));
+events.push(scoped({ type: 'cost.recorded', body: { costKey: 'shared', candidateId: 'candidate', occurredAt: '2026-01-02', unit: 'tokens', amount: 80, trusted: true } }));
+const facts = { scope, attempts, tickets, events, memberships: [scoped({ candidateId: 'candidate', sealed: true, effectiveAt: '2026-01-01', members: tickets.map(t => t.ticketId) })], windows: [scoped({ closed: true, hasReadyWork: true, hasStart: true }), scoped({ closed: true, hasReadyWork: true, hasStart: true, delivering: true })], slices: [scoped({ readyWork: true, active: 1, capacity: 1, duration: 10 })] };
+test('E09 allocates once and computes exact statistics', () => { const m = computeMetrics(facts); assert.deepEqual(m.directMedian, rational(100)); assert.deepEqual(m.allocatedMedian, rational(120)); assert.deepEqual(m.allocatedMean, rational(130)); assert.deepEqual(m.zeroDelivery, rational(1,2)); assert.deepEqual(m.utilization, rational(1)); });
+test('missing usage is unknown and matrix rows deduplicate by build', () => { const r = computeReviewCosts({ ...facts, attempts: [...attempts, scoped({ attemptId: 'missing' })], matrixRows: ['b1','b1','b2'].map(buildDigest => scoped({ deliveryId:'d', subjectVersion:'v', buildDigest, approvedPlanDigest:'p', rowId:'r', category:'failed' })) }); assert.equal(r.ticketsPerThousandTokens.reason, 'usage_incomplete'); assert.equal(r.matrix.failed, 2); });
+test('reports reproduce and aggregates suppress small groups', () => { const report = buildReport(facts); assert.equal(reproduceReport(report, facts), true); assert.equal(reproduceReport({ ...report, revision: 4 }, facts), false); assert.equal(aggregate([{alias:'x', projects:[{scope,count:1}]}], {crossProject:true, administrator:true})[0].state, 'aggregate_suppressed'); });
+test('cache separates company and role; closure projects fields', () => { const key = { scope, role:'developer', visibility:'private', version:'v', digest:'d' }; assert.notEqual(cacheKey(key), cacheKey({...key, role:'independent-reviewer'})); assert.notEqual(cacheKey(key), cacheKey({...key, scope:{...scope, companyId:'other'}})); const result = walkClosure(scope, [{id:'a'}], [scoped({id:'a',kind:'evidence',value:{kind:'test', secretRenamed:'forbidden'}})], 'blind'); assert.equal(JSON.stringify(result.allowed).includes('forbidden'), false); });
+test('failure counts survive model switches and completed effects cannot repeat', () => { const events = [{rootAttemptId:'r',eventId:'1',reason:'http_429',model:'a'}, {rootAttemptId:'r',eventId:'2',reason:'http_429',model:'b'}]; assert.equal(countFailures(events).r.throttling, 2); assert.throws(() => assertNoRepeat([{operationId:'x',receipted:true}], {operationId:'x'})); });

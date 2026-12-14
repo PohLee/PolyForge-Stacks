@@ -51,3 +51,7 @@ Submit `outcome` (`accept` or `rework`), a concrete `reason`, and one evidence i
 ```
 
 Use the assigned CPO, Chief Technology Officer, Principal Engineer, or Product Manager supervisor role with an execution identity distinct from the producer’s. Manual mode also requires an authenticated human owner. Record the disposition against the current attempt.
+
+## Scheduled delivery
+
+Bind internal reviews to the exact candidate and SHA, preserve independent blind seat decisions, and keep findings dispositions separate from votes. Internal review does not replace official PR review or merge approval.

@@ -390,6 +390,28 @@ function receiveEscalation(base, version, inputs, subject) {
     purpose: 'Claim the escalation for ' + subject + '. Record the outstanding findings, a durable work item, next action and the evidence required for a new review in review_handoff_receipt. Bind sourceRunId, sourceDecisionId and sourceRevision to the routed review and ownerId to your actor. See docs/workflow-handoffs.md.' });
 }
 
+const schedulingCapability = { requiredCapabilities: { 'delivery-scheduling': '^1.0.0' } };
+const scheduledBuild = {
+  ...councilBuild, version: '0.2.0', compatibility: { ...councilBuild.compatibility, ...schedulingCapability },
+  requiredRunInputs: [...councilBuild.requiredRunInputs, 'delivery_scheduling'],
+  nodes: [...councilBuild.nodes.map(node => {
+    if (node.id === 'plan-tickets') return { ...node, produces: [...node.produces, 'scheduling_plan'], purpose: node.purpose + ' Declare Waves of at most maxTicketsPerWave; keep inseparable groups together; list dependency edges with reasons and constraint type (implementation, integration, write conflict, resource).' };
+    if (node.id === 'build-tickets') return { ...node, purpose: 'Request development, evidence, rework and integration work through the scheduler. Never create child issues or start agents. Checkpoint and end your execution when the scheduler asks you to wait. Submit completion_ledger only when every planned ticket appears exactly once with a promotion receipt.' };
+    if (node.id === 'ticket-route') return { ...node, outcomes: [...node.outcomes, 'segment'] };
+    return node;
+  }), gate('schedule-gate', 'principal-engineer', ['approve', 'rework', 'infeasible'], 'plan-tickets', 'scheduling_plan', 'scheduling-plan-approval', { requiredInputs: ['technical_tickets', 'scheduling_plan'], reworkTarget: 'plan-tickets', maxReworks: 2 }), end('schedule-infeasible', 'scheduling_replan_required'), end('segment-complete', 'segment_checkpoint')],
+  edges: [...councilBuild.edges.filter(edge => !(edge.from === 'plan-tickets' && edge.to === 'build-tickets')),
+    { from: 'plan-tickets', to: 'schedule-gate' }, { from: 'schedule-gate', to: 'build-tickets', when: 'approve' },
+    { from: 'schedule-gate', to: 'schedule-infeasible', when: 'infeasible' }, { from: 'ticket-route', to: 'segment-complete', when: 'segment' }]
+};
+const continuationIds = new Set(['build-tickets', 'ticket-route', 'amendment-request', 'amendment', ...returnExits.map(x => 'amendment-' + x), 'integrate-candidate', 'independent-implementation-review', 'implementation-gate', 'implementation-complete', 'segment-complete', ...councilSeats, 'code-council-join', publisher]);
+const scheduledContinue = {
+  ...scheduledBuild, id: 'implementation-continue', version: '0.1.0', start: 'resume-checkpoint',
+  requiredRunInputs: ['contract_pins', 'delivery_scheduling', 'segment_resume'],
+  nodes: [task('resume-checkpoint', 'lead-engineer', 'Verify the segment resume checkpoint and pinned delivery before requesting work.', ['segment_resume_verified'], ['segment_resume']), ...scheduledBuild.nodes.filter(node => continuationIds.has(node.id)).map(node => node.id === 'implementation-gate' ? { ...node, reworkTarget: 'build-tickets' } : node)],
+  edges: [{ from: 'resume-checkpoint', to: 'build-tickets' }, ...scheduledBuild.edges.filter(edge => continuationIds.has(edge.from) && continuationIds.has(edge.to))]
+};
+
 export const targetTechnicalGraphs = [technicalDesign, build, verify, observe, bug, automatedVerify,
   improvement, architectureDesign, principleRetro, retrospective,
   productPublication, architecturePublication, leadBuild, independentVerify, provenBug,
@@ -397,8 +419,11 @@ export const targetTechnicalGraphs = [technicalDesign, build, verify, observe, b
   productDesignHandoff, architectureDesignHandoff, handoffBuild, receivedBuild,
   receiveEscalation(productDesignHandoff, '0.1.9', ['technical_specs'], 'the unreadable or incomplete specification'),
   receiveEscalation(architectureDesignHandoff, '0.1.10', ['technical_specs'], 'the authorized architecture specification'),
-  receiveEscalation(compatibilityVerify, '0.1.12', ['pr_head'], 'the pinned PR head'), readinessBuild, councilBuild];
+  receiveEscalation(compatibilityVerify, '0.1.12', ['pr_head'], 'the pinned PR head'), readinessBuild, councilBuild, scheduledBuild, scheduledContinue];
 export const technicalDecisionRules = Object.entries({
+  'scheduling-plan-approval': [['principal-engineer', 'product-owner', 'cpo'], 'scheduling_plan'],
+  'scheduling-amendment': [['principal-engineer', 'product-owner', 'cpo'], 'scheduling_amendment'],
+  'finding-disposition': [['principal-engineer', 'cto-caio', 'product-owner', 'cpo'], 'finding_disposition'],
   'technical-routing': [['principal-engineer', 'product-owner', 'cpo'], 'routing_evidence'],
   'architecture-improvement-authorization': [['cto-caio'], 'architecture_authorization'],
   'retro-governance-approval': [['human-owner'], 'retro_report'],

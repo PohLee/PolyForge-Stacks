@@ -1,3 +1,5 @@
+import { bindingDigest, projectForReviewer } from '../shared/adlc/scheduling/index.mjs';
+
 const text = (value) => typeof value === 'string' && value.trim().length > 0;
 const refKey = ({ artifactId, version }) => JSON.stringify([artifactId, version]);
 
@@ -37,7 +39,16 @@ export function validateSelfReviews(rounds, candidates, limit) {
   }
 }
 
-export function reviewPacket(state, nodeId, attempt) {
+export function reviewPacket(state, nodeId, attempt, internal) {
+  if (internal !== undefined) {
+    const { binding, findings = {} } = internal;
+    if (binding?.kind !== 'internal' || !text(binding.deliveryKey) || !text(binding.candidateId) ||
+        !text(binding.base) || !text(binding.sha) || !text(binding.seat) ||
+        !Number.isSafeInteger(binding.round) || binding.round < 1)
+      throw new Error('A complete internal review binding is required');
+    return { binding: structuredClone(binding), bindingDigest: bindingDigest(binding),
+      ...projectForReviewer(binding.seat, findings) };
+  }
   const record = state.selfReviews?.find((review) => review.nodeId === nodeId && review.attempt === attempt);
   const round = record?.rounds.length;
   return {

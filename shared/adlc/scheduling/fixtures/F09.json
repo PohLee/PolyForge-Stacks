@@ -1,0 +1,29 @@
+{
+  "schema": "polyforge.scheduling-fixture/1",
+  "id": "F09",
+  "pins": {
+    "kernel": "1.0.0",
+    "policy": "deliveryScheduling@1"
+  },
+  "initial": {
+    "contracts": [
+      {
+        "id": "db1",
+        "baseline": "database",
+        "epic": "E1",
+        "owner": "ops",
+        "recoveryCheck": "check-db"
+      },
+      {
+        "id": "db2",
+        "baseline": "database",
+        "epic": "E2",
+        "owner": "ops",
+        "recoveryCheck": "check-db"
+      }
+    ]
+  },
+  "steps": [],
+  "branches": [],
+  "controls": []
+}

@@ -1,0 +1,1 @@
+﻿{"case":"E09","direct":[100,100,100,140],"shared":80,"expected":{"directMedian":100,"allocatedMedian":120,"allocatedMean":130,"zeroDelivery":0.5,"utilization":1}}

@@ -1,0 +1,42 @@
+{
+  "schema": "polyforge.continuity-fixture/1",
+  "id": "R06",
+  "prd": [
+    "P2-05"
+  ],
+  "pins": {},
+  "capabilities": {},
+  "actors": [
+    {
+      "id": "actor",
+      "kind": "portable",
+      "instance": "instance-a"
+    },
+    {
+      "id": "peer",
+      "kind": "graph-like",
+      "instance": "instance-b"
+    }
+  ],
+  "initial": {},
+  "steps": [
+    {
+      "at": "2026-01-01T00:00:00Z",
+      "actor": "actor",
+      "op": "impact_changes",
+      "args": {
+        "changes": [
+          "missing_logs",
+          "added_test",
+          "public_interface"
+        ]
+      },
+      "expect": {
+        "oldSignatureAccepted": false
+      }
+    }
+  ],
+  "restarts": [],
+  "branches": [],
+  "controls": []
+}

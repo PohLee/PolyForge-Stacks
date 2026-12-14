@@ -12,6 +12,7 @@ export const coreContracts = {
 export const checks = {
   adlc: {
     portable: { admission: 'admission.mjs', diversity: 'review-diversity.mjs' },
+    efficiency: { host: ['scope', 'identity', 'policy', 'facts'] },
     host: ['runtime/host-api.mjs','runtime/technical-workflow.mjs','runtime/verification-evidence.mjs'],
     core: coreContracts
   },

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { sign } from 'node:crypto';
 import { importLocalContractRevision, signLocalContractRevision } from './local-contract-revision.mjs';
 import { importInitialContractBaseline } from './initial-contract-baseline.mjs';
+import { previewSchedule, requestSchedule, checkpointSchedule, resumeSchedule } from './scheduler-host.mjs';
 import {
   start,
   hook,
@@ -40,6 +41,9 @@ const usage = `PolyForge portable runtime
   sign-decision|sign-attestation --run ID --data FILE --key FILE --key-id ID
   sign-start --stack ID --mode MODE --run ID --graph ID --version VERSION --inputs FILE --data FILE --key FILE --key-id ID
   submit|review|decide --run ID --data FILE [--project DIR]
+  schedule preview [--run ID] [--policy FILE] [--project DIR]
+  schedule request|checkpoint|resume --run ID --data FILE [--project DIR]
+  schedule enable|plan|confirm-start|confirm-exit|confirm-never-started|reconcile --run ID --data FILE [--project DIR]
 
 Inputs and data are JSON files. Personal manual reviews and decisions return a chat confirmation request.
 See docs/running.md for harness replies and signed operator setup.`;
@@ -49,6 +53,7 @@ try {
     console.log(usage);
     process.exit(0);
   }
+  const scheduleCommand = command === 'schedule' ? args.shift() : undefined;
   const opts = {};
   for (let i = 0; i < args.length; i += 2) {
     const key = args[i];
@@ -59,7 +64,25 @@ try {
   }
   const common = { project: opts.project, runId: opts.run };
   let result;
-  if (command === 'import-baseline') {
+  if (command === 'schedule') {
+    if (['enable', 'plan', 'confirm-start', 'confirm-exit', 'confirm-never-started', 'reconcile'].includes(scheduleCommand)) {
+      if (!opts.run || !opts.data || Object.keys(opts).some(option => !['run', 'data', 'project'].includes(option)))
+        throw new Error('schedule command requires --run and --data; accepts --project');
+      // A path, environment variable or JSON claim cannot establish protected
+      // broker custody or an authenticated idempotent harness spawn API.
+      throw new Error('scheduler_host_unavailable: authenticated broker and idempotent harness dispatch required');
+    } else if (['request', 'checkpoint', 'resume'].includes(scheduleCommand)) {
+      if (!opts.run || !opts.data || Object.keys(opts).some(option => !['run', 'data', 'project'].includes(option)))
+        throw new Error('schedule command requires --run and --data; accepts --project');
+      result = { request: requestSchedule, checkpoint: checkpointSchedule, resume: resumeSchedule }[scheduleCommand](
+        { project: opts.project, deliveryKey: opts.run }, JSON.parse(readFileSync(opts.data, 'utf8')));
+    } else if (scheduleCommand === 'preview') {
+    if (Object.keys(opts).some(option => !['run', 'policy', 'project'].includes(option)))
+      throw new Error('schedule preview accepts --run, --policy and --project');
+    result = previewSchedule({ project: opts.project, deliveryKey: opts.run,
+      policy: opts.policy ? JSON.parse(readFileSync(opts.policy, 'utf8')) : undefined });
+    } else throw new Error('Unsupported schedule command');
+  } else if (command === 'import-baseline') {
     if (Object.keys(opts).some(option => !['commit', 'contract', 'for', 'root', 'project'].includes(option)))
       throw new Error('import-baseline accepts --commit, --contract, --for, --root and --project');
     result = importInitialContractBaseline({
@@ -164,3 +187,4 @@ try {
   console.error(`PolyForge: ${error.message}`);
   process.exitCode = 1;
 }
+

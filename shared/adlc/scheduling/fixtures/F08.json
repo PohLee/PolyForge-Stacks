@@ -1,0 +1,16 @@
+{
+  "schema": "polyforge.scheduling-fixture/1",
+  "id": "F08",
+  "pins": {
+    "kernel": "1.0.0",
+    "policy": "deliveryScheduling@1"
+  },
+  "initial": {
+    "base": "base1",
+    "sha": "sha1",
+    "newSha": "sha2"
+  },
+  "steps": [],
+  "branches": [],
+  "controls": []
+}

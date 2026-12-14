@@ -1,0 +1,62 @@
+{
+  "id": "R14",
+  "schema": "polyforge.continuity-fixture/1",
+  "prd": [
+    "P2-09"
+  ],
+  "pins": {},
+  "capabilities": {},
+  "actors": [
+    {
+      "id": "A",
+      "kind": "portable",
+      "instance": "A"
+    },
+    {
+      "id": "B",
+      "kind": "graph-like",
+      "instance": "B"
+    }
+  ],
+  "initial": {},
+  "steps": [
+    {
+      "at": "2026-01-01T00:00:00Z",
+      "actor": "A",
+      "op": "propose",
+      "args": {},
+      "expect": {}
+    },
+    {
+      "at": "2026-01-01T00:00:01Z",
+      "actor": "A",
+      "op": "approve",
+      "args": {},
+      "expect": {}
+    },
+    {
+      "at": "2026-01-01T00:00:02Z",
+      "actor": "A",
+      "op": "execute",
+      "args": {},
+      "expect": {}
+    },
+    {
+      "at": "2026-01-01T00:00:03Z",
+      "actor": "A",
+      "op": "proposeReplacement",
+      "args": {},
+      "expect": {}
+    },
+    {
+      "at": "2026-01-01T00:00:04Z",
+      "actor": "A",
+      "op": "activateReplacement",
+      "args": {},
+      "expect": {}
+    }
+  ],
+  "restarts": [],
+  "branches": [],
+  "controls": []
+}
