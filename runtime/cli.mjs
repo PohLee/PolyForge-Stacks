@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { sign } from 'node:crypto';
 import { importLocalContractRevision, signLocalContractRevision } from './local-contract-revision.mjs';
 import { importInitialContractBaseline } from './initial-contract-baseline.mjs';
+import { generateLocks } from './generate-locks.mjs';
 import { openLocalHost } from './scheduler-local-host.mjs';
 import { createOpenCodeDispatcher } from './opencode-dispatch.mjs';
 import { dispatchAndStart } from './scheduler-dispatch.mjs';
@@ -31,6 +32,7 @@ import {
 } from './engine.mjs';
 
 const usage = `PolyForge portable runtime
+  generate-locks --commit COMMIT [--contract ID] [--root PATH] [--project DIR]
   import-baseline --commit COMMIT [--contract ID] [--for implementation] [--root PATH] [--project DIR]
   sign-contract-revision --commit COMMIT --contract ID --key FILE --key-id ID [--root PATH] [--project DIR]
   import-contract-revision --commit COMMIT --contract ID [--root PATH] [--project DIR]
@@ -105,6 +107,10 @@ try {
     result = previewSchedule({ project: opts.project, deliveryKey: opts.run,
       policy: opts.policy ? JSON.parse(readFileSync(opts.policy, 'utf8')) : undefined });
     } else throw new Error('Unsupported schedule command');
+  } else if (command === 'generate-locks') {
+    if (!opts.commit || Object.keys(opts).some(option => !['commit', 'contract', 'root', 'project'].includes(option)))
+      throw new Error('generate-locks requires --commit and accepts --contract, --root and --project');
+    result = generateLocks({ project: opts.project, commit: opts.commit, root: opts.root, contractId: opts.contract });
   } else if (command === 'import-baseline') {
     if (Object.keys(opts).some(option => !['commit', 'contract', 'for', 'root', 'project'].includes(option)))
       throw new Error('import-baseline accepts --commit, --contract, --for, --root and --project');

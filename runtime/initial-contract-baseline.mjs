@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { scopedBaseline } from './scoped-contract-baseline.mjs';
 import { validateContractPins } from '../shared/adlc-creative-team/contracts/contract-pins.mjs';
 import { isGitObjectId } from '../shared/adlc-creative-team/contracts/git-object-id.mjs';
 import {
@@ -100,7 +101,11 @@ export function requireContractCommit(git, commit, message) {
   if (!resolved || resolved !== commit) throw new Error(message);
 }
 
-export function readBaseline({ project, commit, root }) {
+export function generateScopedContractLocks({ project, commit, root = 'knowledge/contracts', contractId } = {}) {
+  return readBaseline({ project, commit, root, contractId, generate: true });
+}
+
+export function readBaseline({ project, commit, root, contractId, generate = false }) {
   validateContractPath(root);
   const git = contractGit(project);
   requireContractCommit(git, commit, 'Import requires the exact commit of the owner-reviewed baseline');
@@ -110,6 +115,13 @@ export function readBaseline({ project, commit, root }) {
   const indexPath = root + '/INDEX.json';
   const metadata = readBlobs(tree, [manifestPath, indexPath], git);
   const baseline = json(manifestPath, metadata);
+  if (baseline.version === 2) {
+    const context = { git, tree, commit, root, manifestPath, indexPath, metadata };
+    return scopedBaseline(context, baseline, json(indexPath, metadata), contractId, generate,
+      paths => readBlobs(tree, paths, git));
+  }
+  if (generate) throw new Error('Lock generation requires a version 2 baseline');
+  if (baseline.version !== undefined && baseline.version !== 1) throw new Error('Unsupported baseline version');
   const { id, revisionId, review } = baseline;
   if (baseline.kind !== 'initial-project-baseline' || ![id, revisionId, review].every(nonempty)) {
     throw new Error('Expected an initial project baseline with owner review provenance');
@@ -174,7 +186,8 @@ function implementationInputs(baseline, contractId) {
     feature: slug,
     versioned_requirement: { id: contractId, version: commit },
     contract_pins: [productPin(contractId, commit), technical],
-    initial_contract_baseline: { id, revisionId, commit, digest: baselineDigest, root },
+    initial_contract_baseline: { id, revisionId, commit, digest: baselineDigest, root,
+      ...(baseline.version === 2 && { version: 2, contractIds: baseline.contractIds }) },
     // The graph uses this input to identify the technical revision. This binding comes from the local Git baseline.
     contract_merge_receipt: { contractId, section: 'technical', mergeCommitSha: commit, supersedes: null, source: 'initial-project-baseline' },
   };
@@ -183,12 +196,18 @@ function implementationInputs(baseline, contractId) {
 export function importInitialContractBaseline({ project, commit, root = 'knowledge/contracts', contractId, target }) {
   if (target !== undefined && target !== 'implementation') throw new Error('import-baseline --for must be implementation');
   if (target && !contractId) throw new Error('Implementation import requires --contract');
-  const baseline = readBaseline({ project, commit, root });
+  const baseline = readBaseline({ project, commit, root, contractId });
   if (target) return implementationInputs(baseline, contractId);
 
-  const { id, revisionId, inspected } = baseline;
+  return productInputs(baseline, contractId);
+}
+
+function productInputs(baseline, contractId) {
+  const { id, revisionId, inspected, commit, root } = baseline;
   const selected = contractId ? [contractId] : [...inspected.keys()];
-  const result = { baseline: { id, revisionId, commit }, contract_pins: validateContractPins(selected.map(id => productPin(id, commit))) };
+  const result = { baseline: { id, revisionId, commit }, contract_pins: validateContractPins(selected.map(id => productPin(id, commit))),
+    ...(baseline.version === 2 && contractId && { initial_contract_baseline: { id, revisionId, commit, digest: baseline.baselineDigest,
+      root, version: 2, contractIds: baseline.contractIds } }) };
   if (!contractId) return result;
   const { slug } = selectedContract(baseline, contractId);
   return { ...result, feature: slug, versioned_requirement: { id: contractId, version: commit } };
@@ -208,17 +227,72 @@ export function assertCheckoutFile(root, path, expected, label = 'Initial contra
   throw new Error(label + ' drift in checkout: ' + path);
 }
 
+function verifyScopedCheckout(project, baseline, contractId) {
+  const { git, commit, root, indexPath, manifestPath, blobs, contractIds } = baseline;
+  const currentHead = () => git(['rev-parse', '--verify', 'HEAD^{commit}']).toString('ascii').trim();
+  const head = currentHead();
+  try { git(['merge-base', '--is-ancestor', commit, head]); }
+  catch { throw new Error('The reviewed baseline commit is not in the current checkout history'); }
+  const current = head === commit ? baseline : readBaseline({ project, commit: head, root, contractId });
+  if (current.version !== 2 || current.baselineDigest !== baseline.baselineDigest) throw new Error('Scoped initial contract baseline drift in the current Git commit');
+  const checkout = realpathSync.native(project);
+  // Metadata can contain unrelated contracts. Compare only the declarations that govern this scope.
+  const readCheckoutJson = path => {
+    const file = join(checkout, path);
+    if (!lstatSync(file).isFile() || realpathSync.native(file) !== file) throw new Error('Invalid baseline metadata checkout: ' + path);
+    return JSON.parse(validateContractDocument(path, readFileSync(file)));
+  };
+  const checkMetadata = (manifest, indexRows) => {
+    const selectedRows = rows => {
+      if (!Array.isArray(rows)) throw new Error('Invalid scoped contract metadata');
+      return indexedContracts(rows.filter(row => typeof row?.contractId === 'string' &&
+        contractIds.some(id => id.toLowerCase() === row.contractId.toLowerCase())));
+    };
+    const index = selectedRows(indexRows), entries = selectedRows(manifest.contracts);
+    if (manifest.kind !== current.manifest.kind || manifest.version !== 2 || manifest.id !== current.id ||
+        !isDeepStrictEqual(manifest.sources, current.sources) ||
+        contractIds.some(id => !isDeepStrictEqual(entries.get(id.toLowerCase()), current.contracts.get(id.toLowerCase())) ||
+          !isDeepStrictEqual(index.get(id.toLowerCase()), current.index.get(id.toLowerCase()))))
+      throw new Error('Scoped initial contract baseline metadata drift in checkout or index');
+  };
+  checkMetadata(readCheckoutJson(manifestPath), readCheckoutJson(indexPath));
+  checkMetadata(JSON.parse(git(['show', ':' + manifestPath])), JSON.parse(git(['show', ':' + indexPath])));
+  const folders = contractIds.map(id => baseline.inspected.get(id).folder);
+  const shared = [...blobs.keys()].filter(path => !folders.some(folder => path.startsWith(folder)));
+  const relevant = [...folders, ...shared];
+  const changes = git(['-c', 'core.fsmonitor=false', 'status', '--porcelain=v1', '-z', '--untracked-files=all',
+    '--ignored=matching', '--ignore-submodules=none', '--', ...relevant]);
+  if (changes.length) throw new Error('Scoped initial contract baseline drift in the index or checkout');
+  for (const [path, bytes] of blobs) assertCheckoutFile(checkout, path, bytes);
+  if (head !== currentHead()) throw new Error('Checkout changed during initial baseline verification');
+  return { id: baseline.id, revisionId: baseline.revisionId, commit, digest: baseline.baselineDigest, root,
+    version: 2, contractIds, contractId, source: 'initial-project-baseline', verifiedHead: head };
+}
+
+export function verifyScopedProductBaseline(project, inputs) {
+  const reference = inputs.initial_contract_baseline;
+  if (reference?.version !== 2 || typeof reference.root !== 'string' || !Array.isArray(inputs.contract_pins) || inputs.contract_pins.length !== 1 ||
+      inputs.contract_pins[0].section !== 'product') throw new Error('Expected scoped product baseline inputs');
+  const contractId = inputs.contract_pins[0].contractId;
+  const baseline = readBaseline({ project, commit: reference.commit, root: reference.root, contractId });
+  const expected = productInputs(baseline, contractId);
+  for (const key of ['initial_contract_baseline', 'contract_pins', 'feature', 'versioned_requirement'])
+    if (!isDeepStrictEqual(inputs[key], expected[key])) throw new Error('Product inputs do not match the reviewed baseline');
+  return verifyScopedCheckout(project, baseline, contractId);
+}
+
 export function verifyInitialImplementationBaseline(project, inputs) {
   const { initial_contract_baseline: reference, contract_merge_receipt: receipt } = inputs;
   if (!reference || !receipt || typeof reference.root !== 'string') {
     throw new Error('Local implementation requires inputs from import-baseline --for implementation');
   }
   const { commit, root } = reference;
-  const baseline = readBaseline({ project, commit, root });
+  const baseline = readBaseline({ project, commit, root, contractId: receipt.contractId });
   const expected = implementationInputs(baseline, receipt.contractId);
   if (Object.entries(expected).some(([key, value]) => !isDeepStrictEqual(inputs[key], value))) {
     throw new Error('Implementation inputs do not match the reviewed baseline');
   }
+  if (baseline.version === 2) return verifyScopedCheckout(project, baseline, receipt.contractId);
 
   const { git, tree, manifestPath, indexPath, metadata, blobs } = baseline;
   const { paths, folder } = selectedContract(baseline, receipt.contractId);

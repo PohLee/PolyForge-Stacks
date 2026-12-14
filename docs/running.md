@@ -2,7 +2,58 @@
 
 Start in the project root. Read `.agents/polyforge/index.md` and the selected stack guide. Use the **dispatcher** in the locked release, `node <release>/bin/polyforge.mjs`. The examples call this command `polyforge`. It verifies installed files and locates older runs after an update. When the project is not a Git repository, pass `--project .` to every workflow command. Never substitute a different release for a missing pin.
 
-## Import an initial contract baseline
+## Use per-contract locks for a new baseline
+
+Version 2 is opt-in. Existing runs keep their pinned release and original baseline commit. To migrate, keep the active entries in `INDEX.json` and put the matching entries in `initial-baseline.json`. Copy each backlog reference from its old lock. Declare direct dependency IDs and shared paths explicitly. Use `sources` for repository paths that apply to every contract. List a shared file only under its consumers when it applies to a subset.
+
+```json
+{
+  "kind": "initial-project-baseline",
+  "version": 2,
+  "id": "project-contracts",
+  "revisionId": "1",
+  "sources": [],
+  "contracts": [
+    {
+      "contractId": "PRC-687256771405",
+      "folder": "2026/12/26120811_feat-orders_PRC-687256771405",
+      "status": "active",
+      "backlogItemRef": "orders",
+      "dependencies": [],
+      "shared": ["knowledge/conventions.md"]
+    }
+  ]
+}
+```
+
+Commit the declaration, index and documents first. Generate all locks for migration. For a later edit, select the changed contract with `--contract ID` or regenerate all consumers of a changed shared file together. The generator reads the exact HEAD tree, protects pending lock edits and writes only changed locks. Review and commit the result before importing it.
+
+```sh
+polyforge generate-locks --commit "$(git rev-parse HEAD)"
+git diff -- knowledge/contracts
+# After committing the generated locks
+polyforge import-baseline --commit "$(git rev-parse HEAD)" --contract PRC-687256771405 --for implementation > inputs.json
+polyforge start --stack adlc --graph implementation --mode manual --run orders-1 --inputs inputs.json
+```
+
+For technical design, omit `--for implementation` and start `technical-design`. A selected import checks the target, transitive dependencies, their shared files and common sources. Missing, duplicated or cyclic dependencies stop admission. A later change outside that scope can proceed independently. Each run retains the original commit. For a scoped amendment, update the affected documents and declarations, regenerate the affected locks and obtain approval on the new commit. The separate signed local revision chain below uses a legacy baseline.
+
+In personal manual mode, show the owner the contract changes, selected IDs, commit and scope digest in the start proposal. Record the explicit verdict, then retry the same start with the same run ID. Regenerating a lock or writing review text grants no approval. Recovery checks the confirmation receipt again.
+
+In signed assisted mode the project evidence attestor verifies the repository, authorized reviewer, approved PR review and exact reviewed commit. Sign the start with `currentContracts: true`, `initialBaselineReviewed: true` and `approvedPullRequest` containing `repository`, numeric `pullNumber`, numeric `reviewId` and `headSha` equal to the imported commit. The runtime verifies the project-bound signature and the pinned inputs. The attestor performs the GitHub lookup.
+
+For whole-project CI, run `polyforge import-baseline --commit "$(git rev-parse HEAD)"` without a contract selector. This checks all declarations, active index coverage, locks and file contents without starting a workflow. Projects that commit their project-scoped installation can call the reusable workflow in their pull request checks, pinned to the Stacks release commit.
+
+```yaml
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  contracts:
+    uses: PohLee/PolyForge-Stacks/.github/workflows/contract-baseline.yml@STACKS_COMMIT
+```
+
+## Import a legacy initial contract baseline
 
 Commit the project owner's reviewed `initial-baseline.json`, the contract index, each contract lock, its files, and the review sources. The manifest records `kind: "initial-project-baseline"`, `id`, `revisionId`, and a `review` describing the owner's authorization. Its `contracts` list contains active index entries. Its `files` and `sources` lists contain repository-relative `path` and `sha256` pairs. The `files` list can also cover shared contract guidance. Record the manifest ID, revision, and digest in each lock's `approvalManifest`, with `supersedes: null`. Compute all digests over the Git blob bytes in the reviewed commit.
 

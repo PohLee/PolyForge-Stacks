@@ -125,6 +125,7 @@ function inspectRevision({ project, commit, root = 'knowledge/contracts', contra
   const tree = readTree(git, commit);
   const candidate = readRevision(git, tree, paths, contractId);
   const base = readBaseline({ project, commit: candidate.record.baselineCommit, root });
+  if (base.version === 2) throw new Error('Scoped baselines do not support local contract revisions');
   const authority = revisionAuthority(project);
   let revision = bindContract(git, tree, candidate, base, contractId);
   const result = { project, git, tree, root, commit, contractId, base, authority, ...revision };

@@ -330,7 +330,7 @@ export function validateContractDocument(path, bytes) {
   return bytes;
 }
 
-export function validateContractLock(lock) {
+export function validateContractLock(lock, { allowScoped = false } = {}) {
   fields(lock, ['contractId', 'epic', 'backlogItemRef']);
   if (!contractIdPattern.test(lock.contractId)) throw new Error('Invalid contract lock contractId');
   const separator = lock.epic.indexOf('-');
@@ -338,8 +338,24 @@ export function validateContractLock(lock) {
     || !isContractSlug(lock.epic.slice(separator + 1))) {
     throw new Error('Invalid contract lock epic');
   }
-  fields(lock.approvalManifest, ['id', 'revisionId', 'digest']);
-  validateSha256Digest(lock.approvalManifest.digest);
+  if (lock.version === 2) {
+    if (!allowScoped) throw new Error('Scoped contract locks require explicit opt-in');
+    const dependencies = rows(lock.dependencies, 'dependencies');
+    for (const dependency of dependencies) if (typeof dependency !== 'string' || !contractIdPattern.test(dependency))
+      throw new Error('Invalid contract dependency');
+    unique(dependencies.map(id => id.toLowerCase()), 'dependencies');
+    const shared = rows(lock.shared, 'shared').map(file => {
+      fields(file, ['path', 'digest']);
+      validateContractPath(file.path);
+      validateSha256Digest(file.digest);
+      return file.path.toLowerCase();
+    });
+    unique(shared, 'shared paths');
+  } else {
+    if (lock.version !== undefined && lock.version !== 1) throw new Error('Unsupported contract lock version');
+    fields(lock.approvalManifest, ['id', 'revisionId', 'digest']);
+    validateSha256Digest(lock.approvalManifest.digest);
+  }
   validateSupersedes(lock.supersedes);
   const paths = rows(lock.files, 'files').map(file => {
     fields(file, ['path', 'digest']);
