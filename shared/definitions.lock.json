@@ -25,6 +25,7 @@
     "scheduler-controller.mjs": "a17122787d609510226c41a1559e7d07c6c7cfd91f1118ad1c9dd0f74f0f9dc9",
     "scheduler-facts.mjs": "906900dc35f5efb32f87a629208304828dabf71e88d3a76f3250037500360f80",
     "scheduler-host.mjs": "090185ecf36c7e28508d8057f58f8d0ea43ec05d479c0f308ec481702100351b",
+    "scheduler-local-custody.mjs": "628ceaf93dbe12b4c7231e6340c217f848bba64f3b5c1e2b149044b13f44d526",
     "scheduler-store.mjs": "c74e13103d32961cdaa104bdfd8cbb732e7d5e70ab8adcdc491de26c9f69dfae",
     "seats.mjs": "196bab5777babac20f31c7e7fdf13f0189cde7657fe7f230b9aea222b2510645",
     "status-drift.mjs": "5fe6ddcddca870abcf249bc0eac2ea487fee2521e11f82e21bc2e02975be3e44"
