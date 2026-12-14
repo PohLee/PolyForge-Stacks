@@ -1,5 +1,7 @@
 # PRD 03 · Model selection, context and delivery efficiency
 
+> **Status: specification, partially implemented.** The scheduling, continuity and efficiency kernels exist as components and are tested on fixtures, but nothing here is activated for production and the full PRD is not delivered. See [implementation status](implementation-status.md) and [host capability gaps](design/host-capability-gaps.md).
+
 Draft v0.5 · P1 · Requires [Phase 01](01-flow.md) and [Phase 02](02-continuity.md) · [Release contract](README.md)
 
 ## 1. Decisions to support

@@ -1,5 +1,7 @@
 # PolyForge delivery optimization
 
+> **Status: specification, partially implemented.** The scheduling, continuity and efficiency kernels exist as components and are tested on fixtures, but nothing here is activated for production and the full PRD is not delivered. See [implementation status](implementation-status.md) and [host capability gaps](design/host-capability-gaps.md).
+
 2026-12-13 · Draft v0.5 · For product owners, Principal Engineers (PE), Lead Engineers, host maintainers and QA
 
 Reduce time from development approval to a verifiable candidate. Each phase ships to the Portable Agent Harness (Portable) and Paperclip Graph Runner (Graph) together. The three phases build on each other.

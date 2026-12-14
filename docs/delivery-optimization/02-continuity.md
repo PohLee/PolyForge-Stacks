@@ -1,5 +1,7 @@
 # PRD 02 · Reliable handoff, recovery and incremental verification
 
+> **Status: specification, partially implemented.** The scheduling, continuity and efficiency kernels exist as components and are tested on fixtures, but nothing here is activated for production and the full PRD is not delivered. See [implementation status](implementation-status.md) and [host capability gaps](design/host-capability-gaps.md).
+
 Draft v0.5 · P0 · Requires [Phase 01](01-flow.md) · [Release contract](README.md)
 
 ## 1. Problem and success criteria

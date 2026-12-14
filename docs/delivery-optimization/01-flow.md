@@ -1,5 +1,7 @@
 # PRD 01 · Start ready work within concurrency limits
 
+> **Status: specification, partially implemented.** The scheduling, continuity and efficiency kernels exist as components and are tested on fixtures, but nothing here is activated for production and the full PRD is not delivered. See [implementation status](implementation-status.md) and [host capability gaps](design/host-capability-gaps.md).
+
 Draft v0.5 · P0 · [Release contract](README.md) · Next [Continuity](02-continuity.md)
 
 ## 1. Outcome and scope
