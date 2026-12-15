@@ -224,9 +224,9 @@ Use `--scope global` for global installations. See the [installation guide](docs
 
 ### 1. Confirm local work in your harness
 
-For personal use, start a manual workflow with `POLYFORGE_AUTHORITY` unset. The harness handles agent-assigned technical decisions and reviews within its existing permissions. For a human decision, it shows the proposed outcome and evidence. Accept or decline once in the same chat. The harness records your choice and resumes the same run after acceptance. This also works in embedded clients without project hooks. If several proposals are pending, identify which one you mean.
+For a personal agent harness, leave `POLYFORGE_AUTHORITY` unset in `manual`, `assisted`, or `autonomous` mode. The workflow mode determines which decisions and reviews the harness can assign to agents. For a human decision, it shows the proposed outcome and evidence. Accept or decline once in the same chat. The harness records your choice and resumes the same run after acceptance. This also works in embedded clients without project hooks. If several proposals are pending, identify which one you mean.
 
-Personal mode trusts the local harness to relay your choice. Use signed operator setup when approvals require independent authentication. See [local approvals](docs/running.md#personal-harness-confirmation).
+Harness approval trusts the local harness to relay your choice. Use signed operator setup when approvals require independent authentication. See [local approvals](docs/running.md#personal-harness-confirmation).
 
 #### Optional signed operator setup
 

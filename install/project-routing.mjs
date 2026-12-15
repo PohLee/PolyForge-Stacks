@@ -59,15 +59,18 @@ export async function initialRouting(project, stacks, requested, preview) {
     if (requested && requested !== existing) throw Error('Existing routing.json sets ' + existing + '. Edit the project file to change it.');
     return { defaultMode: existing };
   }
-  const reason = assistedReadiness(project, stacks);
-  const recommendedMode = reason ? 'manual' : 'assisted';
-  const guidance = [reason ?? 'The project has an assisted start grant and signing roles.',
+  const signed = Object.hasOwn(process.env, 'POLYFORGE_AUTHORITY');
+  const reason = signed ? assistedReadiness(project, stacks) : null;
+  const recommendedMode = signed && !reason ? 'assisted' : 'manual';
+  const guidance = [signed ? reason ?? 'The project has an assisted start grant and signing roles.'
+    : 'Personal harness runs support manual, assisted and autonomous modes without an operator trust file.',
     stacks.includes('adlc') ? 'In manual implementation, the owner confirms the spike plan and the report separately.'
       : 'In manual mode the owner confirms human decisions and governed reviews.'];
-  if (reason && Object.hasOwn(process.env, 'POLYFORGE_AUTHORITY'))
-    guidance.push('Personal manual runs require POLYFORGE_AUTHORITY to be unset. Signed manual runs need a manual grant.');
-  if (stacks.includes('adlc'))
-    guidance.push('Signed product spike returns also need a CPO agent signer. In every mode the assigned supervisor confirms handoff receipts.');
+  if (reason) guidance.push('Unset POLYFORGE_AUTHORITY to use harness approval. Signed runs need a grant for the selected mode.');
+  if (stacks.includes('adlc')) {
+    if (signed) guidance.push('Signed product spike returns also need a CPO agent signer.');
+    guidance.push('In every mode the assigned supervisor confirms handoff receipts.');
+  }
   const hint = guidance.join(' ');
   let selected = requested;
   if (!selected && !preview && process.stdin.isTTY) {

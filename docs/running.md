@@ -40,7 +40,7 @@ polyforge start --stack adlc --graph implementation --mode manual --run orders-1
 
 For technical design, omit `--for implementation` and start `technical-design`. A selected import checks the target, transitive dependencies, their shared files and common sources. Missing, duplicated or cyclic dependencies stop admission. A later change outside that scope can proceed independently. Each run retains the original commit. For a scoped amendment, update the affected documents and declarations, regenerate the affected locks and obtain approval on the new commit. The separate signed local revision chain below uses a legacy baseline.
 
-In personal manual mode, show the owner the contract changes, selected IDs, commit and scope digest in the start proposal. Record the explicit verdict, then retry the same start with the same run ID. Regenerating a lock or writing review text grants no approval. Recovery checks the confirmation receipt again.
+In a personal harness run, show the owner the contract changes, selected IDs, commit and scope digest in the start proposal. Record the explicit verdict, then retry the same start with the same run ID. Regenerating a lock or writing review text grants no approval. Recovery checks the confirmation receipt again.
 
 In signed assisted mode the project evidence attestor verifies the repository, authorized reviewer, approved PR review and exact reviewed commit. Sign the start with `currentContracts: true`, `initialBaselineReviewed: true` and `approvedPullRequest` containing `repository`, numeric `pullNumber`, numeric `reviewId` and `headSha` equal to the imported commit. The attestor performs the GitHub lookup. The runtime verifies the project-bound signature and the pinned inputs at start and during subsequent validation. Keep `POLYFORGE_AUTHORITY` available and retain the original attestor's public key in that trust file for the life of the run.
 
@@ -69,7 +69,7 @@ polyforge start --stack adlc --graph technical-design --version 0.1.7 --mode man
 
 The command verifies the entire baseline before returning product pins. With `--contract`, the output contains the selected product pin, the feature slug, and a versioned requirement identified by the contract ID and commit. Use `--root` if the contract root differs from `knowledge/contracts`.
 
-To start local implementation from an initial baseline that includes reviewed technical files, have the project owner select the reviewed Git commit and run in personal manual mode with `POLYFORGE_AUTHORITY` unset.
+To start local implementation from an initial baseline that includes reviewed technical files, have the project owner select the reviewed Git commit. A personal harness can start in any mode with `POLYFORGE_AUTHORITY` unset. In assisted or autonomous mode the runtime requests owner confirmation of the reviewed baseline before starting.
 
 ```sh
 polyforge import-baseline --commit FULL_COMMIT --contract PRC-687256771405 --for implementation > implementation-input.json
@@ -86,7 +86,7 @@ polyforge sign-start --stack adlc --graph implementation --version 0.1.13 --mode
 polyforge start --stack adlc --graph implementation --version 0.1.13 --mode assisted --run implementation-example --inputs implementation-input.json --attestation start-attestation.json
 ```
 
-In assisted mode the CTO reviews the spike plan and the Principal Engineer reviews the resulting report. Each signs the exact candidate from an independent execution using the existing `sign-decision` and `review` commands. The Principal Engineer then routes the reviewed result to ticket planning, engineering follow-up or product follow-up. Decisions reserved for a human still require the authorized human signer. Product spike returns need a CPO agent signer in signed assisted mode. In every mode the assigned supervisor can accept a handoff receipt and close the source run. This acknowledges ownership of the follow-up item. A new experiment or change of scope requires separate authorization. Mode selection happens at start.
+In assisted mode the CTO reviews the spike plan and the Principal Engineer reviews the resulting report. Each reviews the exact candidate in an independent execution. In a harness run, submit the actual reviewer identity and session. In a signed run, use `sign-decision` and `review`. The Principal Engineer then routes the reviewed result to ticket planning, engineering follow-up or product follow-up. Decisions reserved for a human still require the owner's confirmation or signature under the run's approval method. Product spike returns need a CPO agent signer in signed assisted mode. In every mode the assigned supervisor can accept a handoff receipt and close the source run. This acknowledges ownership of the follow-up item. A new experiment or change of scope requires separate authorization. Mode selection happens at start.
 
 ## Import a local owner-approved contract revision
 
@@ -109,7 +109,7 @@ Commit the revised contract files, the independent review evidence, and `<root>/
 
 Reuse the local revision series `id` on later revisions and choose a distinct `revisionId` for each. Set the existing `contract.lock.json`'s `supersedes` to the same predecessor. Set `approvalManifest` to the revision manifest's `id`, `revisionId` and SHA-256 `digest`. List every contract document with its section, path and digest. Compute digests from exact committed Git bytes.
 
-The operator sets `POLYFORGE_CONTRACT_AUTHORITY` to an absolute, protected JSON file outside the checkout. Its `project` is the absolute project path. Its `keys` lists authorized Ed25519 public keys with `id`, `kind: "human"`, `roles: ["human-owner"]` and `publicKey` in PEM format. An existing `POLYFORGE_AUTHORITY` file can supply the same keys when the dedicated variable is unset. The dedicated variable lets owner signatures coexist with personal manual runs. Owners sign in their own trusted session after checking the exact candidate and review evidence.
+The operator sets `POLYFORGE_CONTRACT_AUTHORITY` to an absolute, protected JSON file outside the checkout. Its `project` is the absolute project path. Its `keys` lists authorized Ed25519 public keys with `id`, `kind: "human"`, `roles: ["human-owner"]` and `publicKey` in PEM format. An existing `POLYFORGE_AUTHORITY` file can supply the same keys when the dedicated variable is unset. The dedicated variable allows contract-revision signatures in a harness run. Owners sign in their own trusted session after checking the exact candidate and review evidence.
 
 ```sh
 polyforge sign-contract-revision --commit CANDIDATE_SHA --contract PRC-268774637858 --key OWNER_KEY --key-id OWNER_KEY_ID > approval.json
@@ -122,7 +122,7 @@ polyforge import-contract-revision --commit APPROVED_SHA --contract PRC-26877463
 polyforge start --stack adlc --graph implementation --version 0.1.13 --mode manual --inputs implementation-input.json
 ```
 
-For signed assisted mode, use the same input with a signed start that attests `currentContracts` and `localRevisionReviewed`. Owner approval of the revision and authorization to start implementation are distinct. The runtime verifies the signed Git lineage and current files on start and continuation. An unrelated contract keeps its original baseline pins. A run on the revised contract needs a new start when its pinned revision is superseded. Hosted publication continues to use the Paperclip event and its own approval rules.
+In a personal harness, assisted and autonomous starts ask the owner to confirm the reviewed revision. For signed assisted mode, use the same input with a signed start that attests `currentContracts` and `localRevisionReviewed`. Owner approval of the revision and authorization to start implementation are distinct. The runtime verifies the signed Git lineage and current files on start and continuation. An unrelated contract keeps its original baseline pins. A run on the revised contract needs a new start when its pinned revision is superseded. Hosted publication continues to use the Paperclip event and its own approval rules.
 
 ## Decide whether a spike is needed
 
@@ -136,7 +136,7 @@ Read the pinned product and technical contracts and inspect the actual base comm
 
 ## Personal harness confirmation
 
-For a single-user manual run, leave `POLYFORGE_AUTHORITY` unset. The local operator holds every human authority, including a review that a signed run reserves for a human with an additional role, such as the Principal Engineer review of a CTO prioritization. Every governed submission includes the rationale and evidence. For a human decision or review, omit `actor` and `authority`. Keep the independent review session where required.
+For a personal agent harness, leave `POLYFORGE_AUTHORITY` unset. New local runs in `manual`, `assisted`, and `autonomous` mode use harness approval. The local operator provides human approvals required by the selected mode. Every governed submission includes the rationale and evidence. For a human decision or review, omit `actor` and `authority`. Keep the independent review session where required.
 
 When `next` reports `harnessAgentRole`, perform the decision as the node's assigned role, or the review as its supervisor role. Supply the actual execution's `actor` and `session` and omit `authority`. The runtime records the reported identity, assigned role and checkpoint. Independent reviews require a separate actor, session and evidence. When both calls carry a Codex or T3 thread identity, the runtime also rejects a review from the author's thread. Personal mode trusts the harness to report the execution accurately. All tool calls use the harness's existing file, network and approval settings.
 
@@ -190,7 +190,7 @@ For an independent supervisor review the coordinator runs `polyforge review-brie
 
 The reviewer saves initial findings and a proposed disposition in a fresh session before opening author guidance, self-review or a complete checkpoint. If the extract is missing, request it. If the reviewer saw the author's assessment too early, record the incident and assign a fresh reviewer to the same pending candidate. A sequencing error alone calls for a fresh review of the evidence. Reserve task rework for a defect in the candidate. Separate an observed prerequisite stop from a successful experiment.
 
-Close the handoff after the reviewer writes the final report. The coordinator checks that the revision, attempt and candidate references still match, and arranges submission of the exact new review via `polyforge review` under the applicable authority. In personal manual mode, present the new proposal code, evidence and outcome to the owner. A saved report is advisory until it is submitted. If an earlier proposal for the same checkpoint is still pending, identify which code belongs to each recommendation. The owner can then choose the intended one. Signing, confirming or retrying the old proposal would apply its original outcome.
+Close the handoff after the reviewer writes the final report. The coordinator checks that the revision, attempt and candidate references still match, and arranges submission of the exact new review via `polyforge review` under the applicable authority. If the harness requests owner confirmation, present the new proposal code, evidence and outcome to the owner. A saved report is advisory until it is submitted. If an earlier proposal for the same checkpoint is still pending, identify which code belongs to each recommendation. The owner can then choose the intended one. Signing, confirming or retrying the old proposal would apply its original outcome.
 
 1. Follow [automatic routing](automatic-routing.md) to identify the source, existing work, graph and mode. Stay in an existing Paperclip assignment or matching active run. Resolve project overrides only when they preserve the pinned rules.
 2. Read the selected installed workflow's inputs, stop conditions and required capabilities. Ask for missing information. Never fabricate approvals or evidence.
@@ -336,7 +336,7 @@ with the assigned independent reviewer.
   typed facts are projected from the current attempt. Missing observations
   stay absent. Reviewers still inspect candidate references and corroborate
   the measurements.
-* To enable single-step owner confirmation for a **new personal manual run**,
+* To enable single-step owner confirmation for a **new personal harness run**,
   add `"confirmationReplay":true` at start. Present the exact proposal and
   evidence. After the owner's explicit acceptance, run the offered
   `polyforge confirm-apply --run ID --code CODE`. It revalidates the original

@@ -93,24 +93,29 @@ test('generated locks need a separate approval for the pinned scope before desig
     const input = run('import-baseline', '--commit', head, '--contract', entries[0].contractId,
       ...(graph === 'implementation' ? ['--for', graph] : []));
     const file = join(project, '.git', graph + '.json');
-    const args = ['--stack', 'adlc', '--graph', graph, '--inputs', file, '--mode', 'manual', '--run', graph];
+    const args = ['--stack', 'adlc', '--graph', graph, '--inputs', file];
     if (graph === 'technical-design') {
       const { initial_contract_baseline, ...pinsOnly } = input;
       writeFileSync(file, json(pinsOnly));
-      assert.match(invoke('start', ...args).stderr, /requires scoped inputs from import-baseline/);
+      assert.match(invoke('start', ...args, '--mode', 'manual', '--run', graph).stderr, /requires scoped inputs from import-baseline/);
     }
     writeFileSync(file, json(input));
-    const proposal = run('start', ...args);
-    assert.equal(proposal.status, 'awaiting-confirmation');
-    assert.deepEqual(proposal.proposal.claims.reviewedScope, input.initial_contract_baseline);
-    assert.equal(existsSync(join(project, '.polyforge/local/runs', graph + '.json')), false);
-    const pending = readPendingConfirmation(project, proposal.confirm.split(' ').at(-1));
-    recordConfirmation(pending, 'confirm');
-    const started = run('start', ...args);
-    assert.equal(started.initialContractBaseline.commit, head);
-    assert.deepEqual(run('recover', '--run', graph).active, started.active);
-    rmSync(join(project, '.polyforge/local/confirmations/receipts', pending.digest));
-    assert.match(invoke('next', '--run', graph).stderr, /owner confirmation receipt/);
+    for (const mode of ['manual', 'assisted', 'autonomous']) {
+      const runId = `${graph}-${mode}`;
+      const start = () => run('start', ...args, '--mode', mode, '--run', runId);
+      const proposal = start();
+      assert.equal(proposal.status, 'awaiting-confirmation');
+      assert.deepEqual(proposal.proposal.claims.reviewedScope, input.initial_contract_baseline);
+      assert.equal(existsSync(join(project, '.polyforge/local/runs', runId + '.json')), false);
+      const pending = readPendingConfirmation(project, proposal.confirm.split(' ').at(-1));
+      recordConfirmation(pending, 'confirm');
+      const started = start();
+      assert.equal(started.mode, mode);
+      assert.equal(started.initialContractBaseline.commit, head);
+      assert.deepEqual(run('recover', '--run', runId).active, started.active);
+      rmSync(join(project, '.polyforge/local/confirmations/receipts', pending.digest));
+      assert.match(invoke('next', '--run', runId).stderr, /owner confirmation receipt/);
+    }
   }
 
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -164,8 +169,20 @@ test('imports every reviewed product contract from the exact committed baseline'
   assert.match(start({ ...publicationInputs, contract_merge_receipt: formalReceipt }, 'normal-publication').stderr, /locally attested/);
   assert.match(start(publicationInputs, 'stripped-provenance').stderr, /verified local implementation/);
   assert.match(start(inputs, 'wrong-workflow', 'technical-design').stderr, /local implementation/);
-  assert.match(start(inputs, 'assisted', 'implementation', 'assisted').stderr, /POLYFORGE_AUTHORITY/);
-  assert.match(start(inputs, 'autonomous', 'implementation', 'autonomous').stderr, /personal manual or signed assisted/);
+  for (const mode of ['assisted', 'autonomous']) {
+    const begin = () => start(inputs, mode, 'implementation', mode);
+    const requested = begin();
+    assert.equal(requested.status, 0, requested.stderr);
+    const proposal = JSON.parse(requested.stdout);
+    assert.equal(proposal.status, 'awaiting-confirmation');
+    assert.deepEqual(proposal.proposal.claims.reviewedScope, initial_contract_baseline);
+    recordConfirmation(readPendingConfirmation(project, proposal.confirm.split(' ').at(-1)), 'confirm');
+    const started = begin();
+    assert.equal(started.status, 0, started.stderr);
+    assert.equal(JSON.parse(started.stdout).mode, mode);
+    const recovered = invoke('recover', '--run', mode);
+    assert.equal(recovered.status, 0, recovered.stderr);
+  }
   const forged = { ...inputs, initial_contract_baseline: { ...initial_contract_baseline, digest: '0'.repeat(64) } };
   assert.match(start(forged, 'forged').stderr, /do not match the reviewed baseline/);
   assert(!existsSync(join(project, '.polyforge/local/runs/forged.json')));
@@ -486,10 +503,10 @@ test('imports owner-signed local revisions and preserves a neighboring initial-b
     git('-c', 'user.name=Owner', '-c', 'user.email=owner@example.test', '-c', 'commit.gpgsign=false', 'commit', '-qm', message);
     return git('rev-parse', 'HEAD');
   };
-  const start = (runId, inputs) => {
+  const start = (runId, inputs, mode = 'manual') => {
     const file = join(project, '.git', runId + '.json');
     writeFileSync(file, json(inputs));
-    return invoke('start', '--stack', 'adlc', '--graph', 'implementation', '--mode', 'manual', '--inputs', file, '--run', runId);
+    return invoke('start', '--stack', 'adlc', '--graph', 'implementation', '--mode', mode, '--inputs', file, '--run', runId);
   };
   for (const entry of contracts) {
     const inputs = success('import-baseline', '--commit', approved, '--contract', entry.contractId, '--for', 'implementation');
@@ -543,6 +560,17 @@ test('imports owner-signed local revisions and preserves a neighboring initial-b
   const run = start('orders-r2', inputs);
   assert.equal(run.status, 0, run.stderr);
   assert.equal(JSON.parse(run.stdout).localContractRevision.revisionId, 'r2');
+  const beginAssisted = () => {
+    const result = start('assisted-r2', inputs, 'assisted');
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const proposal = beginAssisted();
+  assert.equal(proposal.status, 'awaiting-confirmation');
+  assert.deepEqual(proposal.proposal.claims.reviewedRevision, inputs.local_contract_revision);
+  recordConfirmation(readPendingConfirmation(project, proposal.confirm.split(' ').at(-1)), 'confirm');
+  assert.equal(beginAssisted().approvalMode, 'harness');
+  assert.equal(success('recover', '--run', 'assisted-r2').localContractRevision.commit, second);
   const brief = success('status-brief', '--run', 'orders-r2', '--target', 'HEAD');
   assert.equal(brief.action, 'inspect');
   assert.equal(brief.drift.base, second);
