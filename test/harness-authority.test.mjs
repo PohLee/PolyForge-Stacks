@@ -47,6 +47,29 @@ const ownerRule = { type: 'approve', mode: 'manual', allowedKinds: ['human'], al
 const agentRule = { type: 'approve', mode: 'manual', allowedKinds: ['agent'], allowedRoles: ['cto-caio'], requiresHuman: false };
 const g4Claims = { method: 'harness', claims: { currentContracts: true, reviewIndependence: true } };
 
+for (const mode of ['assisted', 'autonomous']) {
+  test(`${mode} harness decisions and owner confirmations survive recovery without a trust file`, t => {
+    const graph = gate({ role: 'cto-caio' });
+    graph.nodes.splice(1, 0, { id: 'acceptance', type: 'decision', decisionType: 'owner-acceptance', outcomes: ['accept'] });
+    graph.edges[0].to = 'acceptance';
+    graph.edges.push({ from: 'acceptance', to: 'done', when: 'accept' });
+    const run = personalRun(t, { graph, decisionRules: [
+      { ...agentRule, mode }, { ...ownerRule, type: 'owner-acceptance', mode },
+    ] });
+    run.begin({ mode });
+    const proposal = { outcome: 'accept', rationale: 'Checked', evidence: [] };
+    const technical = { ...proposal, nodeId: 'g4', actor: 'cto', session: 'cto-session', attestation: g4Claims };
+    confirm(run.project, decide(run.opts, technical));
+    assert.deepEqual(decide(run.opts, technical).active, ['acceptance']);
+    const acceptance = { ...proposal, nodeId: 'acceptance' };
+    confirm(run.project, decide(run.opts, acceptance));
+    assert.deepEqual(decide(run.opts, acceptance).active, []);
+    const recovered = recover(run.opts);
+    assert.equal(recovered.mode, mode);
+    assert.deepEqual(recovered.decisions.map(decision => decision.authority.method), ['harness-agent', 'harness']);
+  });
+}
+
 test('owner confirmation recognizes a Windows junction for the same physical project', { skip: process.platform !== 'win32' }, t => {
   const run = personalRun(t, { graph: gate(), decisionRules: [ownerRule] });
   run.begin();

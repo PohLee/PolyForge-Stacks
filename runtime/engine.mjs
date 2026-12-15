@@ -75,6 +75,7 @@ function checkDomain(args) {
   return result;
 }
 function checkLocalImplementationContract(state, releaseRoot) {
+  if (state.approvalMode === 'harness') verifyHarnessBaselineApproval(state, releaseRoot);
   if (state.localContractRevision) {
     const current = verifyLocalContractRevision(state.project, state.inputs);
     if (!isDeepStrictEqual({ ...current, verifiedHead: state.localContractRevision.verifiedHead }, state.localContractRevision))
@@ -85,7 +86,7 @@ function checkLocalImplementationContract(state, releaseRoot) {
   if (state.inputs?.initial_contract_baseline?.version === 2 || admitted?.version === 2) {
     if (admitted?.version !== 2 || state.inputs?.initial_contract_baseline?.version !== 2)
       fail('Missing scoped contract admission');
-    verifyScopedApproval(state, releaseRoot);
+    if (state.approvalMode !== 'harness') verifySignedScopedApproval(state, releaseRoot);
   }
   if (!admitted) return;
   const current = state.graphId === 'technical-design'
@@ -348,7 +349,7 @@ export function start({
   childOf,
   [prJuriesRequest]: requestedPrReview,
   attestation,
-  approvalMode = !Object.hasOwn(process.env, 'POLYFORGE_AUTHORITY') && mode === 'manual' ? 'harness' : 'signed',
+  approvalMode = Object.hasOwn(process.env, 'POLYFORGE_AUTHORITY') ? 'signed' : 'harness',
 } = {}) {
   project = root(project);
   if (dispatch === 'paperclip' || hasPaperclipAssignment())
@@ -372,30 +373,30 @@ export function start({
   const usesInitialBaseline = Object.hasOwn(inputs, 'initial_contract_baseline');
   const usesLocalRevision = Object.hasOwn(inputs, 'local_contract_revision');
   const scoped = inputs.initial_contract_baseline?.version === 2;
+  const harness = approvalMode === 'harness';
+  const signedAssisted = approvalMode === 'signed' && mode === 'assisted';
+  const harnessBaseline = harness && !attestation;
   if (definition.id === 'adlc' && graph.id === 'technical-design' && !scoped && hasScopedProductPin(project, inputs.contract_pins))
     fail('Technical design with a v2 baseline pin requires scoped inputs from import-baseline --contract ID');
   if (usesInitialBaseline && usesLocalRevision) fail('Select either an initial baseline or a local contract revision');
   if (usesLocalRevision) {
-    const personal = mode === 'manual' && approvalMode === 'harness' && !attestation;
-    const assisted = mode === 'assisted' && approvalMode === 'signed';
     if (definition.id !== 'adlc' || graph.id !== 'implementation' || !['0.1.13', '0.1.14'].includes(graph.version) ||
-        childOf || !(personal || assisted))
-      fail('Reviewed contract revisions require local implementation@0.1.13 or 0.1.14 in personal manual or signed assisted mode');
+        childOf || !(harnessBaseline || signedAssisted))
+      fail('Reviewed contract revisions require local implementation@0.1.13 or 0.1.14 with harness or signed assisted approval');
   }
   if (usesInitialBaseline) {
-    const personal = mode === 'manual' && approvalMode === 'harness' && !attestation;
-    const assisted = mode === 'assisted' && approvalMode === 'signed';
     const scopedDesign = scoped && graph.id === 'technical-design' &&
       ['0.1.7', '0.1.8', '0.1.9', '0.1.10'].includes(graph.version);
     const implementation = graph.id === 'implementation' && ['0.1.11', '0.1.12', '0.1.13', '0.1.14'].includes(graph.version);
     if (definition.id !== 'adlc' || !(implementation || scopedDesign) ||
-        childOf || !(personal || assisted)) {
-      if (scoped) fail('Scoped baselines require a supported local technical-design or implementation workflow in personal manual or signed assisted mode');
-      fail('Reviewed initial baselines require local implementation@0.1.11, 0.1.12, 0.1.13 or 0.1.14 in personal manual or signed assisted mode');
+        childOf || !(harnessBaseline || signedAssisted)) {
+      if (scoped) fail('Scoped baselines require a supported local technical-design or implementation workflow with harness or signed assisted approval');
+      fail('Reviewed initial baselines require local implementation@0.1.11, 0.1.12, 0.1.13 or 0.1.14 with harness or signed assisted approval');
     }
-    if (personal && scoped) {
-      attestation = { method: 'harness', claims: scopedClaims(inputs) };
-    }
+  }
+  if (harnessBaseline) {
+    const claims = harnessBaselineClaims(mode, inputs);
+    if (claims) attestation = { method: 'harness', claims };
   }
   if (graph.id === 'implementation-continue' && graph.version === '0.1.0')
     fail('parent_obligation_state_and_inherited_budgets_required');
@@ -427,15 +428,15 @@ export function start({
     revision: 0,
   };
   const allowed = definition.graphStartRoles?.[graph.id];
-  if (approvalMode === 'harness') {
-    if (mode !== 'manual' || Object.hasOwn(process.env, 'POLYFORGE_AUTHORITY'))
-      fail('Harness confirmation requires manual mode without a configured operator authority');
+  if (harness) {
+    if (Object.hasOwn(process.env, 'POLYFORGE_AUTHORITY'))
+      fail('Harness confirmation requires an environment without a configured operator authority');
     state.approvalMode = 'harness';
     state.confirmationStore = 'project';
     if (inputs.confirmationReplay === true) state.confirmationReplay = true;
   }
   if (allowed) {
-    const grant = state.approvalMode === 'harness' ? { ...localOwner, modes: ['manual'] } : trust(project).starter;
+    const grant = harness ? { ...localOwner, modes: [mode] } : trust(project).starter;
     if (
       !grant?.id ||
       !Array.isArray(grant.roles) ||
@@ -1088,9 +1089,13 @@ function verifyStartAttestation(options) {
     return null;
   }
 }
-function scopedClaims(inputs) {
-  return { currentContracts: true, initialBaselineReviewed: true,
-    reviewedScope: inputs.initial_contract_baseline, contractId: inputs.versioned_requirement?.id };
+function harnessBaselineClaims(mode, inputs) {
+  const baseline = inputs.initial_contract_baseline;
+  if (baseline && (baseline.version === 2 || mode !== 'manual'))
+    return { currentContracts: true, initialBaselineReviewed: true,
+      reviewedScope: baseline, contractId: inputs.versioned_requirement?.id };
+  if (inputs.local_contract_revision && mode !== 'manual')
+    return { currentContracts: true, localRevisionReviewed: true, reviewedRevision: inputs.local_contract_revision };
 }
 
 function checkPrApproval(inputs, attestation, attestor) {
@@ -1104,19 +1109,21 @@ function checkPrApproval(inputs, attestation, attestor) {
     fail('Scoped contracts require a signed attestation of the approved PR and exact reviewed head');
 }
 
-function verifyScopedApproval(state, releaseRoot) {
+function verifyHarnessBaselineApproval(state, releaseRoot) {
+  const claims = harnessBaselineClaims(state.mode, state.inputs);
+  if (!claims) return;
   const attestation = state.startAttestation;
-  const options = { ...state, releaseRoot, attestation };
-  if (state.approvalMode === 'harness' && state.mode === 'manual') {
-    if (!isHarnessAttestation(attestation) || !isDeepStrictEqual(attestation.claims, scopedClaims(state.inputs)))
-      fail('Missing scoped contract owner approval');
-    const message = harnessAttestationMessage(startSigningMessage(options));
-    const receipt = confirmation(state, message, { recorded: true });
-    if (receipt.digest !== attestation.confirmation || !receipt.accepted())
-      fail('Missing scoped contract owner confirmation receipt');
-    return;
-  }
-  const attestor = verifyStartAttestation(options);
+  if (!isHarnessAttestation(attestation) || !isDeepStrictEqual(attestation.claims, claims))
+    fail('Missing contract owner approval');
+  const message = harnessAttestationMessage(startSigningMessage({ ...state, releaseRoot, attestation }));
+  const receipt = confirmation(state, message, { recorded: true });
+  if (receipt.digest !== attestation.confirmation || !receipt.accepted())
+    fail('Missing contract owner confirmation receipt');
+}
+
+function verifySignedScopedApproval(state, releaseRoot) {
+  const attestation = state.startAttestation;
+  const attestor = verifyStartAttestation({ ...state, releaseRoot, attestation });
   if (!attestor)
     fail('Cannot verify the scoped start signature. Set POLYFORGE_AUTHORITY to the project trust file that includes the original attestor public key.');
   checkPrApproval(state.inputs, attestation, attestor);
@@ -1254,13 +1261,13 @@ function authority(project, payload, state, node, checkpoint) {
   const auth = payload.authority;
   if (auth?.method === 'harness-agent') {
     const role = node.type === 'decision' ? node.role : node.review?.supervisorRole;
-    if (state.approvalMode !== 'harness' || state.mode !== 'manual' || !checkpoint || !role ||
+    if (state.approvalMode !== 'harness' || !checkpoint || !role ||
         role !== auth.role || !hasExecutionIdentity(payload) ||
         hash(decisionBytes(state, node, payload, checkpoint)) !== auth.digest) return null;
     return { id: payload.actor, kind: 'agent', roles: [role] };
   }
   if (auth?.method === 'harness') {
-    if (state.approvalMode !== 'harness' || state.mode !== 'manual' || !checkpoint || payload.actor !== localOwner.id)
+    if (state.approvalMode !== 'harness' || !checkpoint || payload.actor !== localOwner.id)
       return null;
     const receipt = confirmation(state, decisionBytes(state, node, payload, checkpoint), { recorded: true });
     return receipt.digest === auth.digest && receipt.accepted() ? localOwner : null;

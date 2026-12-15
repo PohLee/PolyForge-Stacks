@@ -67,7 +67,9 @@ test('init recommends a project-bound assisted grant and saves one editable choi
   };
   const init = ['init', '--scope', 'project', '--stacks', 'adlc'];
   const file = path.join(project, '.agents/polyforge/routing.json');
-  assert.equal(ok(...init, '--dry-run').routing.recommendedMode, 'manual');
+  const personal = ok(...init, '--dry-run').routing;
+  assert.equal(personal.recommendedMode, 'manual');
+  assert.match(personal.guidance, /manual, assisted and autonomous modes without an operator trust file/);
   env.POLYFORGE_AUTHORITY = path.join(project, 'fixture-authority.json');
   const key = crypto.generateKeyPairSync('ed25519').publicKey.export({type: 'spki', format: 'pem'});
   const config = { project, starter: { id: 'owner', roles: ['human-owner'], modes: ['assisted'] },
@@ -101,6 +103,15 @@ test('init recommends a project-bound assisted grant and saves one editable choi
   assert.equal(ok(...start, '--run', 'second').mode, 'manual');
   assert.equal(ok('next', '--run', 'first').mode, 'assisted');
   assert.deepEqual(fs.readFileSync(checkpoint), before);
+  for (const mode of ['manual', 'assisted', 'autonomous']) {
+    fs.writeFileSync(file, JSON.stringify({ defaultMode: mode }));
+    const runId = 'harness-' + mode;
+    const started = ok(...start, '--run', runId);
+    assert.equal(started.mode, mode);
+    assert.equal(started.approvalMode, 'harness');
+    assert.deepEqual(started.startedBy, { id: 'local-owner', roles: ['human-owner'] });
+    assert.equal(ok('next', '--run', runId).mode, mode);
+  }
   fs.unlinkSync(file);
   ok(...init);
   ok('update', '--scope', 'project');
