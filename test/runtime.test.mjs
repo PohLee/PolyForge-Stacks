@@ -681,3 +681,26 @@ test('a Paperclip assignment cannot mutate an existing local run', (t) => {
     delete process.env.PAPERCLIP_RUN_ID;
   }
 });
+
+test('start warns only in an unlocked linked worktree', (t) => {
+  const previous = process.env.POLYFORGE_AUTHORITY;
+  const { dir, project, opts } = fixture();
+  t.after(() => {
+    if (previous === undefined) delete process.env.POLYFORGE_AUTHORITY;
+    else process.env.POLYFORGE_AUTHORITY = previous;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const run = (cwd, runId) => start({ ...opts, project: cwd, runId, stack: 'example', graphId: 'sample', mode: 'manual' });
+  assert.equal(run(project, 'plain').warnings, undefined);
+  const git = (...args) => execFileSync('git', args, { cwd: project, stdio: 'pipe' });
+  git('init');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-m', 'Initial');
+  const linked = path.join(dir, 'linked checkout');
+  git('worktree', 'add', '--detach', linked);
+  assert.equal(run(project, 'main').warnings, undefined);
+  const [warning] = run(linked, 'unlocked').warnings;
+  assert.ok(warning.includes(path.join(linked, '.polyforge', 'local', 'runs')));
+  assert.match(warning, /Git ignores.*worktree deletes.*persistent checkout.*git worktree lock.*back up/);
+  git('worktree', 'lock', '--reason', 'Active run', linked);
+  assert.equal(run(linked, 'locked').warnings, undefined);
+});

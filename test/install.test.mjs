@@ -483,6 +483,8 @@ test('project install preserves existing content, checks integrity and routes ru
   assert.match(fs.readFileSync(path.join(project, 'AGENTS.md'), 'utf8'), /route the task before delivery work/);
   const installedSkill = fs.readFileSync(path.join(project, '.agents/skills/polyforge/SKILL.md'), 'utf8');
   assert.match(installedSkill, /docs\/automatic-routing\.md/);
+  assert.match(installedSkill, /Start the main run in a persistent checkout/);
+  assert.match(fs.readFileSync(path.join(project, 'AGENTS.md'), 'utf8'), /Start the main run in a persistent checkout/);
   assert.match(installedSkill, /planning, implementation, PRD orchestration and issue fixes/);
   let lock = JSON.parse(fs.readFileSync(path.join(project, '.agents/polyforge/stack.lock.json')));
   assert.deepEqual(lock.stacks, ['adlc']);

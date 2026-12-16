@@ -2,6 +2,8 @@
 
 Start in the project root. Read `.agents/polyforge/index.md` and the selected stack guide. Use the **dispatcher** in the locked release, `node <release>/bin/polyforge.mjs`. The examples call this command `polyforge`. It verifies installed files and locates older runs after an update. When the project is not a Git repository, pass `--project .` to every workflow command. Never substitute a different release for a missing pin.
 
+Start the main run in a persistent checkout and reserve worktrees that a harness or agent removes automatically for disposable work such as spike prototypes.
+
 ## Use per-contract locks for a new baseline
 
 Version 2 is opt-in. Existing runs keep their pinned release and original baseline commit. Migrate in a separate worktree while legacy runs are active. Their checkouts still need the original manifest and lock bytes. Keep projects that publish contracts through Paperclip on the legacy format until the host supports v2.

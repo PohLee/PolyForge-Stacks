@@ -29,3 +29,22 @@ export function commonRoot(project = process.cwd()) {
   }).trim();
   return projectPath(path.dirname(path.resolve(cwd, common)));
 }
+
+export function isUnlockedWorktree(project) {
+  const git = (...args) => execFileSync('git', args, {
+    cwd: project, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  try {
+    const [dir, common, top] = git('rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir', '--show-toplevel').split('\n');
+    if (sameProjectPath(dir, common)) return false;
+    const records = git('worktree', 'list', '--porcelain', '-z').split('\0\0');
+    return records.some(record => {
+      const [entry, ...fields] = record.split('\0');
+      return sameProjectPath(entry.slice('worktree '.length), top) &&
+        !fields.some(field => field === 'locked' || field.startsWith('locked '));
+    });
+  } catch {
+    // Git metadata is optional for portable runs.
+    return false;
+  }
+}
