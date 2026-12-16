@@ -667,7 +667,7 @@ function nextRoute(state, node, opts) {
 }
 
 // A passive integration point. It never submits work or resumes a gate.
-import { ownerLanguage } from './owner-language.mjs';
+import { ownerLanguage, ownerHints } from './owner-language.mjs';
 export function hook(opts, { brief = false, target } = {}) {
   if (hasPaperclipAssignment()) return { action: 'host', dispatch: false };
   const s = status(opts);
@@ -690,12 +690,13 @@ export function hook(opts, { brief = false, target } = {}) {
         'human-owner' : node.review?.supervisorRole)) : node.role;
     return route;
   }) : [];
-  if (brief) return { ownerLanguage, runId: s.runId, graphId: s.graphId, version: s.graphVersion, revision: s.revision,
+  const ownerSubjects = baselineError ? [] : routes.map(r => ownerHints(r.nodeId).subject).filter(Boolean);
+  if (brief) return { ownerLanguage, ownerSubjects, runId: s.runId, graphId: s.graphId, version: s.graphVersion, revision: s.revision,
     action: baselineError ? 'wait-baseline' : action, routes: baselineError ? [] : routes, ...(baselineError && { reason: baselineError }),
     ...(target && { drift: statusDrift(s, target) }),
     ends: s.ends.map(e => e.output), ...(s.spikeReadiness?.outcome === 'blocked' && { blockers: s.spikeReadiness.prerequisites
       .filter(r => r.status === 'missing').map(({ capabilityId, owner, trackingRef }) => ({ capabilityId, owner, trackingRef })) }) };
-  return { ownerLanguage, action, dispatch: false, runId: s.runId, revision: s.revision, active: s.active, ends: s.ends, routes,
+  return { ownerLanguage, ownerSubjects, action, dispatch: false, runId: s.runId, revision: s.revision, active: s.active, ends: s.ends, routes,
     ...(action === 'ended' && s.spikeReadiness && { spikeReadiness: s.spikeReadiness }),
     ...(action === 'ended' && s.spikeReturn && { spikeReturn: s.spikeReturn }),
     ...(s.scheduler ? { scheduler: s.scheduler } : {}),
