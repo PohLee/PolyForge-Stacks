@@ -1,8 +1,8 @@
+import { worktree } from './helpers/worktree.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
@@ -121,8 +121,7 @@ test('portable recovery rejects missing seat evidence and the reporter rejects r
 });
 
 test('standalone hook waits for an explicit start bound to the current PR and review attempt', t => {
-  const project = realpathSync.native(mkdtempSync(join(tmpdir(), 'polyforge-council-')));
-  t.after(() => rmSync(project, { recursive: true, force: true }));
+  const { project, shared } = worktree(t);
   const priorAuthority = process.env.POLYFORGE_AUTHORITY;
   t.after(() => {
     if (priorAuthority === undefined) delete process.env.POLYFORGE_AUTHORITY;
@@ -149,7 +148,7 @@ test('standalone hook waits for an explicit start bound to the current PR and re
     mode: 'assisted', active: councilSeats, inputs: { contract_pins: [] }, artifacts: { implementation_pr: { value: pr } },
     completed: { 'integrate-candidate': { attempt: 1 }, 'independent-implementation-review': { attempt: 1 } },
     revision: 10, events: [], ends: [], reviews: [], decisions: [], attempts: {}, assignments: {}, artifactHistory: [] };
-  const file = join(folder, opts.runId + '.json');
+  let file = join(folder, opts.runId + '.json');
   const save = state => writeFileSync(file, JSON.stringify({ ...state, checksum: hash(JSON.stringify(state)) }));
   save(checkpoint);
   const before = hook(opts);
@@ -168,7 +167,6 @@ test('standalone hook waits for an explicit start bound to the current PR and re
     assert.equal(ignored.status, 0, ignored.stderr);
   assert.match(prompt(request, {}, { POLYFORGE_RUN_ID: 'another-run' }).stderr, /different run/);
   assert.equal(status(opts).revision, 10);
-  execFileSync('git', ['init', '-q'], { cwd: project });
   execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/' + pr.repository + '.git'], { cwd: project });
   // Exercise the installed prompt hook, dispatcher and pinned runtime. Only the GitHub transport is replaced.
   const preload = join(project, 'github.cjs');
@@ -203,6 +201,7 @@ test('standalone hook waits for an explicit start bound to the current PR and re
     return JSON.parse(result.stdout).hookSpecificOutput.additionalContext.match(/hook --run ([\w.-]+)/)[1];
   };
   assert.equal(byNumber(11), opts.runId);
+  file = join(shared(project), 'runs', opts.runId + '.json');
   assert.equal(status(opts).revision, 11);
   const detachedId = byNumber(12);
   assert.equal(byNumber(12, {}, '\u8bf7\u7528 jury \u5ba1\u67e5 PR #12'), detachedId);

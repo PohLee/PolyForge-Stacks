@@ -1,3 +1,4 @@
+import { worktree } from './helpers/worktree.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,8 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hash = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const freshTemp = (prefix) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
-function personalDecision(t, previousPackage, extraInputs = {}) {
-  const project = freshTemp('polyforge-personal-');
+function personalDecision(t, previousPackage, extraInputs = {}, project = freshTemp('polyforge-personal-')) {
   t.after(() => fs.rmSync(project, { recursive: true, force: true }));
   const env = { ...process.env };
   for (const key of ['POLYFORGE_AUTHORITY', 'POLYFORGE_RUN_ID', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_TASK_ID']) delete env[key];
@@ -571,8 +571,7 @@ for (const scenario of ['recorded block', 'legacy instruction', 'legacy line end
   });
 }
 
-function nativeHookFixture(t, alternateCase = false) {
-  const project = freshTemp('PolyForge-HookCase-');
+function nativeHookFixture(t, alternateCase = false, project = freshTemp('PolyForge-HookCase-')) {
   t.after(() => fs.rmSync(project, { recursive: true, force: true }));
   const alias = alternateCase ? path.join(path.dirname(project), path.basename(project).toLowerCase()) : project;
   const env = { ...process.env, POLYFORGE_AUTHORITY: path.join(project, 'authority.json') };
@@ -808,10 +807,9 @@ test('explicit copy fallback is managed, detects edits and recovers interrupted 
   assert.equal(r.status, 0, r.stderr);
   assert.equal(fs.readFileSync(changed, 'utf8'), 'old');
 });
-test('run dispatch uses the retained release recorded by a checkpoint', () => {
-  const first = fixture('one'),
-    second = fixture('two'),
-    project = freshTemp('polyforge-pinned-');
+test('run dispatch uses the retained release recorded by a checkpoint', t => {
+  const first = fixture('one'), second = fixture('two');
+  const { project, shared } = worktree(t);
   let r = run(first, project, 'init', '--scope', 'project', '--stacks', 'adlc');
   assert.equal(r.status, 0, r.stderr);
   const lockPath = path.join(project, '.agents/polyforge/stack.lock.json');
@@ -826,6 +824,10 @@ test('run dispatch uses the retained release recorded by a checkpoint', () => {
   r = run(second, project, 'status', '--run', 'r.1');
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /integrity check failed/);
+  const directory = path.join(shared(project), 'runs');
+  fs.mkdirSync(directory, { recursive: true });
+  fs.renameSync(checkpoint, path.join(directory, 'r.1.json'));
+  assert.match(run(second, project, 'status', '--run', 'r.1').stderr, /integrity check failed/);
 });
 test('forged recovery paths and pre-existing journals are never applied implicitly', () => {
   const pkg = fixture(),
@@ -1044,4 +1046,71 @@ test('installed global release binds an uninitialized project using existing def
   assert.equal(bound.scope, 'global');
   assert.equal(bound.release, global.release);
   assert.deepEqual(bound.stacks, ['adlc']);
+});
+
+test('linked runs survive worktree removal and remain bound to the original path', t => {
+  const { project, main, git, add, shared } = worktree(t);
+  const { startRun, context, cli } = nativeHookFixture(t, false, project);
+  const checkpoint = path.join(shared(project), 'runs/kept.json');
+  const legacy = path.join(project, '.polyforge/local/runs/kept.json');
+  startRun('kept');
+  assert.equal(fs.existsSync(legacy), false);
+  assert.equal(JSON.parse(fs.readFileSync(checkpoint)).project, project);
+  git('check-ignore', path.relative(main, checkpoint));
+  assert.match(context(), /Local run kept/);
+  fs.mkdirSync(path.dirname(legacy), { recursive: true });
+  fs.renameSync(checkpoint, legacy);
+  assert.equal(cli('status', '--run', 'kept').runId, 'kept');
+  const drift = () => cli('status-brief', '--run', 'kept', '--target', 'HEAD').drift;
+  assert.equal(drift().status, 'unknown-base');
+  assert.throws(() => startRun('kept'), /Run already exists/);
+  startRun('another');
+  assert.match(context(), /Multiple local PolyForge runs/);
+  const before = fs.readFileSync(legacy);
+  fs.writeFileSync(checkpoint + '.lock', '');
+  assert.throws(() => cli('recover', '--run', 'kept'), /Run is locked/);
+  fs.unlinkSync(checkpoint + '.lock');
+  cli('recover', '--run', 'kept');
+  assert.deepEqual(fs.readFileSync(legacy), before);
+  const valid = fs.readFileSync(checkpoint);
+  fs.writeFileSync(checkpoint, JSON.stringify({ ...JSON.parse(valid), revision: -1 }));
+  assert.throws(() => cli('status', '--run', 'kept'), /checksum mismatch/);
+  fs.writeFileSync(checkpoint, valid);
+  git('worktree', 'remove', '--force', project);
+  assert.deepEqual(fs.readFileSync(checkpoint), valid);
+  add();
+  cli('init', '--scope', 'project', '--stacks', 'adlc', '--hooks');
+  assert.equal(cli('status', '--run', 'kept').runId, 'kept');
+  assert.equal(cli('next', '--run', 'kept').runId, 'kept');
+  assert.equal(drift().status, 'unknown-base');
+  const other = path.join(project, '..', 'other');
+  add(other);
+  const copy = path.join(shared(other), 'runs/kept.json');
+  fs.mkdirSync(path.dirname(copy), { recursive: true });
+  fs.copyFileSync(checkpoint, copy);
+  const otherCli = nativeHookFixture(t, false, other).cli;
+  assert.throws(() => otherCli('status', '--run', 'kept'), /Invalid checkpoint or project binding/);
+  nativeHookFixture(t, false, main).startRun('kept');
+  assert.ok(fs.existsSync(path.join(main, '.polyforge/local/runs/kept.json')));
+});
+
+test('linked confirmations survive removal and support legacy proposals and receipts', t => {
+  const { project, shared, git, add } = worktree(t);
+  const { cli, run, invoke } = personalDecision(t, undefined, {}, project);
+  const pending = cli('decide', ...run, '--data', 'decision.json');
+  const code = pending.confirm.split(' ').at(-1);
+  const directory = path.join(shared(project), 'confirmations');
+  const bytes = fs.readFileSync(path.join(directory, code + '.pending'));
+  const result = invoke(pending.terminal.confirm.slice(1));
+  assert.equal(result.status, 0, result.stderr);
+  const receipt = path.join(directory, 'receipts', hash(bytes));
+  git('worktree', 'remove', '--force', project);
+  add();
+  assert.equal(fs.readFileSync(receipt, 'utf8'), 'confirm');
+  assert.equal(cli('confirmations')[0].status, 'confirmed');
+  const legacy = path.join(project, '.polyforge/local/confirmations');
+  fs.mkdirSync(path.dirname(legacy), { recursive: true });
+  fs.renameSync(directory, legacy);
+  assert.equal(cli('confirmations')[0].code, code);
+  assert.equal(cli('confirmations')[0].status, 'confirmed');
 });

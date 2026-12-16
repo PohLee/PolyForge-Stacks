@@ -1,3 +1,4 @@
+import { worktree } from './helpers/worktree.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
@@ -10,8 +11,7 @@ import { exportTransfer, inspectTransfer } from '../runtime/handoff.mjs';
 import { selfReviewRounds, supervisorEvidence } from './review-evidence-fixture.mjs';
 import { createSelection } from '../shared/adlc-creative-team/adapters/concept-gallery/index.mjs';
 const art = (value) => ({ version: '1', value });
-function setup(t) {
-  const project = realpathSync.native(mkdtempSync(join(tmpdir(), 'pf-real-')));
+function setup(t, project = realpathSync.native(mkdtempSync(join(tmpdir(), 'pf-real-')))) {
   t.after(() => {
     rmSync(project, { recursive: true, force: true });
     delete process.env.POLYFORGE_AUTHORITY;
@@ -287,7 +287,8 @@ test('legacy verification reaches acceptance with three independently approved r
 });
 
 test('technical design acceptance authorizes same-project drift by exact signed decision', (t) => {
-  const { opts, submit, review, decide } = setup(t);
+  const { project, shared } = worktree(t);
+  const { opts, submit, review, decide } = setup(t, project);
   const requirement = { id: 'REQ-1', version: '1' };
   const feature = 'orders';
   const input = { versioned_requirement: requirement, feature, product_decision_refs: [{ id: 'product', version: '1' }] };
@@ -321,7 +322,12 @@ test('technical design acceptance authorizes same-project drift by exact signed 
   const startDrift = (runId, inputs = driftInput) => engine.start({
     project: opts.project, runId, stack: 'adlc', graphId: 'design-drift', mode: 'manual', inputs,
   });
-  startDrift('drift');
+  const sourcePath = join(project, '.polyforge/local/runs', opts.runId + '.json');
+  const sharedPath = join(shared(project), 'runs', opts.runId + '.json');
+  mkdirSync(join(project, '.polyforge/local/runs'), { recursive: true });
+  writeFileSync(sourcePath, readFileSync(sharedPath));
+  startDrift('drift'); // Duplicate names must count as one approval.
+  unlinkSync(sharedPath); // Subsequent lookups have only the legacy approval.
   const implementation = engine.start({
     ...opts, runId: 'implementation', stack: 'adlc', graphId: 'implementation', graphVersion: '0.1.7', mode: 'manual',
     inputs: { ...input, technical_design_context: context,
@@ -334,7 +340,6 @@ test('technical design acceptance authorizes same-project drift by exact signed 
   assert.throws(() => startDrift('stale-design', { ...driftInput,
     technical_design_context: { ...context, design: { ...designRef, version: '0' } },
   }), /exact current candidate/);
-  const sourcePath = join(opts.project, '.polyforge/local/runs', opts.runId + '.json');
   const sourceBytes = readFileSync(sourcePath, 'utf8');
   const { checksum, ...changed } = JSON.parse(sourceBytes);
   changed.decisions.at(-1).subjects.technical_design.digest = '0'.repeat(64);
