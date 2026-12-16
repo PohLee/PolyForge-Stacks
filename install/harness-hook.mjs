@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
+// This module also runs as a standalone project hook. The installer copies project-path.mjs beside it
+// and rewrites this import, so keep every other dependency built in.
 import { runStorage } from '../runtime/project-path.mjs';
 
 const project = import.meta.main ? realpathSync.native(path.resolve(import.meta.dirname, '../..')) : undefined;
