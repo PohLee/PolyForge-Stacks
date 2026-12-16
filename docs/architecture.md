@@ -35,7 +35,7 @@ A local human may approve an explicitly scoped local decision. Record actor, tim
 
 ## D3 independent review
 
-The [shared selection rule](../shared/adlc/review-diversity.mjs) considers the eligible assignments allowed by role bindings, profiles, availability, pinned executions and retry rules. Any complete `distinctVendor` assignment wins. Otherwise maximize the vendor count and require a different verified family or version for every same-vendor pair. Explicit `judgeVendorNotIn` exclusions remain mandatory. If proof is missing, follow the declared wait, block or escalation policy without advancing.
+The [shared selection rule](../shared/adlc/review-diversity.mjs) ranks complete eligible assignments after role bindings, availability, pinned executions and retry limits. G2 prefers three vendors, followed by a two-vendor panel with one independent author and one independent judge per vendor. For a single judge, prefer a separate judge vendor before sharing an author vendor. One vendor can fill all three seats with distinct model families or versions. EGM and Juries use the same vendor-first selection and identity checks. Each same-vendor pair needs different model IDs and different canonical families or known versions. Agents and executions must be independent. Missing proof stops progress for human review. Explicit exclusions in historical graphs still apply.
 
 In Core, configure canonical metadata under `adlcProjects[projectId].modelIdentities` using the exact model IDs reported by the host. The following IDs are illustrative. Vendor identity comes from trusted model or adapter configuration. Map all aliases to the same identity.
 

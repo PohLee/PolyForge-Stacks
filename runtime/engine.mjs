@@ -21,6 +21,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { evaluateAdmission, evaluateSubmission } from '../shared/adlc/runtime/small-change.mjs';
 import { validateWorkflowInput, childInputs, mappedChildInputs, mappedOutputs } from './composition.mjs';
 import { checkSeat } from './seats.mjs';
+import { arenaFeedback, blindArenaPacket, validateArenaRubric } from '../shared/adlc/arena.mjs';
 import { councilGraph, councilSeats, publisher } from '../shared/adlc/runtime/code-council.mjs';
 import { councilAuthors, councilPull, councilStarted, councilStartSubject, currentJuriesPull,
   prJuries, prJuriesGraph, publishPortableCouncil } from './code-council.mjs';
@@ -545,7 +546,7 @@ export function portableReviewSummary(state) {
   return {};
 }
 
-export function status(opts) {
+function workflowStatus(opts) {
   const c = readCheckpoint(opts);
   requireSchedulingHost(c);
   return {
@@ -587,8 +588,39 @@ export function status(opts) {
     }),
   };
 }
+function arenaSource(state) {
+  const scope = state.artifacts.product_scope ?? state.artifacts.scope_record;
+  return { rubric: scope?.value?.rubric, authorExecution: state.assignments['candidate-a'].session,
+    draftA: state.artifacts.draft_a?.value, draftB: state.artifacts.draft_b?.value };
+}
+
+function blindJudge(node) {
+  return node?.seat?.preferVendorOutside && ['judge', 'judge-peer'].includes(node.id);
+}
+
+function judgeBrief(state, node) {
+  return { runId: state.runId, nodeId: node.id, revision: state.revision, instruction: node.purpose,
+    produces: node.produces, packet: blindArenaPacket(arenaSource(state), node.id === 'judge-peer') };
+}
+
+function isolatedBrief(state) {
+  const judge = state.instructions.find(blindJudge);
+  if (judge) return judgeBrief(state, judge);
+  const second = state.instructions.find(node => node.id === 'candidate-b' && node.seat?.name === 'candidate-b');
+  if (second) return { runId: state.runId, nodeId: second.id, revision: state.revision, instruction: second.purpose,
+    produces: second.produces, scope: (state.artifacts.product_scope ?? state.artifacts.scope_record)?.value,
+    accepted_intent: state.inputs.accepted_intent };
+}
+
+export function status(opts) {
+  const state = workflowStatus(opts);
+  return isolatedBrief(state) ?? state;
+}
+
 export function next(opts) {
-  const state = status(opts);
+  const state = workflowStatus(opts);
+  const brief = isolatedBrief(state);
+  if (brief) return brief;
   if (state.handoff) return { ...state, instructions: [] };
   if (!state.instructions.length) return state;
   checkLocalImplementationContract(state, opts.releaseRoot);
@@ -602,6 +634,8 @@ export function reviewBrief(opts, nodeId, { observations = false } = {}) {
   const c = readCheckpoint(opts);
   requireSchedulingHost(c);
   const { state, graph } = c;
+  const selected = graph.nodes.find(node => node.id === nodeId);
+  if (!state.handoff && state.active.includes(nodeId) && blindJudge(selected)) return judgeBrief(state, selected);
   const attempt = state.pendingReview?.[nodeId]?.attempt;
   if (state.handoff || !state.active.includes(nodeId) || !attempt)
     fail('Select an active node with a pending review');
@@ -641,7 +675,7 @@ function nextRoute(state, node, opts) {
   if (node.type === 'workflow') return { nodeId, action: 'child-start' };
   if ((state.graphId === prJuries || (state.graphId === 'implementation' && state.graphVersion === '0.1.14')) && councilSeats.includes(nodeId)) {
     if (!councilStarted(state)) return { nodeId, action: 'wait-juries-start', reason: node.purpose };
-    if (state.approvalMode === 'harness') {
+    if (state.approvalMode === 'harness' && !state.inputs.reviewModels) {
       const { repository, pullNumber, headSha } = councilPull(state);
       const avoidVendors = councilSeats.map((id) => state.assignments?.[id]?.seat?.vendor).filter(Boolean);
       return { nodeId, action: 'dispatch', subagent: { freshContext: true, readOnly: true, declare: ['actor', 'session', 'model', 'vendor'],
@@ -649,11 +683,24 @@ function nextRoute(state, node, opts) {
         contractPins: state.inputs.contract_pins }, instruction: node.purpose };
     }
     try {
-      const { graph } = readCheckpoint(opts);
-      const seat = checkSeat({ state, graph }, node, null, trust(state.project));
+      const c = readCheckpoint(opts);
+      const seat = checkSeat(c, node, null, seatRoster(c, node));
       const { repository, pullNumber, headSha } = councilPull(state);
       return { nodeId, action: 'dispatch', subagent: { agentId: seat.agentId, model: seat.model, freshContext: true, readOnly: true,
         subject: { repository, pullNumber, headSha }, contractPins: state.inputs.contract_pins }, instruction: node.purpose };
+    } catch (error) { return { nodeId, action: 'wait-seat', reason: error.message }; }
+  }
+  if (node.seat) {
+    try {
+      const c = readCheckpoint(opts);
+      const roster = seatRoster(c, node);
+      const assigned = state.approvalMode !== 'harness' || state.inputs.reviewModels
+        ? checkSeat(c, node, null, roster) : null;
+      return { nodeId, action: 'dispatch', subagent: { freshContext: true,
+        ...(assigned && { agentId: assigned.agentId, model: assigned.model }),
+        ...(blindJudge(node) && { readOnly: true }),
+        ...isolatedBrief(state) },
+        instruction: node.purpose };
     } catch (error) { return { nodeId, action: 'wait-seat', reason: error.message }; }
   }
   if (node.type === 'decision') {
@@ -669,7 +716,7 @@ function nextRoute(state, node, opts) {
 // A passive integration point. It never submits work or resumes a gate.
 export function hook(opts, { brief = false, target } = {}) {
   if (hasPaperclipAssignment()) return { action: 'host', dispatch: false };
-  const s = status(opts);
+  const s = workflowStatus(opts);
   const action = s.handoff
     ? 'frozen'
     : s.ends.some((e) => e.output === 'backlog_held')
@@ -684,7 +731,7 @@ export function hook(opts, { brief = false, target } = {}) {
   }
   const routes = action === 'inspect' ? s.instructions.map(node => {
     const route = nextRoute(s, node, opts);
-    if (brief) route.owner = ['wait-human','wait-juries-start'].includes(route.action) ? 'human-owner' :
+    if (brief) route.owner = ['wait-human','wait-juries-start','wait-seat'].includes(route.action) ? 'human-owner' :
       route.action === 'review' ? (node.harnessAgentRole || (s.approvalMode === 'harness' && node.review?.decisionType ?
         'human-owner' : node.review?.supervisorRole)) : node.role;
     return route;
@@ -726,6 +773,10 @@ export function submit(opts, payload) {
     for (const key of n.produces || []) {
       const a = payload.artifacts[key];
       if (!a || !a.version || a.value === undefined) fail(`Missing versioned artifact: ${key}`);
+    }
+    if (['candidate-a', 'candidate-b'].includes(n.id) && c.graph.nodes.some(item => item.id === 'judge-peer')) {
+      const draft = payload.artifacts[n.produces[0]].value;
+      if (typeof draft?.text !== 'string' || !draft.text.trim()) fail('Submit anonymous draft text');
     }
     const defectLane = c.state.packId === 'adlc' && c.graph.id === 'bug-fast-lane' && c.graph.version === '0.1.1';
     if (defectLane && (n.id === 'fix-defect' || n.id === 'integrate-candidate')) {
@@ -787,6 +838,15 @@ export function submit(opts, payload) {
       fail('Record isolation evidence for this assignment');
     const seat = n.seat ? { ...checkSeat(c, n, payload, seatRoster(c, n, payload)),
       ...(declaredSeat && { declared: true }) } : undefined;
+    let arenaRoute;
+    if (blindJudge(n)) {
+      const peer = n.id === 'judge-peer';
+      const ballot = payload.artifacts[n.produces[0]].value;
+      const reports = peer ? [c.state.artifacts.arena_report.value, ballot] : [ballot];
+      const feedback = arenaFeedback(arenaSource(c.state), reports);
+      if (!peer) arenaRoute = seat.reviewTier === 'dual' ? 'dual' : 'single';
+      if (arenaRoute !== 'dual') c.state.arenaFeedback = feedback;
+    }
     const attempt = nextTaskAttempt(c.state, n.id);
     retainLegacySubmissionAttestation(c.state, n.id);
     (c.state.assignments ??= {})[n.id] = {
@@ -848,7 +908,7 @@ export function submit(opts, payload) {
         },
       };
     else {
-      move(c, n);
+      move(c, n, arenaRoute);
       if (c.graph.workflowContract && c.definition.id === 'creative-team')
         c.state.completed[n.id].output = {
           creativeArtifacts: Object.fromEntries(
@@ -1047,10 +1107,12 @@ export function startSigningMessage({
 // seats stay open so they never constrain the current choice.
 function seatRoster(c, node, payload) {
   if (c.state.approvalMode !== 'harness') return trust(c.state.project);
+  if (c.state.inputs.reviewModels) return { models: c.state.inputs.reviewModels };
   const rows = [];
   for (const other of c.graph.nodes.filter((x) => x.seat)) {
     const prior = c.state.assignments?.[other.id]?.seat;
     if (prior) rows.push({ ...prior, seats: [other.seat.name] });
+    else if (other.seat.name === 'judge-peer' && other.id !== node.id) continue;
     else if (other.id !== node.id || !payload) rows.push({ agentId: 'open:' + other.seat.name, model: 'open-' + other.seat.name,
       vendor: 'open:' + other.seat.name, seats: [other.seat.name] });
   }
@@ -1440,6 +1502,10 @@ export function decide(opts, proposal) {
   return mutation(opts, 'decide', (c, payload, owner) => {
     const n = current(c, payload.nodeId, 'decision');
     requireInputs(c.state, n);
+    if (n.id === 'scope-route' && payload.outcome === 'large' && c.graph.nodes.some(item => item.id === 'judge-peer')) {
+      const scope = c.state.artifacts.product_scope ?? c.state.artifacts.scope_record;
+      validateArenaRubric(scope?.value?.rubric);
+    }
     if (Object.keys(payload.supportingEvidence || {}).some((k) => artifactValue(c.state, k) !== undefined))
       fail('Supporting evidence cannot replace a stored value');
     if (Object.hasOwn(payload, 'artifacts')) fail('Decision cannot supply artifacts');

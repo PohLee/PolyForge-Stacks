@@ -1,4 +1,5 @@
 import { validateAdmissionPlan, checkAdmissionRoute } from '../admission.mjs';
+import { arenaFeedback, paperclipArenaSource, validateArenaRubric } from '../arena.mjs';
 import { createHash } from 'node:crypto';
 import { councilGraph as implementationCouncil, councilSeats, opinionKind, publisher, checkOpinion,
   councilReport, checkReceipt, observedReceipt, publishCouncilReview, checkLivePull } from './code-council.mjs';
@@ -549,6 +550,9 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
         throw new Error('Unresolved product direction must route to needs-info');
       }
     }
+    if (nodeId === 'scope-route' && outcome === 'large' && run.graph.nodes.some(item => item.id === 'judge-peer')) {
+      validateArenaRubric(paperclipArenaSource(run).rubric);
+    }
     if(nodeId==='admission-route') {
       const plan=latestPayload(run,'prepare-admission','admission_plan');
       if(!plan) throw new Error('Backlog routing requires an admission plan');
@@ -803,6 +807,34 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
         productMethods[artifact.kind]=validateArtifact(artifact.kind,payload);
       }
       for(const kind of Object.keys(payloads)) if(validators[kind]&&!artifacts.some(item=>item.kind===kind)) throw new Error(`${kind} payload has no matching artifact envelope`);
+      if (nodeId === 'classify-scope' && node.produces.includes('scope_record') && payloads.scope_record) {
+        output = { ...output, scope_record: payloads.scope_record };
+      }
+      if (run.graph.id === 'requirements-baseline' && run.graph.nodes.some(item => item.id === 'judge-peer') &&
+          ['candidate-a', 'candidate-b', 'judge', 'judge-peer'].includes(nodeId)) {
+        const execution = await services?.getCouncilExecution?.({ nodeId, actor });
+        if (!execution || actor.kind !== 'agent' || !actor.executionId) throw new Error('Verify the dispatched arena model and execution');
+        for (const id of node.independentOf ?? []) {
+          const prior = run.nodeStates[id]?.attempts?.at(-1)?.actor;
+          if (!prior || prior.id === actor.id || prior.executionId === actor.executionId)
+            throw new Error('Each arena seat needs a separate agent and execution');
+        }
+        const kind = node.produces[0];
+        const value = payloads[kind] ?? output[kind];
+        if (nodeId.startsWith('candidate-')) {
+          if (typeof value?.text !== 'string' || !value.text.trim()) throw new Error('Submit anonymous draft text');
+          output = { [kind]: { text: value.text } };
+        } else {
+          const peer = nodeId === 'judge-peer';
+          const first = run.nodeStates.judge.output;
+          const reports = peer ? [first.arena_report, value] : [value];
+          const feedback = arenaFeedback(paperclipArenaSource(run), reports);
+          const dual = execution.reviewTier === 'dual';
+          if (peer && (!dual || first.route !== 'dual')) throw new Error('Missing two-vendor judge assignment');
+          output = { [kind]: value, ...(!peer && { route: dual ? 'dual' : 'single' }),
+            ...((peer || !dual) && { arenaFeedback: feedback }) };
+        }
+      }
       await checkProductSubmission(run, nodeId, productMethods, actor);
       await validateTechnicalSubmission(run, nodeId, productMethods, actor);
       if (requiresGuardrails(node)) checkGuardrails(rest.evidence, artifacts, node.role, principleIds);

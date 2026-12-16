@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pack } from '../shared/adlc/index.mjs';
 import { readPendingConfirmation, recordConfirmation } from '../install/harness-hook.mjs';
-import { decide, recover, review, start, submit } from '../runtime/engine.mjs';
+import { decide, hook, next, recover, review, reviewBrief, start, status, submit } from '../runtime/engine.mjs';
 import { selfReviewRounds, supervisorEvidence } from './review-evidence-fixture.mjs';
 
 // Personal harness runs have no operator trust file. Every authority they need comes
@@ -180,6 +180,46 @@ test('personal model seats record the declared execution and keep vendor diversi
     artifacts: { reading: { version: '1', value: { ok: true } } }, model: 'model-b' };
   assert.throws(() => submit(run.opts, { ...read, vendor: 'vendor a' }), /No verified independent team/);
   assert.equal(submit(run.opts, { ...read, vendor: 'Vendor B' }).completed.read.outcome, null);
+});
+
+test('a personal arena blinds both judges, reverses order, and combines disagreement for the PM', t => {
+  const source = pack.graphs.find(g => g.id === 'requirements-baseline' && g.version === '0.1.4');
+  const seats = ['candidate-a', 'candidate-b', 'judge', 'judge-peer'];
+  const nodes = source.nodes.filter(node => seats.includes(node.id));
+  const graph = { id: 'arena', version: '1', start: 'scope', nodes: [
+    { id: 'scope', type: 'task', produces: ['product_scope'] }, ...nodes,
+    { id: 'draft-requirements', type: 'task', produces: ['spec'] },
+  ], edges: [{ from: 'scope', to: 'candidate-a' }, ...source.edges.filter(e => seats.includes(e.from))] };
+  const run = personalRun(t, { graph });
+  const reviewModels = seats.map((name, i) => ({ agentId: 'private-' + i, vendor: 'vendor-' + i % 2,
+    model: 'private-model-' + i, identity: { family: 'family-' + i }, seats: [i === 3 ? 'judge' : name] }));
+  run.begin({ inputs: { reviewModels } });
+  submit(run.opts, { nodeId: 'scope', actor: 'pm', session: 'pm-run',
+    artifacts: { product_scope: { version: '1', value: { rubric: ['risk','fit','scope'] } } } });
+  function work(i, value) {
+    const model = reviewModels[i], node = nodes.find(n => n.id === seats[i]);
+    return submit(run.opts, { nodeId: node.id, actor: model.agentId, session: 'secret-session-' + i,
+      vendor: model.vendor, model: model.model, isolationEvidence: 'own context',
+      artifacts: { [node.produces[0]]: { version: '1', value } } });
+  }
+  work(0, { text: 'First proposal', author: 'hidden' });
+  assert.doesNotMatch(JSON.stringify(next(run.opts)), /First proposal/);
+  work(1, { text: 'Other proposal' });
+  const first = next(run.opts);
+  assert.doesNotMatch(JSON.stringify(first), /private-|secret-|hidden|vendor-/);
+  const ballot = { left: { scores: [8,9,8], feedback: 'Clear plan' }, right: { scores: [6,6,6], feedback: 'Check risks' } };
+  assert.throws(() => work(2, { left: ballot.left }), /integer score/);
+  assert.deepEqual(work(2, ballot).active, ['judge-peer']);
+  const peer = reviewBrief(run.opts, 'judge-peer');
+  assert.equal(first.packet.left, peer.packet.right);
+  assert.equal(first.packet.right, peer.packet.left);
+  assert.deepEqual(status(run.opts), peer);
+  assert.doesNotMatch(JSON.stringify([peer, hook(run.opts)]), /private-[012]|secret-|hidden|vendor-|Clear plan|Check risks/);
+  const result = work(3, ballot);
+  assert.deepEqual(result.active, ['draft-requirements']);
+  assert.equal(result.arenaFeedback.needsPmDecision, true);
+  assert.equal(result.arenaFeedback.disagreement, true);
+  assert.equal(result.arenaFeedback.drafts.draft_b.total, 43);
 });
 
 test('an owner-reviewed submission confirms its claims in the same review', t => {

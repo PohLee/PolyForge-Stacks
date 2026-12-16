@@ -175,7 +175,7 @@ test('important artifact tasks self review and hand off to an independent review
       assert.equal(node.review, undefined, 'Council positions and their publication receipt go directly to implementation acceptance');
       continue;
     }
-    if (node.produces.includes('product_council_opinion') || ['cpo-alignment', 'cto-alignment', 'candidate-a', 'candidate-b', 'judge', 'prepare-g2'].includes(node.id)) {
+    if (node.produces.includes('product_council_opinion') || ['cpo-alignment', 'cto-alignment', 'candidate-a', 'candidate-b', 'judge', 'judge-peer', 'prepare-g2'].includes(node.id)) {
       assert.equal(node.review, undefined, `${node.id} is a signed position rather than an artifact approval`);
       continue;
     }
