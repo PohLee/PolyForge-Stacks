@@ -132,6 +132,7 @@ test('explicit replay applies the exact owner proposal once through the pinned d
   const brief = cli('status-brief', ...run);
   assert.equal(brief.routes[0].owner, 'human-owner');
   assert.equal(brief.inputs, undefined);
+  assert.match(brief.ownerLanguage, /language of the owner's latest message/);
   const accepted = apply();
   assert.equal(accepted.applied, true);
   assert.deepEqual(apply(), accepted);
@@ -237,6 +238,8 @@ test('a hookless personal chat can record one choice and resume without a termin
   assert.equal(pending.status, 'awaiting-confirmation');
   assert.deepEqual(pending.shortReplies, { confirm: '\u786e\u8ba4', decline: '\u62d2\u7edd' });
   assert.match(pending.instruction, /in chat/);
+  assert.match(pending.instruction, /what accepting and declining each do/);
+  assert.match(pending.instruction, /confirming the current requirements and acceptance criteria/);
   assert.match(pending.instruction, /question tool with options.*shortReplies\.confirm and shortReplies\.decline.*record no verdict.*Without such a tool, ask for the reply in chat/);
   assert.equal(pending.terminal.directory, project);
   const relay = (command, extra) => invoke(command.slice(1), { input: '', ...extra });
@@ -400,7 +403,7 @@ test('a project-scoped run honors a decline written by a legacy hook after rollb
 function fixture(version = 'one') {
   const dir = freshTemp('polyforge-install-');
   const launcher = ['bin/polyforge.mjs', 'install/installer.mjs', 'install/project-routing.mjs', 'install/hook-registration.mjs', 'install/harness-hook.mjs',
-    'runtime/run-id.mjs', 'runtime/harness-context.mjs', 'runtime/project-path.mjs'];
+    'runtime/owner-language.mjs', 'runtime/run-id.mjs', 'runtime/harness-context.mjs', 'runtime/project-path.mjs'];
   for (const f of launcher) {
     fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
     fs.copyFileSync(path.join(root, f), path.join(dir, f));
@@ -498,6 +501,7 @@ test('project install preserves existing content, checks integrity and routes ru
   assert.match(r.stdout, /runtime works/);
   r = run(pkg, project, 'update', '--scope', 'project', '--dry-run');
   assert.equal(r.status, 0, r.stderr);
+  assert.match(installedSkill, /Keep internal codes, node names and acronyms out/);
   fs.appendFileSync(path.join(project, '.agents/skills/polyforge/SKILL.md'), 'user change');
   r = run(pkg, project, 'update', '--scope', 'project');
   assert.notEqual(r.status, 0);
