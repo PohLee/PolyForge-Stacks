@@ -505,8 +505,9 @@ export function start({
     event(state, 'start', {});
     advance({ state, definition, graph });
     save(project, state);
-    if (isUnlockedWorktree(project)) {
-      const warning = `Git ignores checkpoints in ${runs(project)}. Cleaning up this unlocked worktree deletes them. Use a persistent checkout, run git worktree lock "${project}", or back up the checkpoints.`;
+    const checkout = root(project);
+    if (isUnlockedWorktree(checkout)) {
+      const warning = `Git ignores checkpoints in ${runs(checkout)}. Cleaning up this unlocked worktree deletes them. Use a persistent checkout, run git worktree lock "${checkout}", or back up the checkpoints.`;
       return { ...state, warnings: [warning] };
     }
     return state;
