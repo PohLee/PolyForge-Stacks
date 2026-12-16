@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 export const localOwner = Object.freeze({ id: 'local-owner', kind: 'human', roles: Object.freeze(['human-owner']) });
 
-const askOwner = 'If your harness has a question tool with options, show the full proposal and its evidence in chat first, ' +
+import { ownerLanguage } from './owner-language.mjs';
+const askOwner = ownerLanguage + ' ' + 'If your harness has a question tool with options, show the full proposal and its evidence in chat first, ' +
   'then ask with exactly two options labeled with shortReplies.confirm and shortReplies.decline. Name the proposal code and outcome in the question. ' +
   'Treat any other answer as the owner\'s comment: record no verdict, address the comment and ask again. ' +
   'Without such a tool, ask for the reply in chat.';
