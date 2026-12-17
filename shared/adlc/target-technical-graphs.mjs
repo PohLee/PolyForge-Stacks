@@ -311,7 +311,10 @@ function withDesignHandoff(graph, version) {
   return { ...graph, version, nodes: graph.nodes.map(node => {
     if (node.id === 'draft-technical-design') return { ...node, purpose: node.purpose +
       ' Use technical-design-review and technical-writing. Declare designBasis for each SPEC, covering current boundaries and alternative interfaces when ownership changes.' };
-    if (node.id === 'comprehension-review') return { ...node, purpose: node.purpose +
+    if (node.id === 'comprehension-review') return { ...node,
+      seat: validateSeatDeclaration({ name: 'implementation-goldfish', distinctVendor: true,
+        preferVendorOutside: ['spec-author'], minSeats: 2, onUnavailable: 'block' }),
+      purpose: node.purpose +
       ' For every cross-boundary SPEC record an independent readback of the calling path, state owner and invariant check. Use technical-design-review.' };
     return node;
   }) };

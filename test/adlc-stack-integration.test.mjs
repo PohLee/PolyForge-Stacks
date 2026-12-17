@@ -70,7 +70,8 @@ test('both product routes converge on a draft, all three reviews and EGM before 
   const outgoing = id => run.graph.edges.filter(edge => edge.from === id).map(edge => edge.to);
   assert.deepEqual(outgoing('draft-requirements'), ids);
   assert.equal(run.graph.edges.find(edge => edge.from === 'scope-route' && edge.when === 'small').to, 'draft-requirements');
-  assert.deepEqual(outgoing('judge'), ['draft-requirements']);
+  assert.deepEqual(outgoing('judge'), ['draft-requirements', 'judge-peer']);
+  assert.deepEqual(outgoing('judge-peer'), ['draft-requirements']);
   assert.deepEqual(outgoing('product-council-join'), ['product-council-route']);
   assert.deepEqual(outgoing('product-council-route'), ['challenge-requirements']);
   for (const id of ids) assert.deepEqual(outgoing(id), ['product-council-join']);
@@ -202,6 +203,57 @@ test('G5 detects a migration independently and checks the exact QA receipt befor
   await assert.rejects(prepare(), /CI receipt unavailable/);
   receiptValid = true;
   assert.equal((await prepare()).output.adlcProductMethods.merge_context.neverAutoMerge.includes('database-migration'), true);
+});
+
+for (const panel of ['single', 'dual']) test('large G2 routes a verified ' + panel + ' panel and consolidates blind feedback', async () => {
+  const engine = new GraphEngine();
+  await engine.registerPack(pack);
+  const api = createAdlcHostApi({ engine, runValidationDigest, resolveActor: ({ claimedActor }) => claimedActor,
+    services: { getCouncilExecution: async () => ({ reviewTier: panel === 'dual' ? 'P2' : 'P3', model: 'fixture', vendor: 'one' }) } });
+  const run = await api.startRun({ packId: pack.id, packVersion: pack.version, graphId: 'requirements-baseline',
+    mode: 'autonomous', input: { accepted_intent: { id: 'intent', version: '1' } }, actor: owner });
+  const runId = run.id;
+  const rule = type => pack.decisionRules.find(item => item.type === type && item.mode === run.mode);
+  const evidence = (type, artifacts) => rule(type).requiredEvidence.map(kind => ({ kind,
+    subjectRefs: artifacts.map(item => ({ artifactId: item.id, version: item.version })) }));
+  async function work(nodeId, value) {
+    const node = run.graph.nodes.find(item => item.id === nodeId);
+    const actor = { ...actorFor(node.role), id: nodeId, executionId: nodeId + '-run' };
+    const kind = node.produces[0];
+    const body = { id: nodeId, version: '1', ...value };
+    const artifacts = [ref(kind, body)];
+    const decision = await engine.recordWorkDecision({ runId, nodeId, actor, category: 'product', question: 'What to score?',
+      options: [{ id: 'rubric', label: 'Pinned rubric' }], outcome: 'rubric', reason: 'Use the pinned rubric',
+      ruleRef: 'node:' + nodeId, evidence: [{ kind: 'requirement', summary: 'Intent',
+        sourceRef: { kind: 'run_input', key: 'accepted_intent' } }] });
+    await api.submitNode({ runId, nodeId, actor, payloads: { [kind]: body }, artifacts,
+      output: { route: panel === 'dual' ? 'single' : 'dual' }, decisionIds: [decision.id] });
+    if (node.review) {
+      await api.recordSelfReview({ runId, nodeId, actor, artifactVersion: '1', findings: [] });
+      await engine.reviewWork({ runId, nodeId, actor: actorFor(node.review.supervisorRole), outcome: 'accept',
+        reason: 'Reviewed scope', evidence: evidence(node.review.decisionType, artifacts) });
+    }
+    return artifacts;
+  }
+  const scope = await work('classify-scope', { requiresInteractionDesign: false, rubric: ['scope','risk','value'] });
+  const type = run.graph.nodes.find(n => n.id === 'scope-route').decisionType;
+  await api.decideNode({ runId, nodeId: 'scope-route', outcome: 'large', reason: 'Cross-module',
+    actor: rule(type).requiresHuman ? owner : actorFor('cpo'), evidence: evidence(type, scope) });
+  await work('candidate-a', { text: 'First draft' });
+  await work('candidate-b', { text: 'Second draft' });
+  const ballot = { left: { scores: [8,8,8], feedback: 'Clear' }, right: { scores: [5,5,5], feedback: 'Clarify scope' } };
+  await work('judge', ballot);
+  const ready = async () => (await engine.getReadyNodes(runId)).map(n => n.id);
+  if (panel === 'dual') {
+    assert.deepEqual(await ready(), ['judge-peer']);
+    await work('judge-peer', ballot);
+  }
+  assert.deepEqual(await ready(), ['draft-requirements']);
+  const last = panel === 'dual' ? 'judge-peer' : 'judge';
+  const summary = (await engine.getRun(runId)).nodeStates[last].output.arenaFeedback;
+  assert.equal(summary.disagreement, panel === 'dual');
+  assert.equal(summary.needsPmDecision, panel === 'dual');
+  assert.equal(summary.drafts.draft_a.feedback.length, panel === 'dual' ? 2 : 1);
 });
 
 test('engine sends a council objection back to PM, reruns all seats, then reaches a human G2 on the second draft', async () => {

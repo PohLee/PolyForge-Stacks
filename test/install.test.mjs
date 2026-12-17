@@ -132,6 +132,7 @@ test('explicit replay applies the exact owner proposal once through the pinned d
   const brief = cli('status-brief', ...run);
   assert.equal(brief.routes[0].owner, 'human-owner');
   assert.equal(brief.inputs, undefined);
+  assert.match(brief.ownerLanguage, /language of the owner's latest message/);
   const accepted = apply();
   assert.equal(accepted.applied, true);
   assert.deepEqual(apply(), accepted);
@@ -237,6 +238,8 @@ test('a hookless personal chat can record one choice and resume without a termin
   assert.equal(pending.status, 'awaiting-confirmation');
   assert.deepEqual(pending.shortReplies, { confirm: '\u786e\u8ba4', decline: '\u62d2\u7edd' });
   assert.match(pending.instruction, /in chat/);
+  assert.match(pending.instruction, /what accepting and declining each do/);
+  assert.match(pending.instruction, /confirming the current requirements and acceptance criteria/);
   assert.match(pending.instruction, /question tool with options.*shortReplies\.confirm and shortReplies\.decline.*record no verdict.*Without such a tool, ask for the reply in chat/);
   assert.equal(pending.terminal.directory, project);
   const relay = (command, extra) => invoke(command.slice(1), { input: '', ...extra });
@@ -400,7 +403,7 @@ test('a project-scoped run honors a decline written by a legacy hook after rollb
 function fixture(version = 'one') {
   const dir = freshTemp('polyforge-install-');
   const launcher = ['bin/polyforge.mjs', 'install/installer.mjs', 'install/project-routing.mjs', 'install/hook-registration.mjs', 'install/harness-hook.mjs',
-    'runtime/run-id.mjs', 'runtime/harness-context.mjs', 'runtime/project-path.mjs'];
+    'runtime/owner-language.mjs', 'runtime/run-id.mjs', 'runtime/harness-context.mjs', 'runtime/project-path.mjs'];
   for (const f of launcher) {
     fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
     fs.copyFileSync(path.join(root, f), path.join(dir, f));
@@ -435,6 +438,33 @@ function run(pkg, project, ...args) {
     cwd: project,
   });
 }
+test('installed personal runtime discovers cached models and accepts a live host catalog through stdin', t => {
+  const project = freshTemp('polyforge-review-catalog-');
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const env = { ...process.env, CODEX_HOME: project };
+  for (const key of ['POLYFORGE_AUTHORITY','POLYFORGE_MODEL_CATALOG','PAPERCLIP_RUN_ID','PAPERCLIP_TASK_ID']) delete env[key];
+  const invoke = (args, input) => {
+    const row = spawnSync(process.execPath, [path.join(root, 'bin/polyforge.mjs'), ...args, '--project', project],
+      { cwd: project, env, encoding: 'utf8', input });
+    assert.equal(row.status, 0, row.stderr);
+    return JSON.parse(row.stdout);
+  };
+  invoke(['init','--scope','project','--stacks','adlc','--no-hooks']);
+  fs.writeFileSync(path.join(project, 'models_cache.json'), JSON.stringify({ fetched_at: new Date().toISOString(),
+    models: [{ slug: 'gpt-6.3-astra', visibility: 'list' }] }));
+  fs.writeFileSync(path.join(project, 'in.json'), JSON.stringify({ accepted_intent: { id: 'intent', version: '1' } }));
+  const run = ['--run','catalog'];
+  const started = invoke(['start', ...run, '--stack','adlc','--graph','requirements-baseline','--mode','manual','--inputs','in.json']);
+  assert.equal(started.reviewCatalog.source, 'codex-cache');
+  assert.equal(started.reviewCatalog.models.length, 1);
+  const live = { providers: [{ driverKind: 'codex', models: [{ id: 'gpt-6.3-astra' }] },
+    { driverKind: 'claudeAgent', models: [{ id: 'claude-sonnet-5-5' }] },
+    { driverKind: 'opencode', models: [{ id: 'gateway/claude-sonnet-5-5' }] },
+    { driverKind: 'antigravity', models: [{ id: 'gemini-4-neon' }] }] };
+  assert.equal(invoke(['review-catalog', ...run, '--data','-'], JSON.stringify(live)).count, 3);
+  assert.deepEqual(invoke(['status', ...run]).reviewCatalog.models.map(m => m.vendor), ['openai','anthropic','google']);
+});
+
 test('the public hook defers to Paperclip before looking for a local installation', (t) => {
   const project = freshTemp('polyforge-host-hook-');
   t.after(() => fs.rmSync(project, { recursive: true, force: true }));
@@ -484,6 +514,7 @@ test('project install preserves existing content, checks integrity and routes ru
   const installedSkill = fs.readFileSync(path.join(project, '.agents/skills/polyforge/SKILL.md'), 'utf8');
   assert.match(installedSkill, /docs\/automatic-routing\.md/);
   assert.match(installedSkill, /planning, implementation, PRD orchestration and issue fixes/);
+  assert.match(installedSkill, /orchestrator_capabilities.*review-catalog/);
   let lock = JSON.parse(fs.readFileSync(path.join(project, '.agents/polyforge/stack.lock.json')));
   assert.deepEqual(lock.stacks, ['adlc']);
   assert.ok(
@@ -498,6 +529,7 @@ test('project install preserves existing content, checks integrity and routes ru
   assert.match(r.stdout, /runtime works/);
   r = run(pkg, project, 'update', '--scope', 'project', '--dry-run');
   assert.equal(r.status, 0, r.stderr);
+  assert.match(installedSkill, /Keep internal codes, node names and acronyms out/);
   fs.appendFileSync(path.join(project, '.agents/skills/polyforge/SKILL.md'), 'user change');
   r = run(pkg, project, 'update', '--scope', 'project');
   assert.notEqual(r.status, 0);
