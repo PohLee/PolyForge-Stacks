@@ -1,8 +1,11 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
+// This module also runs as a standalone project hook. The installer copies project-path.mjs beside it
+// and rewrites this import, so keep every other dependency built in.
+import { runStorage } from '../runtime/project-path.mjs';
 
 const project = import.meta.main ? realpathSync.native(path.resolve(import.meta.dirname, '../..')) : undefined;
 const runPattern = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -22,23 +25,16 @@ function readRun(file) {
 }
 
 function activeRuns(deadline) {
-  const directory = path.join(project, '.polyforge/local/runs');
+  const storage = runStorage(project);
   const candidates = [];
   const skipped = [];
-  let entries;
-  try {
-    entries = readdirSync(directory, { withFileTypes: true });
-  } catch (error) {
-    if (error.code === 'ENOENT') return { candidates, skipped };
-    throw error;
-  }
-  for (const file of entries) {
+  for (const name of storage.entries('runs')) {
     if (timeLeft(deadline) <= 0) return { candidates, skipped, timedOut: true };
-    if (!file.isFile() || !file.name.endsWith('.json')) continue;
-    const runId = file.name.slice(0, -5);
+    if (!name.endsWith('.json')) continue;
+    const runId = name.slice(0, -5);
     if (!runPattern.test(runId)) continue;
     try {
-      const data = readRun(path.join(directory, file.name));
+      const data = readRun(storage.locate('runs', name));
       if (data === null) continue;
       const { checksum, ...state } = JSON.parse(data);
       if (state.schemaVersion !== 1 || state.runId !== runId || !Array.isArray(state.active) ||
@@ -140,7 +136,6 @@ function context() {
 
 const harness = process.argv[2];
 
-// This module also runs as a standalone project hook. Keep its dependencies built in.
 function sameConfirmationProject(requested, recorded) {
   if (typeof requested !== 'string' || typeof recorded !== 'string') return false;
   if (path.relative(requested, recorded) === '') return true;
@@ -148,9 +143,9 @@ function sameConfirmationProject(requested, recorded) {
   try { return path.relative(realpathSync.native(requested), realpathSync.native(recorded)) === ''; }
   catch { return false; }
 }
-function lookupConfirmation(project, code, { listing = false, runId = process.env.POLYFORGE_RUN_ID } = {}) {
+function lookupConfirmation(project, code, { listing = false, runId = process.env.POLYFORGE_RUN_ID, storage = runStorage(project) } = {}) {
   if (!/^[0-9a-f]{20}$/.test(code)) throw new Error('Invalid confirmation code');
-  const bytes = readRun(path.join(project, '.polyforge/local/confirmations', code + '.pending'));
+  const bytes = readRun(storage.locate('confirmations', code + '.pending'));
   if (bytes === null) return null;
   const proposal = JSON.parse(bytes);
   const digest = createHash('sha256').update(bytes).digest('hex');
@@ -161,7 +156,7 @@ function lookupConfirmation(project, code, { listing = false, runId = process.en
     if (listing) return null;
     throw new Error('Confirmation does not match this project or run');
   }
-  const state = JSON.parse(readRun(path.join(project, '.polyforge/local/runs', proposal.runId + '.json')));
+  const state = JSON.parse(readRun(storage.locate('runs', proposal.runId + '.json')));
   const message = JSON.parse(proposal.message);
   // A personal start confirms its observed claims before the run exists.
   if (state === null && message?.purpose === 'polyforge-harness-attestation-v1' && message.nodeId === 'start' &&
@@ -187,20 +182,15 @@ class ConfirmationReceiptError extends Error {}
 
 export function currentConfirmations(project, runId = process.env.POLYFORGE_RUN_ID, onReceiptWarning) {
   if (process.env.POLYFORGE_RUN_ID && process.env.POLYFORGE_RUN_ID !== runId) return [];
-  let names;
-  try {
-    names = readdirSync(path.join(project, '.polyforge/local/confirmations'));
-  } catch (error) {
-    if (error.code === 'ENOENT') return [];
-    throw error;
-  }
+  const storage = runStorage(project);
+  const names = storage.entries('confirmations');
   const results = [];
   for (const name of names.sort()) {
     if (!/^[0-9a-f]{20}\.pending$/.test(name)) continue;
     const code = name.slice(0, 20);
     let pending;
     try {
-      pending = lookupConfirmation(project, code, { listing: true, runId });
+      pending = lookupConfirmation(project, code, { listing: true, runId, storage });
       if (!pending) continue;
       const verdict = readConfirmation(pending.state, pending.digest);
       if (verdict === 'decline') continue;
@@ -226,8 +216,16 @@ export function currentConfirmations(project, runId = process.env.POLYFORGE_RUN_
 // The checkpoint selects the store understood by its pinned runtime.
 const legacyReceiptDirectory = () => path.join(userInfo().homedir, '.polyforge/confirmations');
 
-export function confirmationReceiptDirectory(state) {
-  if (state.confirmationStore === 'project') return path.join(state.project, '.polyforge/local/confirmations/receipts');
+export function confirmationReceiptDirectory(state, digest) {
+  if (state.confirmationStore === 'project') {
+    // The pinned runtime must be able to consume the reply. Older runtimes also
+    // use "project", but only know the directory where they wrote the proposal.
+    const storage = runStorage(state.project);
+    const proposal = digest && storage.locate('confirmations', digest.slice(0, 20) + '.pending');
+    if (proposal && path.dirname(proposal) !== path.join(storage.primary, 'confirmations'))
+      return path.join(path.dirname(proposal), 'receipts');
+    return path.join(runStorage(state.project, { create: true }).primary, 'confirmations/receipts');
+  }
   if (state.confirmationStore !== undefined) throw new ConfirmationReceiptError('Unknown confirmation receipt store');
   return legacyReceiptDirectory();
 }
@@ -237,8 +235,12 @@ function isPermissionError(error) {
 }
 
 export function readConfirmation(state, digest, { recorded = false } = {}) {
-  const current = readRun(path.join(confirmationReceiptDirectory(state), digest));
-  if (state.confirmationStore !== 'project') return current;
+  if (state.confirmationStore !== 'project') return readRun(path.join(confirmationReceiptDirectory(state), digest));
+  const receipts = runStorage(state.project).roots
+    .map(root => readRun(path.join(root, 'confirmations/receipts', digest))).filter(value => value !== null);
+  if (new Set(receipts).size > 1)
+    throw new ConfirmationReceiptError('Conflicting confirmation receipts. Run recover, then request a fresh proposal before proceeding.');
+  const current = receipts[0] ?? null;
   // An older hook restored by rollback still writes to the home directory.
   let legacy;
   try {
@@ -262,7 +264,7 @@ export function recordConfirmation({ state, digest }, verdict) {
   const previous = readConfirmation(state, digest);
   if (previous === verdict) return;
   if (previous !== null) throw new Error('This proposal already has a different verdict.');
-  const directory = confirmationReceiptDirectory(state);
+  const directory = confirmationReceiptDirectory(state, digest);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const receipt = path.join(directory, digest);
   try {
