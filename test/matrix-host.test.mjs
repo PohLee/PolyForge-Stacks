@@ -469,25 +469,114 @@ test('R12: missing or contradictory late provenance never supplies a pass',async
  assert.equal(f.host.status({operationId:'destination'}).verdict,'fail');
 });
 
-async function retainedLateFixture(t) {
+// Pass evidence is retained either as an ordinary attempt or as a late-ledger payload. Both
+// must meet the same source-plan integrity rules, so every R13 case below runs in both modes.
+const evidenceModes=['ordinary','late'];
+async function retainedFixture(t,mode='late') {
  const f=fixture(t);let captures=0;f.adapters.host.capture=async({binding})=>{const value=f.result(binding);if(++captures===1)value.facts.measurementReliable=false;return value};
  await f.host.run({operationId:'destination'});await f.host.run({operationId:'source'});
- f.journal.transact(s=>{const a=s.attempts[1],payload=structuredClone(a);delete a.record;delete a.signature;s.late.push({jobId:a.jobId,matrixId:a.matrixId,attemptId:a.attemptId,lease:a.lease,payload,reasonCode:'late_capture'});});
+ if(mode==='late')f.journal.transact(s=>{const a=s.attempts[1],payload=structuredClone(a);delete a.record;delete a.signature;s.late.push({jobId:a.jobId,matrixId:a.matrixId,attemptId:a.attemptId,lease:a.lease,payload,reasonCode:'late_capture'});});
+ f.carrier=s=>mode==='late'?s.late[0].payload:s.attempts[1];
+ f.resign=a=>{a.signature=f.signingService.sign(Buffer.from(`polyforge.matrix-row/1\n${canonical(a.record)}`))};
+ f.verdict=()=>f.host.status({operationId:'destination'}).verdict;
  return f;
 }
 
 test('R13: coordinated viewport and DPR drift cannot reuse the pinned matrix signature',async t=>{
- const f=await retainedLateFixture(t);assert.equal(f.host.status({operationId:'destination'}).verdict,'captured');
- f.journal.transact(s=>{const row=s.jobs[1].plan.rows[0];row.viewport={w:5,h:10};row.dpr=2;for(const b of [s.attempts[1].binding,s.late[0].payload.binding]){b.viewport={w:5,h:10};b.dpr=2}});
- assert.equal(f.host.status({operationId:'destination'}).verdict,'unverified');
+ for(const mode of evidenceModes){
+  const f=await retainedFixture(t,mode);assert.equal(f.verdict(),'captured',mode);
+  f.journal.transact(s=>{const row=s.jobs[1].plan.rows[0];row.viewport={w:5,h:10};row.dpr=2;for(const b of [s.attempts[1].binding,s.late[0]?.payload.binding])if(b){b.viewport={w:5,h:10};b.dpr=2}});
+  assert.equal(f.verdict(),'unverified',mode);
+ }
 });
 
-test('R13: malformed source plans refuse passes without hiding authenticated failures',async t=>{
- const f=await retainedLateFixture(t),pristine=f.journal.read();
- for(const mutate of [s=>{delete s.jobs[1].plan.rows[0].viewport},s=>{s.jobs[1].plan.rows=[null]},s=>{s.jobs[1].plan.rows=null},s=>{s.jobs[1].plan=null},s=>{s.jobs[1].plan.rows='bad'}]) {
-  f.journal.transact(s=>{Object.assign(s,structuredClone(pristine));mutate(s)});
-  assert.equal(f.host.status({operationId:'destination'}).verdict,'unverified');
-  f.journal.transact(s=>{const a=s.late[0].payload;a.record.checkResults[0].result='fail';a.signature=f.signingService.sign(Buffer.from(`polyforge.matrix-row/1\n${canonical(a.record)}`))});
-  assert.equal(f.host.status({operationId:'destination'}).verdict,'fail');
+const rehash=job=>{job.matrixDigest=sha256(job.plan.rows);job.planDigest=sha256(job.plan)};
+const retainedPlanCases={
+ 'row viewport removed':s=>{delete s.jobs[1].plan.rows[0].viewport},
+ 'row viewport changed without rehash':s=>{s.jobs[1].plan.rows[0].viewport={w:11,h:20}},
+ 'row viewport changed and rehashed':s=>{s.jobs[1].plan.rows[0].viewport={w:11,h:20};rehash(s.jobs[1])},
+ 'row dpr invalid':s=>{s.jobs[1].plan.rows[0].dpr=0},
+ 'row replaced by null':s=>{s.jobs[1].plan.rows=[null]},
+ 'rows null':s=>{s.jobs[1].plan.rows=null},
+ 'rows not an array':s=>{s.jobs[1].plan.rows='bad'},
+ 'rows empty':s=>{s.jobs[1].plan.rows=[];rehash(s.jobs[1])},
+ 'plan null':s=>{s.jobs[1].plan=null},
+ 'plan array':s=>{s.jobs[1].plan=[]},
+ 'row unsafe id':s=>{s.jobs[1].plan.rows[0].rowId='bad id';rehash(s.jobs[1])},
+ 'duplicate row ids':s=>{const j=s.jobs[1];j.plan.rows.push(structuredClone(j.plan.rows[0]));rehash(j)},
+ 'row id changed and rehashed':s=>{s.jobs[1].plan.rows[0].rowId='row2';rehash(s.jobs[1])},
+ 'plan matrix id changed':s=>{s.jobs[1].plan.matrixId='other'},
+ 'job matrix id changed':s=>{s.jobs[1].matrixId='other'},
+ 'plan digest missing':s=>{delete s.jobs[1].planDigest},
+ 'plan digest changed':s=>{s.jobs[1].planDigest='sha256:wrong'},
+ 'matrix digest missing':s=>{delete s.jobs[1].matrixDigest},
+ 'matrix digest changed':s=>{s.jobs[1].matrixDigest='sha256:wrong'},
+ 'plan extended after approval':s=>{s.jobs[1].plan.rules={extra:true}},
+ 'source build digest missing':s=>{delete s.jobs[1].buildDigest},
+ 'source subject version missing':s=>{delete s.jobs[1].subjectVersion},
+ 'source comparison missing':s=>{delete s.jobs[1].comparison},
+ 'source provider missing':s=>{delete s.jobs[1].provider},
+ 'source job id duplicated':s=>{s.jobs.push(structuredClone(s.jobs[1]))},
+ 'destination row drift':s=>{s.jobs[0].plan.rows[0].viewport={w:11,h:20}},
+ 'destination plan digest missing':s=>{delete s.jobs[0].planDigest},
+};
+
+test('R13: malformed or drifted retained plans refuse passes for ordinary and late attempts',async t=>{
+ for(const mode of evidenceModes){
+  const f=await retainedFixture(t,mode),pristine=f.journal.read();assert.equal(f.verdict(),'captured',mode);
+  for(const [name,mutate] of Object.entries(retainedPlanCases)){
+   f.journal.transact(s=>{Object.assign(s,structuredClone(pristine));mutate(s)});
+   assert.equal(f.verdict(),'unverified',`${mode}: ${name}`);
+  }
+ }
+});
+
+test('R13: malformed or drifted retained plans never hide authenticated failures',async t=>{
+ for(const mode of evidenceModes){
+  const f=await retainedFixture(t,mode),pristine=f.journal.read();
+  for(const [name,mutate] of Object.entries(retainedPlanCases)){
+   f.journal.transact(s=>{Object.assign(s,structuredClone(pristine));mutate(s);const a=f.carrier(s);a.record.checkResults[0].result='fail';f.resign(a)});
+   assert.equal(f.verdict(),'fail',`${mode}: ${name}`);
+  }
+ }
+});
+
+test('R13: malformed retained plans keep unsigned failures as diagnostics only',async t=>{
+ for(const mode of evidenceModes){
+  const f=await retainedFixture(t,mode);
+  f.journal.transact(s=>{const a=f.carrier(s);a.captureOutcome='unverified';a.captureReason='capture_unverified';a.record.checkResults[0].result='fail'});
+  const unsigned=f.journal.read(),attemptId=f.carrier(unsigned).record.attemptId;
+  for(const [name,mutate] of [['intact',()=>{}],...Object.entries(retainedPlanCases)]) {
+   f.journal.transact(s=>{Object.assign(s,structuredClone(unsigned));mutate(s)});
+   const status=f.host.status({operationId:'destination'});
+   assert.notEqual(status.verdict,'fail',`${mode}: ${name}`);
+   assert.notEqual(status.verdict,'captured',`${mode}: ${name}`);
+   if(!name.startsWith('destination'))assert.ok(status.diagnostics.some(d=>d.attemptId===attemptId&&d.status==='unverified'&&d.checkResults.some(c=>c.result==='fail')),`${mode}: ${name}`);
+  }
+ }
+});
+
+test('R13: historical pass records without an execution echo keep reusing an intact plan',async t=>{
+ for(const mode of evidenceModes){
+  const f=await retainedFixture(t,mode);
+  f.journal.transact(s=>{delete s.attempts[1].executingProviderVersion;if(mode==='late')delete s.late[0].payload.executingProviderVersion});
+  assert.equal(f.verdict(),'captured',mode);
+  f.journal.transact(s=>{delete s.jobs[1].plan.rows[0].viewport});
+  assert.equal(f.verdict(),'unverified',mode);
+ }
+});
+
+test('R13: querying a damaged job itself cannot pass on missing or empty rows',async t=>{
+ for(const mode of evidenceModes){
+  const f=await retainedFixture(t,mode),pristine=f.journal.read();
+  const status=()=>f.host.status({operationId:'source'});
+  for(const name of ['plan null','rows empty','rows null','row replaced by null','row id changed and rehashed']){
+   f.journal.transact(s=>{Object.assign(s,structuredClone(pristine));retainedPlanCases[name](s)});
+   const before=f.journal.signedSnapshot();
+   assert.equal(status().verdict,'unverified',`${mode}: ${name}`);
+   assert.deepEqual(f.journal.signedSnapshot(),before);
+   f.journal.transact(s=>{const a=f.carrier(s);a.record.checkResults[0].result='fail';f.resign(a)});
+   assert.equal(status().verdict,'fail',`${mode}: ${name}`);
+  }
  }
 });

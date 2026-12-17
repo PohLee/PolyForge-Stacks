@@ -17,7 +17,7 @@
     "harness-context.mjs": "37686785bde4be7a4ba08cbfc33709454d9edd9fdf8e63f796ad1df592b399e4",
     "initial-contract-baseline.mjs": "1facbf29a5d18bbc4da02651168c6eeaf701d50fece7341aa27b64a76e237327",
     "local-contract-revision.mjs": "b2b014be1a2a2fdbf487e850a3a19a4069815c9c5fd22567ed190cff811b6791",
-    "matrix-host.mjs": "5841f050dbe252a3b99b30c725eec377cec23c779d4695a469cb26f0b005e830",
+    "matrix-host.mjs": "5b669a09a05ffe9845707dd42464da5560c5152044389180392ed6b1b0339cc4",
     "opencode-dispatch.mjs": "fb5f44397e1cdecf208400717d537a89105cbf34029bad11d540c999ea1cb332",
     "owner-language.mjs": "4a4c0cfd47a33e9f77c238bcaafdfb7f270b0a3a5d5563cf84d594ef4c577322",
     "project-memory.mjs": "dcee7dd6fc27615ebeaf1ebc3ce8e56df5efd61b515c771a2db30d8991a1eafa",
