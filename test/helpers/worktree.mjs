@@ -10,7 +10,9 @@ export function worktree(t) {
   const main = join(dir, 'main');
   const project = join(dir, 'linked');
   mkdirSync(main);
-  const git = (...args) => execFileSync('git', args, { cwd: main, stdio: 'pipe' });
+  // Installed release paths can exceed MAX_PATH under the Windows runner's temp directory.
+  const flags = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
+  const git = (...args) => execFileSync('git', [...flags, ...args], { cwd: main, stdio: 'pipe' });
   git('init', '-q');
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-m', 'Initial');
   const add = (target = project) => git('worktree', 'add', '--detach', target, 'HEAD');
