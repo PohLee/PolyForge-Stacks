@@ -467,7 +467,9 @@ function checkManaged(old, root) {
   }
 }
 function usage() {
-  return `Usage: polyforge init|install --scope project|global --stacks adlc,adlc-creative [--harnesses codex,claude,opencode,copilot,gemini] [--project PATH] [--bind] [--hooks] [--default-mode manual|assisted|autonomous]\n       polyforge update --scope project|global [--check|--dry-run|--rollback] [--project PATH] [--hooks|--no-hooks]\n       polyforge doctor|recover --scope project|global [--project PATH]\n       polyforge generate-locks --commit COMMIT [--contract ID] [--root PATH] [--project PATH]\n       polyforge import-baseline --commit COMMIT [--contract ID] [--for implementation] [--root PATH] [--project PATH]\n       polyforge sign-contract-revision --commit COMMIT --contract ID --key FILE --key-id ID [--root PATH] [--project PATH]\n       polyforge import-contract-revision --commit COMMIT --contract ID [--root PATH] [--project PATH]\n       polyforge confirmations [--project PATH]\n       polyforge confirm|decline <code> [--project PATH]\nProject installs can enable native lifecycle hooks. Global installs require at least one harness.\n`;
+  const storage = '       polyforge storage list [--project DIR]\n' +
+    '       polyforge storage prune [--dry-run] [--run ID] [--key HASH] [--abandoned] [--project DIR]\n';
+  return `Usage: polyforge init|install --scope project|global --stacks adlc,adlc-creative [--harnesses codex,claude,opencode,copilot,gemini] [--project PATH] [--bind] [--hooks] [--default-mode manual|assisted|autonomous]\n       polyforge update --scope project|global [--check|--dry-run|--rollback] [--project PATH] [--hooks|--no-hooks]\n       polyforge doctor|recover --scope project|global [--project PATH]\n       polyforge generate-locks --commit COMMIT [--contract ID] [--root PATH] [--project PATH]\n       polyforge import-baseline --commit COMMIT [--contract ID] [--for implementation] [--root PATH] [--project PATH]\n       polyforge sign-contract-revision --commit COMMIT --contract ID --key FILE --key-id ID [--root PATH] [--project PATH]\n       polyforge import-contract-revision --commit COMMIT --contract ID [--root PATH] [--project PATH]\n       polyforge confirmations [--project PATH]\n${storage}       polyforge confirm|decline <code> [--project PATH]\nProject installs can enable native lifecycle hooks. Global installs require at least one harness.\n`;
 }
 function planProjectBinding(project, home, stacks, bundle) {
   const previousContext = context;
@@ -635,6 +637,12 @@ function legacyConfirmationCodes(project, installation) {
 }
 
 export async function main(args) {
+  if (args[0] === 'storage') {
+    if (hasPaperclipAssignment()) throw Error('Continue in the assigned Paperclip task.');
+    const { manageStorage } = await import('./storage.mjs');
+    console.log(json(manageStorage(args.slice(1), resolveProject, noSymlinkParents)));
+    return;
+  }
   if (['confirm', 'decline'].includes(args[0])) return recordPersonalReply(args);
   if (args[0] === 'confirmations') {
     if (args.length !== 1 && !(args.length === 3 && args[1] === '--project' && args[2]))

@@ -216,9 +216,16 @@ export function currentConfirmations(project, runId = process.env.POLYFORGE_RUN_
 // The checkpoint selects the store understood by its pinned runtime.
 const legacyReceiptDirectory = () => path.join(userInfo().homedir, '.polyforge/confirmations');
 
-export function confirmationReceiptDirectory(state) {
-  if (state.confirmationStore === 'project')
+export function confirmationReceiptDirectory(state, digest) {
+  if (state.confirmationStore === 'project') {
+    // The pinned runtime must be able to consume the reply. Older runtimes also
+    // use "project", but only know the directory where they wrote the proposal.
+    const storage = runStorage(state.project);
+    const proposal = digest && storage.locate('confirmations', digest.slice(0, 20) + '.pending');
+    if (proposal && path.dirname(proposal) !== path.join(storage.primary, 'confirmations'))
+      return path.join(path.dirname(proposal), 'receipts');
     return path.join(runStorage(state.project, { create: true }).primary, 'confirmations/receipts');
+  }
   if (state.confirmationStore !== undefined) throw new ConfirmationReceiptError('Unknown confirmation receipt store');
   return legacyReceiptDirectory();
 }
@@ -229,7 +236,11 @@ function isPermissionError(error) {
 
 export function readConfirmation(state, digest, { recorded = false } = {}) {
   if (state.confirmationStore !== 'project') return readRun(path.join(confirmationReceiptDirectory(state), digest));
-  const current = readRun(runStorage(state.project).locate('confirmations/receipts', digest));
+  const receipts = runStorage(state.project).roots
+    .map(root => readRun(path.join(root, 'confirmations/receipts', digest))).filter(value => value !== null);
+  if (new Set(receipts).size > 1)
+    throw new ConfirmationReceiptError('Conflicting confirmation receipts. Run recover, then request a fresh proposal before proceeding.');
+  const current = receipts[0] ?? null;
   // An older hook restored by rollback still writes to the home directory.
   let legacy;
   try {
@@ -253,7 +264,7 @@ export function recordConfirmation({ state, digest }, verdict) {
   const previous = readConfirmation(state, digest);
   if (previous === verdict) return;
   if (previous !== null) throw new Error('This proposal already has a different verdict.');
-  const directory = confirmationReceiptDirectory(state);
+  const directory = confirmationReceiptDirectory(state, digest);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const receipt = path.join(directory, digest);
   try {

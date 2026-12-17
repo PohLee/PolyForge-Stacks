@@ -1102,6 +1102,11 @@ test('linked runs survive worktree removal and remain bound to the original path
   fs.writeFileSync(checkpoint + '.lock', '');
   assert.throws(() => cli('recover', '--run', 'kept'), /Run is locked/);
   fs.unlinkSync(checkpoint + '.lock');
+  fs.writeFileSync(legacy + '.lock', 'older writer');
+  assert.throws(() => cli('recover', '--run', 'kept'), /Run is locked/);
+  assert.equal(fs.existsSync(checkpoint + '.lock'), false);
+  assert.equal(fs.readFileSync(legacy + '.lock', 'utf8'), 'older writer');
+  fs.unlinkSync(legacy + '.lock');
   cli('recover', '--run', 'kept');
   assert.deepEqual(fs.readFileSync(legacy), before);
   const valid = fs.readFileSync(checkpoint);
@@ -1145,4 +1150,62 @@ test('linked confirmations survive removal and support legacy proposals and rece
   fs.renameSync(directory, legacy);
   assert.equal(cli('confirmations')[0].code, code);
   assert.equal(cli('confirmations')[0].status, 'confirmed');
+  // A pre-upgrade proposal has no receipt yet. The old pinned runtime can
+  // consume a reply from the updated dispatcher only in its original store.
+  fs.unlinkSync(path.join(legacy, 'receipts', hash(bytes)));
+  const reply = invoke([path.join(root, 'bin/polyforge.mjs'), 'confirm', code, '--project', project]);
+  assert.equal(reply.status, 0, reply.stderr);
+  assert.equal(fs.readFileSync(path.join(legacy, 'receipts', hash(bytes)), 'utf8'), 'confirm');
+  assert.equal(fs.existsSync(receipt), false);
+});
+
+test('a nested project requires a private shared store and survives removal', t => {
+  const { main, project, shared, git } = worktree(t);
+  const child = path.join(project, 'packages', 'service');
+  fs.mkdirSync(child, { recursive: true });
+  const { startRun } = nativeHookFixture(t, false, child);
+  const ignore = path.join(main, '.polyforge/local/.gitignore');
+  fs.mkdirSync(path.dirname(ignore), { recursive: true });
+  fs.writeFileSync(ignore, '');
+  assert.throws(() => startRun('nested'), /does not ignore runtime files/);
+  assert.equal(fs.existsSync(shared(child)), false);
+  assert.equal(fs.readFileSync(ignore, 'utf8'), '');
+  fs.writeFileSync(ignore, '*\r\n!.gitignore\r\n');
+  startRun('nested');
+  const file = path.join(shared(child), 'runs/nested.json');
+  git('check-ignore', path.relative(main, file));
+  git('worktree', 'remove', '--force', project);
+  assert.equal(JSON.parse(fs.readFileSync(file)).project, child);
+});
+
+test('storage prune previews and removes only a completed run and its own confirmations', t => {
+  const { project, shared, main, git } = worktree(t);
+  const { cli, run, invoke } = personalDecision(t, undefined, {}, project);
+  const decide = () => cli('decide', ...run, '--data', 'decision.json');
+  const pending = decide();
+  const reply = invoke(pending.terminal.confirm.slice(1));
+  assert.equal(reply.status, 0, reply.stderr);
+  decide();
+  const directory = path.join(shared(project), 'confirmations');
+  const bytes = JSON.stringify({ project, runId: 'other' });
+  const unrelated = path.join(directory, hash(bytes).slice(0, 20) + '.pending');
+  fs.writeFileSync(unrelated, bytes);
+  git('worktree', 'remove', '--force', project);
+  const storage = (...args) => {
+    const result = invoke([path.join(root, 'bin/polyforge.mjs'), 'storage', ...args, '--project', main], { cwd: main });
+    if (result.status !== 0) throw Error(result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const [item] = storage('list');
+  assert.equal(item.completed, true);
+  assert.equal(item.present, false);
+  assert.throws(() => storage('prune'), /requires --run/);
+  const [plan] = storage('prune', '--dry-run');
+  assert.equal(plan.files.length, 3);
+  assert.ok(plan.files.every(entry => fs.existsSync(entry.file)));
+  const result = storage('prune', ...run);
+  assert.deepEqual(result.files, plan.files);
+  assert.ok(plan.files.every(entry => !fs.existsSync(entry.file)));
+  assert.equal(fs.readFileSync(unrelated, 'utf8'), bytes);
+  assert.deepEqual(storage('list'), []);
 });

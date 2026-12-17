@@ -262,15 +262,31 @@ For a signed start use `sign-start --stack STACK --mode MODE --run ID --graph GR
 
 `status` includes `submissionAttestations` for signed task attempts, including earlier attempts after rework. Each new entry identifies the node and signed attempt number, records the attestation and retains the exact UTF-8 `signedMessage` for verification with the observer's public key. An attestation retained from an older checkpoint may omit `signedMessage` because that checkpoint format did not save it.
 
-Run checkpoints live in `.polyforge/local/runs` in the project. For a linked Git worktree, they live in the main checkout under `.polyforge/local/worktrees/<key>/runs`. The key is a hash of the worktree path. Removing the worktree keeps these checkpoints. Recreate the worktree at the same path and restore the pinned release to resume the run.
+Run checkpoints live in `.polyforge/local/runs` in the project. For a project anywhere inside a linked Git worktree, new checkpoints live in the main checkout under `.polyforge/local/worktrees/<key>/runs`. The key is the SHA-256 of the absolute project path, so packages in the same worktree have separate stores. Removing the worktree keeps these checkpoints. Recreate the project at the same path and restore the pinned release to resume the run.
 
-Back up the run directory and its sibling `confirmations` directory privately. Older checkpoints and confirmations inside a linked worktree remain readable there. Back them up before removing the worktree.
+Back up the run directory and its sibling `confirmations` directory privately. Older checkpoints and confirmations inside a linked worktree remain readable there. Replies to older proposals stay beside those proposals for the pinned runtime. Back up both locations before removing the worktree. An incompatible existing ignore file in the main checkout blocks new shared writes. Check its contents before restoring the installer's two lines, `*` and `!.gitignore`.
 
 `recover --run ID` records recovery against the pinned definition. Recheck current external facts before proceeding. A crash can leave an exclusive lock. Inspect it and confirm the writer has stopped before removing it. Installation recovery is a separate command without `--run`. See [handoff](handoff.md) before switching hosts.
 
 For manual architecture-improvement, an independent human reviewer must be authorized as both `human-owner` and `principal-engineer` to review the CTO-authored prioritization. Recovery checks recorded supervisor signatures and current role authority. For reviews recorded with the portable evidence protocol, it also rechecks the candidate and self-review occurrence. The operator must verify separate architecture-improvement authorization for a backlog item against its source decision and project.
 
 The ADLC 1.0.0 role consolidation is a prelaunch candidate with a changed Pack digest. Use a fresh isolated store for this candidate. Do not replace an existing registered 1.0.0 Pack or reinterpret runs pinned to it. A real upgrade requires a separate Pack version and preservation of existing run pins.
+
+## Manage shared worktree storage
+
+Run these commands from the main checkout or another worktree of the same repository. Use `--project DIR` to select a repository explicitly. No project installation is required for inspection.
+
+```sh
+polyforge storage list
+polyforge storage prune --dry-run
+polyforge storage prune --run example --dry-run
+polyforge storage prune --run example
+```
+
+The list includes the original project path, whether it still exists, the storage key, completion status and checkpoint size. Preview shows the exact files, total bytes or a reason cleanup is blocked. When a run ID occurs more than once, add `--key HASH` from the list to select one project. Stop writers and back up the store before pruning.
+
+Deletion is manual and permanent. Each invocation removes one shared checkpoint and its matching proposals and receipts. It leaves main-checkout runs, legacy files, home receipts and other runs alone. Check external references first. Locked runs, damaged stores, recorded dependencies and unfinished runs in existing projects are protected. For an unfinished run whose project directory is gone, add `--abandoned` to both preview and deletion only after deciding to give up recovery. A missing directory alone never triggers deletion.
+
 ## Preregister ticket acceptance for a new implementation
 
 With a release supporting ticket acceptance, opt in before signing or starting

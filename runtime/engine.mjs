@@ -6,8 +6,6 @@ import {
   mkdirSync,
   renameSync,
   unlinkSync,
-  openSync,
-  closeSync,
   existsSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -27,6 +25,7 @@ import { councilAuthors, councilPull, councilStarted, councilStartSubject, curre
   prJuries, prJuriesGraph, publishPortableCouncil } from './code-council.mjs';
 import { triageSummary, defectCaseReview } from '../shared/adlc/review-summaries.mjs';
 import { isRunId } from './run-id.mjs';
+import { readRunFile, withRunLocks } from './run-files.mjs';
 import { readProjectMemory } from './project-memory.mjs';
 import { statusDrift } from './status-drift.mjs';
 import { hasPaperclipAssignment } from './harness-context.mjs';
@@ -126,32 +125,12 @@ function save(project, state) {
   }
 }
 function lock(project, id, fn) {
-  const name = `${writeLocation(project, id)}.lock`;
-  let fd;
-  try {
-    fd = openSync(name, 'wx', 0o600);
-  } catch (e) {
-    if (e.code === 'EEXIST')
-      fail(
-        `Run is locked: ${name}. Inspect and remove a stale lock only after confirming no process is using it.`,
-      );
-    throw e;
-  }
-  try {
-    return fn();
-  } finally {
-    closeSync(fd);
-    unlinkSync(name);
-  }
+  return withRunLocks(runStorage(project, { create: true }).roots, id, fn);
 }
 function checkpointState(project, runId, storage = runStorage(project)) {
   const p = root(project);
-  const state = JSON.parse(readFileSync(location(p, runId, storage), 'utf8'));
-  const { checksum, ...body } = state;
-  if (checksum !== hash(JSON.stringify(body)))
-    fail('Checkpoint checksum mismatch. Restore a verified backup.');
-  if (state.schemaVersion !== 1 || state.runId !== runId || !sameProjectPath(p, state.project))
-    fail('Invalid checkpoint or project binding');
+  const state = readRunFile(location(p, runId, storage), runId);
+  if (!sameProjectPath(p, state.project)) fail('Invalid checkpoint or project binding');
   return state;
 }
 export function readCheckpoint({ project, runId, releaseRoot } = {}) {

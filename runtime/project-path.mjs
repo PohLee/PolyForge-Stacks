@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
@@ -37,6 +37,31 @@ function gitDirectories(cwd) {
 }
 
 export const localIgnoreContent = '*\n!.gitignore\n';
+export const worktreeKey = project => createHash('sha256').update(project).digest('hex');
+
+// A project may be a package inside a checkout. Stop at the nearest repository,
+// including a nested main checkout or a submodule. Plain directories need no Git.
+function hasGitFile(cwd) {
+  for (let dir = cwd; ; dir = path.dirname(dir)) {
+    const marker = path.join(dir, '.git');
+    if (process.permission && !process.permission.has('fs.read', marker)) return false;
+    const stat = statSync(marker, { throwIfNoEntry: false });
+    if (stat) return stat.isFile();
+    if (path.dirname(dir) === dir) return false;
+  }
+}
+
+function ensurePrivateStore(shared) {
+  mkdirSync(shared, { recursive: true });
+  const ignore = path.join(shared, '.gitignore');
+  try { writeFileSync(ignore, localIgnoreContent, { flag: 'wx' }); }
+  catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    if (!lstatSync(ignore).isFile() ||
+        readFileSync(ignore, 'utf8').replaceAll('\r\n', '\n').trimEnd() !== localIgnoreContent.trimEnd())
+      throw Error('Existing local .gitignore does not ignore runtime files: ' + ignore);
+  }
+}
 
 export function runStorage(project, { create = false } = {}) {
   const cwd = projectPath(project);
@@ -44,21 +69,18 @@ export function runStorage(project, { create = false } = {}) {
   // A linked checkout has a gitfile. A submodule can also have one, but
   // its Git directory and common directory are the same.
   let primary = local;
-  if (statSync(path.join(cwd, '.git'), { throwIfNoEntry: false })?.isFile()) {
+  if (hasGitFile(cwd)) {
     const { root, linked } = gitDirectories(cwd);
     if (linked) {
       const shared = path.join(root, '.polyforge/local');
-      if (create) {
-        mkdirSync(shared, { recursive: true });
-        try { writeFileSync(path.join(shared, '.gitignore'), localIgnoreContent, { flag: 'wx' }); }
-        catch (error) { if (error.code !== 'EEXIST') throw error; }
-      }
-      primary = path.join(shared, 'worktrees', createHash('sha256').update(cwd).digest('hex'));
+      if (create) ensurePrivateStore(shared);
+      primary = path.join(shared, 'worktrees', worktreeKey(cwd));
     }
   }
   const roots = primary === local ? [local] : [primary, local];
   return {
     primary,
+    roots,
     locate(...parts) {
       const file = path.join(primary, ...parts);
       if (primary === local || statSync(file, { throwIfNoEntry: false })) return file;
