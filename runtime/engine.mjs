@@ -6,10 +6,7 @@ import {
   mkdirSync,
   renameSync,
   unlinkSync,
-  openSync,
-  closeSync,
   existsSync,
-  readdirSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -28,12 +25,13 @@ import { councilAuthors, councilPull, councilStarted, councilStartSubject, curre
   prJuries, prJuriesGraph, publishPortableCouncil } from './code-council.mjs';
 import { triageSummary, defectCaseReview } from '../shared/adlc/review-summaries.mjs';
 import { isRunId } from './run-id.mjs';
+import { readRunFile, withRunLocks } from './run-files.mjs';
 import { readProjectMemory } from './project-memory.mjs';
 import { statusDrift } from './status-drift.mjs';
 import { hasPaperclipAssignment } from './harness-context.mjs';
 import { confirmation, localOwner } from './harness-confirmation.mjs';
 import { readPendingConfirmation, recordConfirmation, readConfirmation } from '../install/harness-hook.mjs';
-import { projectPath, sameProjectPath } from './project-path.mjs';
+import { projectPath, runStorage, sameProjectPath } from './project-path.mjs';
 import { verifyFrozenRedTests } from './frozen-red-tests.mjs';
 import { verifyLocalContractRevision } from './local-contract-revision.mjs';
 import { hasScopedProductPin, verifyInitialImplementationBaseline, verifyScopedProductBaseline } from './initial-contract-baseline.mjs';
@@ -56,11 +54,20 @@ const localImplementationPurpose = {
   'plan-tickets': 'Plan independently verifiable vertical slices. Assign each ticket to a local developer, cite the contract pins, and record blocking dependencies, likely files and acceptance checks.',
   'build-tickets': 'Use an isolated worktree for each assigned ticket in dependency order. Commit a failing test before changes, implement and self-review. Record done, notDone, skipped, blocked and unverified tickets. For done tickets cite the worktree, red and green commits, self-review and actual developer execution reference. Pause affected tickets at spec blockers.',
 };
-const runs = (project) => path.join(root(project), '.polyforge', 'local', 'runs');
-const location = (project, runId) => {
+function location(project, runId, storage = runStorage(project)) {
   if (!isRunId(runId)) fail('Invalid run ID');
-  return path.join(runs(project), `${runId}.json`);
-};
+  return storage.locate('runs', runId + '.json');
+}
+function writeLocation(project, runId) {
+  if (!isRunId(runId)) fail('Invalid run ID');
+  const directory = path.join(runStorage(project, { create: true }).primary, 'runs');
+  mkdirSync(directory, { recursive: true });
+  return path.join(directory, runId + '.json');
+}
+function runIds(storage) {
+  return storage.entries('runs').filter(name => name.endsWith('.json'))
+    .map(name => name.slice(0, -5)).filter(isRunId);
+}
 const fileFor = (releaseRoot, stack) => {
   if (!isRunId(stack)) fail('Invalid stack');
   return path.join(releaseRoot || defaultRelease, 'dist', 'portable', stack, 'definition.json');
@@ -108,8 +115,7 @@ function graphFor(definition, id, version) {
 function save(project, state) {
   delete state.checksum;
   state.checksum = hash(JSON.stringify(state));
-  mkdirSync(runs(project), { recursive: true });
-  const dest = location(project, state.runId);
+  const dest = writeLocation(project, state.runId);
   const tmp = `${dest}.${randomUUID()}.tmp`;
   try {
     writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
@@ -119,33 +125,12 @@ function save(project, state) {
   }
 }
 function lock(project, id, fn) {
-  mkdirSync(runs(project), { recursive: true });
-  const name = `${location(project, id)}.lock`;
-  let fd;
-  try {
-    fd = openSync(name, 'wx', 0o600);
-  } catch (e) {
-    if (e.code === 'EEXIST')
-      fail(
-        `Run is locked: ${name}. Inspect and remove a stale lock only after confirming no process is using it.`,
-      );
-    throw e;
-  }
-  try {
-    return fn();
-  } finally {
-    closeSync(fd);
-    unlinkSync(name);
-  }
+  return withRunLocks(runStorage(project, { create: true }).roots, id, fn);
 }
-function checkpointState(project, runId) {
+function checkpointState(project, runId, storage = runStorage(project)) {
   const p = root(project);
-  const state = JSON.parse(readFileSync(location(p, runId), 'utf8'));
-  const { checksum, ...body } = state;
-  if (checksum !== hash(JSON.stringify(body)))
-    fail('Checkpoint checksum mismatch. Restore a verified backup.');
-  if (state.schemaVersion !== 1 || state.runId !== runId || !sameProjectPath(p, state.project))
-    fail('Invalid checkpoint or project binding');
+  const state = readRunFile(location(p, runId, storage), runId);
+  if (!sameProjectPath(p, state.project)) fail('Invalid checkpoint or project binding');
   return state;
 }
 export function readCheckpoint({ project, runId, releaseRoot } = {}) {
@@ -981,7 +966,6 @@ export function startCouncilForPull(opts, number) {
   const subject = currentJuriesPull(project, number);
   const { repository, pullNumber, headSha } = subject;
   const reviewId = 'juries-' + hash(JSON.stringify([repository.toLowerCase(), pullNumber, headSha]));
-  const directory = runs(project);
   const candidates = [];
   const authors = new Set();
   const binding = state => {
@@ -998,12 +982,10 @@ export function startCouncilForPull(opts, number) {
       if (prior.graphId !== prJuries || !sameCouncilPull(councilPull(prior), subject)) fail('Conflicting PR review checkpoint');
       return binding(prior);
     }
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
-      const id = entry.name.slice(0, -5);
-      if (!isRunId(id)) continue;
+    const storage = runStorage(project);
+    for (const id of runIds(storage)) {
       let state;
-      try { state = checkpointState(project, id); } catch { continue; }
+      try { state = checkpointState(project, id, storage); } catch { continue; }
       if (state.packId !== 'adlc' || state.graphId !== 'implementation' || !state.completed || !Array.isArray(state.active) ||
           !sameCouncilPull(councilPull(state), subject)) continue;
       try { for (const author of councilAuthors(state)) if (author) authors.add(author); } catch { continue; }
@@ -1448,23 +1430,18 @@ function approvalDefinition(state, releaseRoot) {
 }
 function findApprovalRun(project, reference) {
   if (reference.runId !== undefined) return checkpointState(project, reference.runId);
-  const directory = runs(project);
   const matches = [];
-  if (existsSync(directory)) {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
-      const runId = entry.name.slice(0, -5);
-      if (!isRunId(runId)) continue;
-      let checkpoint;
-      try {
-        checkpoint = JSON.parse(readFileSync(location(project, runId), 'utf8'));
-      } catch (error) {
-        if (error instanceof SyntaxError || error.code === 'ENOENT') continue;
-        throw error;
-      }
-      if (Array.isArray(checkpoint?.decisions) && checkpoint.decisions.some((record) => record?.id === reference.decisionId))
-        matches.push(runId);
+  const storage = runStorage(project);
+  for (const runId of runIds(storage)) {
+    let checkpoint;
+    try {
+      checkpoint = JSON.parse(readFileSync(location(project, runId, storage), 'utf8'));
+    } catch (error) {
+      if (error instanceof SyntaxError || error.code === 'ENOENT') continue;
+      throw error;
     }
+    if (Array.isArray(checkpoint?.decisions) && checkpoint.decisions.some((record) => record?.id === reference.decisionId))
+      matches.push(runId);
   }
   if (matches.length !== 1) fail('Specify a unique source run for the recorded approval');
   return checkpointState(project, matches[0]);

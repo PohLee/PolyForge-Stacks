@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { readConfirmation } from '../install/harness-hook.mjs';
 import path from 'node:path';
+import { runStorage } from './project-path.mjs';
 import { fileURLToPath } from 'node:url';
 
 export const localOwner = Object.freeze({ id: 'local-owner', kind: 'human', roles: Object.freeze(['human-owner']) });
@@ -18,8 +19,6 @@ export function confirmation(state, message, { recorded = false, replay = true }
   const bytes = JSON.stringify({ project: state.project, runId: state.runId, message });
   const digest = createHash('sha256').update(bytes).digest('hex');
   const code = digest.slice(0, 20);
-  const directory = path.join(state.project, '.polyforge/local/confirmations');
-  const file = path.join(directory, code);
   const verdict = () => readConfirmation(state, digest, { recorded });
   return {
     digest,
@@ -29,6 +28,8 @@ export function confirmation(state, message, { recorded = false, replay = true }
         throw new Error('Invalid harness reply context');
       if (verdict() === 'decline') throw new Error('The local owner declined this proposal.');
       const risk = state.riskBriefVersion === 1 && JSON.parse(message).supportingEvidence?.risk_brief;
+      const directory = path.join(runStorage(state.project, { create: true }).primary, 'confirmations');
+      const file = path.join(directory, code);
       mkdirSync(directory, { recursive: true });
       try {
         writeFileSync(file + '.pending', bytes, { flag: 'wx', mode: 0o600 });
