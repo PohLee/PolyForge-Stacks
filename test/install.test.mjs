@@ -506,10 +506,13 @@ test('adoption doctor checks the installed session hook without running client s
   fs.writeFileSync(file, JSON.stringify(settings));
   assert.equal(doctor(1).sessionStart.codex.registration, 'invalid');
   group.hooks = handlers;
-  handlers.push(null);
-  fs.writeFileSync(file, JSON.stringify(settings));
-  assert.equal(doctor(1).sessionStart.codex.registration, 'invalid');
-  handlers.pop();
+  for (const [handler, expected] of [[null, 'invalid'], [{ type: ' command ' }, 'invalid'],
+    [{ type: 'bogus' }, 'unsupported'], [{ type: 'command', command: 'other-hook' }, 'verified']]) {
+    handlers.push(handler);
+    fs.writeFileSync(file, JSON.stringify(settings));
+    assert.equal(doctor(expected === 'verified' ? 0 : 1).sessionStart.codex.registration, expected);
+    handlers.pop();
+  }
   settings.hooks.SessionStart[0].hooks[0].command = 'node -e "require(\'fs\').writeFileSync(\'unexpected\',\'\')"';
   fs.writeFileSync(file, JSON.stringify(settings));
   assert.equal(doctor(1).sessionStart.codex.registration, 'missing');

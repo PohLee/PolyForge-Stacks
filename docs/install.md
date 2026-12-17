@@ -40,6 +40,8 @@ Fresh project installs without a configured operator authority register native e
 
 ### Diagnose an agent that misses the project workflow
 
+The Codex registration check covers command handlers. It reports malformed handlers as `invalid` and other handler types as `unsupported`. Either result prevents a successful verification. Doctor leaves client settings unchanged.
+
 Run `doctor --adoption` from the checkout or pass `--project PATH` to the project's release CLI. This read-only check defaults to project scope. It reports the binding, release integrity, managed instructions, project skill and global default comparison. An unbound checkout or disabled hooks are reported without changing them. A different global default leaves the project pin in effect.
 
 For each enabled adapter, `registration` checks the session entry and `idleProbe` tests a synthetic idle session with the matching launcher. The probe ignores real Runs and never executes commands from client settings. A missing or modified installation component, broken registration or failed probe returns a nonzero exit status. If the managed launcher differs from the CLI, the probe reports an untested version. Repeat with the release named in the project index. Fix reported installation issues before reloading the client. A passing probe leaves `discovery` unverified because only the client can show whether it loaded the context. Check client trust settings and start a fresh session after an upgrade.
