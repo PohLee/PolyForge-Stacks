@@ -22,6 +22,16 @@ test('sibling bare repositories use distinct storage roots', t => {
   assert.notEqual(path.dirname(roots[0]), path.dirname(roots[1]));
 });
 
+test('Git removes a linked worktree with release paths beyond MAX_PATH', t => {
+  const { project, git } = worktree(t);
+  const nested = path.join(project, '.agents', 'polyforge', 'releases', 'a'.repeat(64),
+    'shared', 'b'.repeat(96), 'c'.repeat(96));
+  mkdirSync(nested, { recursive: true });
+  writeFileSync(path.join(nested, 'guide.md'), 'fixture');
+  git('worktree', 'remove', '--force', project);
+  assert.equal(existsSync(project), false);
+});
+
 function fixture(t) {
   const repo = worktree(t);
   const storage = (...args) => manageStorage(args, () => repo.main, () => {});
