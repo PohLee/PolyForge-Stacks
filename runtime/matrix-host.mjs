@@ -105,21 +105,54 @@ export function createMatrixHost({journal,factsService,impactService,planService
   function outcomeEvidence(a) {
     return verifiedCapture(a) || authenticCapture(a) && a.record.checkResults?.some(c=>c.result==='fail');
   }
-  function lateCapture(state,item) {
+  // A retained job may supply a pass only while its plan and rows still hash to the digests
+  // recorded when the job was created. Ordinary and late attempts share this one check.
+  // Historical or damaged records are never rewritten; they simply cannot supply a pass.
+  function retainedPlan(job) {
+    try {
+      const plan=job?.plan;
+      return !!job && typeof job==='object' && safeId(job.jobId) && !!plan && typeof plan==='object' && !Array.isArray(plan) && safeId(plan.matrixId) && plan.matrixId===job.matrixId &&
+        Array.isArray(plan.rows) && plan.rows.length>0 && Array.from(plan.rows).every(row=>!!row && safeId(row.rowId) && finitePositive(row.viewport?.w) && finitePositive(row.viewport?.h) && finitePositive(row.dpr)) &&
+        new Set(plan.rows.map(row=>row.rowId)).size===plan.rows.length &&
+        typeof job.planDigest==='string' && typeof job.matrixDigest==='string' && sha256(plan)===job.planDigest && sha256(plan.rows)===job.matrixDigest ? plan : null;
+    } catch {return null;}
+  }
+  // Scope the index to one journal read. Reuse each plan check across rows and attempts.
+  function evidenceSources(state) {
+    const jobs=new Map(), checked=new Map();
+    for(const job of state.jobs) jobs.set(job.jobId,jobs.has(job.jobId) ? null : job);
+    return id=>{
+      if(!checked.has(id)){
+        const job=jobs.get(id);
+        checked.set(id,retainedPlan(job) ? job : null);
+      }
+      return checked.get(id);
+    };
+  }
+  // Pass reuse needs the same approved scope in intact source and destination plans. A signed
+  // same-build, same-row failure blocks without it, so malformed plans cannot hide failures.
+  function passReusable(source,job,r,destinationVersion) {
+    try {
+      // Matching verified matrix digests also bind the destination row to the source.
+      return !!source && typeof source.buildDigest==='string' && !!source.buildDigest && source.buildDigest===job.buildDigest &&
+        !!source.subjectVersion && source.subjectVersion===job.subjectVersion && source.planDigest===job.planDigest && source.matrixDigest===job.matrixDigest &&
+        !!source.comparison && typeof source.comparison==='object' && sha256(source.comparison)===sha256(job.comparison) &&
+        typeof source.provider==='string' && !!source.provider && source.provider===job.provider && source.requestedProvider===job.requestedProvider && source.fallbackReason===job.fallbackReason &&
+        (source.jobId===job.jobId || destinationVersion!==null && r.providerVersion===destinationVersion) &&
+        r.matrixDigest===job.matrixDigest && r.subjectVersion===job.subjectVersion && r.actualProvider===job.provider;
+    } catch {return false;}
+  }
+  function lateCapture(state,item,sourceFor) {
     const payload=item?.payload, record=payload?.record;
     if(!record)return payload;
     let version=null;
     try {
       const identities=[item.jobId,item.lease,item.attemptId,item.matrixId].every(safeId);
-      const jobs=state.jobs.filter(j=>j.jobId===item.jobId), job=jobs.length===1 ? jobs[0] : null;
+      const job=sourceFor(item.jobId);
       const matches=state.attempts.filter(a=>a.attemptId===item.attemptId);
       const original=matches.length===1 && matches[0].jobId===item.jobId && matches[0].lease===item.lease ? matches[0] : null;
-      const plan=job?.plan;
-      const intact=!!plan && typeof plan==='object' && !Array.isArray(plan) && safeId(plan.matrixId) && plan.matrixId===job.matrixId &&
-        Array.isArray(plan.rows) && plan.rows.length>0 && Array.from(plan.rows).every(row=>!!row && safeId(row.rowId) && finitePositive(row.viewport?.w) && finitePositive(row.viewport?.h) && finitePositive(row.dpr)) &&
-        new Set(plan.rows.map(row=>row.rowId)).size===plan.rows.length && sha256(plan)===job.planDigest && sha256(plan.rows)===job.matrixDigest;
-      const rows=intact ? plan.rows.filter(row=>row.rowId===record.rowId) : [], row=rows.length===1 ? rows[0] : null;
-      const bound=identities && original?.started===true && intact && !!row &&
+      const row=job?.plan.rows.find(row=>row.rowId===record.rowId);
+      const bound=identities && original?.started===true && !!row &&
         record.attemptId===item.attemptId && original.rowId===record.rowId && original.buildDigest===record.buildDigest && record.buildDigest===job.buildDigest &&
         original.matrixId===item.matrixId && item.matrixId===job.matrixId && record.matrixDigest===job.matrixDigest && record.subjectVersion===job.subjectVersion &&
         Number.isSafeInteger(original.sequence) && original.sequence>0 && original.sequence===record.sequence &&
@@ -142,42 +175,50 @@ export function createMatrixHost({journal,factsService,impactService,planService
   function held(s,jobId=null,attemptId=null) {
     return s.jobs.some(j=>j.lease && j.jobId!==jobId) || s.attempts.some(a=>a.attemptId!==attemptId && (a.state==='unsettled' || a.started && a.state==='unknown' || ['reserving','capturing','settling'].includes(a.state))) || s.late.some(x=>x.reasonCode==='late_reservation' && x.releaseVerified!==true);
   }
-  function rowOutcomes(state,job) {
-    return job.plan.rows.map(row=>{
+  function rowOutcomes(state,job,sourceFor,late,rowIds) {
+    const destinationIntact=sourceFor(job.jobId)===job && rowIds.size===job.plan.rows.length;
+    return Array.from(rowIds,rowId=>{
       // A new plan ID cannot erase a product failure on the same immutable
       // build and stable row. A newly approved build is checked independently;
       // the old build's attempts remain in the journal for audit.
       // The destination must have one known execution version for this row.
       // Older journals can supply it from the host-recorded capture record.
-      const executions=attemptsFor(state,job.jobId).filter(a=>a.rowId===row.rowId && a.started);
+      const executions=attemptsFor(state,job.jobId).filter(a=>a.rowId===rowId && a.started);
       const versions=executions.map(a=>{
         const version=Object.hasOwn(a,'executingProviderVersion') ? a.executingProviderVersion : a.record?.providerVersion;
         return a.record?.providerVersion===version && a.record?.observedProviderVersion===version ? version : null;
       });
       const destinationVersion=versions.length && versions.every(v=>typeof v==='string' && v.trim() && v===versions[0]) ? versions[0] : null;
       const eligible=(a,sourceJobId)=>{
-        const r=a?.record, source=state.jobs.find(j=>j.jobId===sourceJobId);
-        if (!outcomeEvidence(a) || r?.buildDigest!==job.buildDigest || r.rowId!==row.rowId) return false;
+        const r=a?.record;
+        if (!outcomeEvidence(a) || r?.buildDigest!==job.buildDigest || r.rowId!==rowId) return false;
         if (r.checkResults?.some(c=>c.result==='fail')) return true;
-        return !!source && source.planDigest===job.planDigest && source.matrixDigest===job.matrixDigest && source.subjectVersion===job.subjectVersion && sha256(source.comparison)===sha256(job.comparison) && source.provider===job.provider && source.requestedProvider===job.requestedProvider && source.fallbackReason===job.fallbackReason && (source.jobId===job.jobId || destinationVersion!==null && r.providerVersion===destinationVersion) && r.matrixDigest===job.matrixDigest && r.subjectVersion===job.subjectVersion && r.actualProvider===job.provider;
+        return destinationIntact && passReusable(sourceFor(sourceJobId),job,r,destinationVersion);
       };
       const all=state.attempts.filter(a=>eligible(a,a.jobId)).map(a=>({...a.record,correlated:a.correlated}));
-      for (const item of state.late) {const a=lateCapture(state,item);if(eligible(a,item.jobId))all.push({...a.record,correlated:a.correlated});}
+      for (const {item,a} of late) if(eligible(a,item.jobId))all.push({...a.record,correlated:a.correlated});
       const selected=selectAttempt(all,[]);
-      return {rowId:row.rowId,selectedAttemptId:selected?.attemptId ?? null,result:!selected?'unverified':selected.checkResults.some(r=>r.result==='fail')?'fail':selected.correlated && selected.checkResults.every(r=>r.result==='pass')?'pass':'unverified'};
+      return {rowId,selectedAttemptId:selected?.attemptId ?? null,result:!selected?'unverified':selected.checkResults.some(r=>r.result==='fail')?'fail':selected.correlated && selected.checkResults.every(r=>r.result==='pass')?'pass':'unverified'};
     });
   }
   function publicStatus(state,job) {
     const history=attemptsFor(state,job.jobId).map(a=>({attemptId:a.attemptId,rowId:a.rowId,state:a.state,started:a.started===true,correlated:a.correlated===true,checkResults:a.record?.checkResults ?? null,reasonCode:a.reasonCode ?? null}));
+    const sourceFor=evidenceSources(state);
+    const planRows=Array.isArray(job.plan?.rows) ? job.plan.rows : [];
+    const rowIds=new Set(planRows.map(row=>row?.rowId).filter(safeId));
+    // Keep failures visible even if a retained plan lost a row and was rehashed.
+    // Extra historical rows invalidate the destination for passing evidence.
+    for(const attempt of history) if(safeId(attempt.rowId)) rowIds.add(attempt.rowId);
     // Unsigned measurements cannot establish a product verdict. Keep their
     // diagnostic failures visible even when a later job verifies the same row.
-    const diagnostics=state.attempts.filter(a=>a.buildDigest===job.buildDigest && job.plan.rows.some(row=>row.rowId===a.rowId) && !verifiedCapture(a) && a.record?.checkResults?.some(check=>check.result==='fail')).map(a=>({attemptId:a.attemptId,jobId:a.jobId,rowId:a.rowId,status:'unverified',reasonCode:a.captureReason ?? a.reasonCode ?? 'capture_unverified',checkResults:a.record.checkResults}));
-    for (const item of state.late) {
-      const a=lateCapture(state,item), r=a?.record;
-      if (r?.buildDigest===job.buildDigest && job.plan.rows.some(row=>row.rowId===r.rowId) && !outcomeEvidence(a) && r.checkResults?.some(check=>check.result==='fail')) diagnostics.push({attemptId:item.attemptId,jobId:item.jobId,rowId:r.rowId,status:'unverified',reasonCode:item.reasonCode ?? 'capture_unverified',checkResults:r.checkResults});
+    const diagnostics=state.attempts.filter(a=>a.buildDigest===job.buildDigest && rowIds.has(a.rowId) && !verifiedCapture(a) && a.record?.checkResults?.some(check=>check.result==='fail')).map(a=>({attemptId:a.attemptId,jobId:a.jobId,rowId:a.rowId,status:'unverified',reasonCode:a.captureReason ?? a.reasonCode ?? 'capture_unverified',checkResults:a.record.checkResults}));
+    const late=state.late.map(item=>({item,a:lateCapture(state,item,sourceFor)}));
+    for (const {item,a} of late) {
+      const r=a?.record;
+      if (r?.buildDigest===job.buildDigest && rowIds.has(r.rowId) && !outcomeEvidence(a) && r.checkResults?.some(check=>check.result==='fail')) diagnostics.push({attemptId:item.attemptId,jobId:item.jobId,rowId:r.rowId,status:'unverified',reasonCode:item.reasonCode ?? 'capture_unverified',checkResults:r.checkResults});
     }
-    const rows=rowOutcomes(state,job), unknown=state.attempts.some(a=>a.buildDigest===job.buildDigest && job.plan.rows.some(row=>row.rowId===a.rowId) && a.started && ['unknown','unsettled','capturing','settling'].includes(a.state));
-    return {status:job.state,jobId:job.jobId,operationId:job.operationId,provider:job.provider,requestedProvider:job.requestedProvider ?? job.provider,fallbackReason:job.fallbackReason ?? null,buildDigest:job.buildDigest,...(job.reasonCode?{reasonCode:job.reasonCode}:{}),rows,attempts:history,diagnostics,verdict:rows.some(r=>r.result==='fail')?'fail':job.state==='completed' && !unknown && rows.every(r=>r.result==='pass')?'captured':'unverified',certification:'incomplete'};
+    const rows=rowOutcomes(state,job,sourceFor,late,rowIds), unknown=state.attempts.some(a=>a.buildDigest===job.buildDigest && rowIds.has(a.rowId) && a.started && ['unknown','unsettled','capturing','settling'].includes(a.state));
+    return {status:job.state,jobId:job.jobId,operationId:job.operationId,provider:job.provider,requestedProvider:job.requestedProvider ?? job.provider,fallbackReason:job.fallbackReason ?? null,buildDigest:job.buildDigest,...(job.reasonCode?{reasonCode:job.reasonCode}:{}),rows,attempts:history,diagnostics,verdict:rows.some(r=>r.result==='fail')?'fail':job.state==='completed' && rows.length>0 && !unknown && rows.every(r=>r.result==='pass')?'captured':'unverified',certification:'incomplete'};
   }
   function status({operationId}) {
     if (!safeId(operationId)) fail('invalid_operation');

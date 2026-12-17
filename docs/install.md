@@ -40,6 +40,10 @@ Fresh project installs without a configured operator authority register native e
 
 ### Diagnose an agent that misses the project workflow
 
+PolyForge manages unconditional command handlers that invoke its launcher. A hook with a matcher such as `resume` belongs to you, even if it uses the same command. Updates, `--no-hooks` and rollback preserve it.
+
+Check `adoption.hookWarnings` in the output of `doctor --adoption`. A `duplicate-execution-risk` means your matcher and a managed hook can both run for the same event. A `stale-registration` means the client still references the launcher after management for that client was disabled. Check the reported launcher status and remove any unwanted entry in the client settings. Warnings alone leave the exit status unchanged.
+
 The Codex registration check covers command handlers. It reports malformed handlers as `invalid` and other handler types as `unsupported`. Either result prevents a successful verification. Doctor leaves client settings unchanged.
 
 Run `doctor --adoption` from the checkout or pass `--project PATH` to the project's release CLI. This read-only check defaults to project scope. It reports the binding, release integrity, managed instructions, project skill and global default comparison. An unbound checkout or disabled hooks are reported without changing them. A different global default leaves the project pin in effect.

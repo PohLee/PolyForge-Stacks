@@ -7,6 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { hookCommand, hookConfigWrites, inspectHookRegistration, sessionRegistration } from '../install/hook-registration.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hash = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const freshTemp = (prefix) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -563,6 +564,161 @@ test('project hooks preserve other client settings and unregister across rollbac
   assert.equal(fs.existsSync(path.join(project, '.agents/polyforge/harness-hook.mjs')), false);
   assert.equal(adoption(), 'disabled');
 });
+test('native hook ownership rules keep matcher-scoped and unrelated handlers', t => {
+  const project = freshTemp('polyforge-hook-ownership-');
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const none = () => {};
+  const read = (relative) => JSON.parse(fs.readFileSync(path.join(project, relative), 'utf8'));
+  const write = (relative, value) => {
+    fs.mkdirSync(path.dirname(path.join(project, relative)), { recursive: true });
+    fs.writeFileSync(path.join(project, relative), JSON.stringify(value));
+  };
+  const apply = (previous, selected, confirmations) => {
+    for (const { p, data } of hookConfigWrites(project, previous, selected, none, confirmations)) {
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, data);
+    }
+  };
+  for (const [harness, relative, event, prompt] of [
+    ['claude', '.claude/settings.json', 'SessionStart', 'UserPromptSubmit'],
+    ['codex', '.codex/hooks.json', 'SessionStart', 'UserPromptSubmit'],
+    ['gemini', '.gemini/settings.json', 'SessionStart', 'BeforeAgent'],
+  ]) {
+    const launcher = { type: 'command', command: hookCommand(harness), timeout: 7 };
+    const scoped = { matcher: 'resume', hooks: [launcher] };
+    const starSuffix = { matcher: '*', hooks: [{ ...launcher }] };
+    const other = { hooks: [{ type: 'command', command: 'other-hook' }] };
+    const settings = { hooks: { [event]: [scoped, other, starSuffix], [prompt]: [scoped] } };
+    write(relative, settings);
+    assert.deepEqual(inspectHookRegistration(project, harness, none),
+      { registration: 'missing', managed: [],
+        scoped: [{ event, unconditional: false, matcher: 'resume' }, { event, unconditional: false, matcher: '*' },
+          { event: prompt, unconditional: false, matcher: 'resume' }] });
+    apply([], [harness]);
+    assert.equal(sessionRegistration(project, harness, none), 'verified');
+    const installed = read(relative);
+    assert.deepEqual(installed.hooks[event].slice(0, 3), settings.hooks[event]);
+    assert.equal(installed.hooks[event].length, 4);
+    assert.deepEqual(installed.hooks[prompt][0], scoped);
+    const report = inspectHookRegistration(project, harness, none);
+    assert.deepEqual(report.managed.map(use => use.event), [event, prompt]);
+    assert.equal(report.scoped.length, 3);
+    apply([harness], [harness]);
+    assert.deepEqual(read(relative), installed);
+    // A prior duplicate unconditional registration is repaired to exactly one.
+    installed.hooks[event].push({ hooks: [{ ...launcher }] });
+    write(relative, installed);
+    assert.equal(sessionRegistration(project, harness, none), 'duplicate');
+    apply([harness], [harness]);
+    assert.equal(sessionRegistration(project, harness, none), 'verified');
+    apply([harness], []);
+    assert.deepEqual(read(relative), settings);
+  }
+  // Non-command and other-command handlers survive even in a group that also holds the launcher.
+  const mixed = [{ type: 'prompt', prompt: 'x' }, { type: 'command', command: 'other-hook' }];
+  write('.claude/settings.json', { hooks: { SessionStart: [{ hooks: [...mixed,
+    { type: 'command', command: hookCommand('claude') }] }] } });
+  apply(['claude'], []);
+  assert.deepEqual(read('.claude/settings.json'), { hooks: { SessionStart: [{ hooks: mixed }] } });
+  // Copilot entries are flat; only an unconditional launcher command handler is managed.
+  write('.github/hooks/polyforge.json', { version: 1, hooks: { sessionStart: [
+    { type: 'command', command: 'other-hook' }, { type: 'prompt', command: hookCommand('copilot') },
+    { type: 'command', command: hookCommand('copilot'), matcher: 'resume' }] } });
+  apply([], ['copilot']);
+  assert.equal(sessionRegistration(project, 'copilot', none), 'verified');
+  assert.equal(read('.github/hooks/polyforge.json').hooks.sessionStart.length, 4);
+  apply(['copilot'], []);
+  assert.equal(read('.github/hooks/polyforge.json').hooks.sessionStart.length, 3);
+});
+
+test('a same-command resume matcher survives update, adoption doctor and rollback', t => {
+  const pkg = fixture(), project = freshTemp('polyforge-hook-matcher-');
+  t.after(() => { fs.rmSync(project, { recursive: true, force: true }); fs.rmSync(pkg, { recursive: true, force: true }); });
+  const files = { claude: '.claude/settings.json', codex: '.codex/hooks.json' };
+  const existing = {};
+  for (const [harness, relative] of Object.entries(files)) {
+    existing[harness] = { hooks: { SessionStart: [
+      { matcher: 'resume', hooks: [{ type: 'command', command: hookCommand(harness), timeout: 5 }] }] } };
+    fs.mkdirSync(path.dirname(path.join(project, relative)), { recursive: true });
+    fs.writeFileSync(path.join(project, relative), JSON.stringify(existing[harness]));
+  }
+  const settings = (harness) => JSON.parse(fs.readFileSync(path.join(project, files[harness])));
+  const invoke = (...args) => {
+    const result = run(pkg, project, ...args, '--scope', 'project');
+    assert.equal(result.status, 0, result.stderr);
+  };
+  const doctor = () => {
+    const result = run(pkg, project, 'doctor', '--adoption', '--scope', 'project');
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout).adoption;
+  };
+  const warnings = (report, code) => (report.hookWarnings ?? []).filter(item => item.code === code)
+    .map(item => item.harness).sort();
+  invoke('init', '--stacks', 'adlc', '--harnesses', 'codex,claude', '--no-hooks');
+  for (const harness of Object.keys(files)) assert.deepEqual(settings(harness), existing[harness]);
+  const disabled = doctor();
+  assert.equal(disabled.sessionStart, 'disabled');
+  assert.deepEqual(warnings(disabled, 'stale-registration'), ['claude', 'codex']);
+  assert.equal(disabled.hookWarnings[0].launcher, 'missing');
+  assert.match(disabled.hookWarnings[0].detail, /launcher is missing/);
+  assert.equal(fs.existsSync(path.join(project, '.agents/polyforge/harness-hook.mjs')), false);
+
+  invoke('update', '--hooks');
+  const enabled = doctor();
+  for (const harness of Object.keys(files)) {
+    assert.deepEqual(enabled.sessionStart[harness], { registration: 'verified', idleProbe: 'passed' });
+    const groups = settings(harness).hooks.SessionStart;
+    assert.deepEqual(groups[0], existing[harness].hooks.SessionStart[0]);
+    assert.equal(groups.length, 2);
+  }
+  assert.deepEqual(warnings(enabled, 'duplicate-execution-risk'), ['claude', 'codex']);
+  assert.deepEqual(warnings(enabled, 'stale-registration'), []);
+  const afterEnable = [settings('claude'), settings('codex')];
+  // A scoped prompt hook and an unconditional session hook run on different events.
+  const separate = settings('claude');
+  separate.hooks.UserPromptSubmit = [separate.hooks.SessionStart.shift()];
+  fs.writeFileSync(path.join(project, files.claude), JSON.stringify(separate));
+  assert.deepEqual(warnings(doctor(), 'duplicate-execution-risk'), ['codex']);
+  fs.writeFileSync(path.join(project, files.claude), JSON.stringify(afterEnable[0]));
+  invoke('update', '--hooks');
+  assert.deepEqual([settings('claude'), settings('codex')], afterEnable);
+
+  invoke('update', '--no-hooks');
+  for (const harness of Object.keys(files)) assert.deepEqual(settings(harness), existing[harness]);
+  assert.deepEqual(warnings(doctor(), 'stale-registration'), ['claude', 'codex']);
+
+  invoke('update', '--hooks');
+  assert.deepEqual([settings('claude'), settings('codex')], afterEnable);
+  invoke('update', '--rollback');
+  for (const harness of Object.keys(files)) assert.deepEqual(settings(harness), existing[harness]);
+  const rolledBack = doctor();
+  assert.equal(rolledBack.sessionStart, 'disabled');
+  assert.deepEqual(warnings(rolledBack, 'stale-registration'), ['claude', 'codex']);
+  assert.equal(fs.existsSync(path.join(project, '.agents/polyforge/harness-hook.mjs')), false);
+});
+
+test('adoption doctor reports a changed launcher behind a stale registration without running it', t => {
+  const pkg = fixture(), project = freshTemp('polyforge-hook-stale-');
+  t.after(() => { fs.rmSync(project, { recursive: true, force: true }); fs.rmSync(pkg, { recursive: true, force: true }); });
+  const init = run(pkg, project, 'init', '--scope', 'project', '--stacks', 'adlc', '--harnesses', 'codex', '--no-hooks');
+  assert.equal(init.status, 0, init.stderr);
+  const marker = path.join(project, 'executed');
+  fs.mkdirSync(path.join(project, '.agents/polyforge'), { recursive: true });
+  fs.writeFileSync(path.join(project, '.agents/polyforge/harness-hook.mjs'),
+    `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(marker)}, '');\n`);
+  fs.mkdirSync(path.join(project, '.codex'));
+  fs.writeFileSync(path.join(project, '.codex/hooks.json'), JSON.stringify({ hooks: { SessionStart: [
+    { matcher: 'resume', hooks: [{ type: 'command', command: hookCommand('codex') }] }] } }));
+  const result = run(pkg, project, 'doctor', '--adoption', '--scope', 'project');
+  assert.equal(result.status, 0, result.stderr);
+  const { adoption } = JSON.parse(result.stdout);
+  assert.equal(adoption.sessionStart, 'disabled');
+  assert.equal(adoption.hookWarnings.length, 1);
+  assert.deepEqual([adoption.hookWarnings[0].harness, adoption.hookWarnings[0].code, adoption.hookWarnings[0].launcher],
+    ['codex', 'stale-registration', 'unmanaged']);
+  assert.equal(fs.existsSync(marker), false);
+});
+
 test('project install preserves existing content, checks integrity and routes runtime', () => {
   const pkg = fixture(),
     project = freshTemp('polyforge project ');

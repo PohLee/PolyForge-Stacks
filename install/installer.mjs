@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { isRunId } from '../runtime/run-id.mjs';
 import { hasPaperclipAssignment } from '../runtime/harness-context.mjs';
 import { localIgnoreContent, projectPath, runStorage, sameProjectPath } from '../runtime/project-path.mjs';
-import { hookConfigPaths, hookConfigWrites, hookLauncher, openCodePlugin, openCodeSource, sessionRegistration } from './hook-registration.mjs';
+import { hookConfigPaths, hookConfigWrites, hookHarnesses, hookLauncher, inspectHookRegistration, openCodePlugin, openCodeSource } from './hook-registration.mjs';
 import { currentConfirmations, readPendingConfirmation, recordConfirmation, deliveryRule, directWork } from './harness-hook.mjs';
 import { checkedMode, initialRouting, routingFile, savedMode } from './project-routing.mjs';
 
@@ -509,14 +509,41 @@ function adoptionReport(project, state, base) {
   const skill = check(() => managed('.agents/skills/polyforge/SKILL.md'));
   const hooks = state.nativeHooks ?? [];
   const sessionStart = {};
+  const hookWarnings = [];
   let healthy = [release, instructions, skill].every(value => value === 'verified');
+  const launcher = check(() => {
+    const status = managed(hookLauncher);
+    return status === 'changed' && state.managed?.[hookLauncher] === undefined ? 'unmanaged' : status;
+  });
+  const inspect = (harness) => {
+    try { return inspectHookRegistration(project, harness, assertFile); } catch { return null; }
+  };
   for (const harness of hooks) {
-    const registration = check(() => harness === 'opencode' ? managed(openCodePlugin)
-      : sessionRegistration(project, harness, assertFile));
-    const idleProbe = check(() => managed(hookLauncher) === 'verified'
+    const inspection = harness === 'opencode' ? null : inspect(harness);
+    const registration = harness === 'opencode' ? check(() => managed(openCodePlugin))
+      : inspection?.registration ?? 'invalid';
+    const idleProbe = check(() => launcher === 'verified'
       ? probeIdleHook(project, harness, state.release) : 'missing or changed launcher');
     sessionStart[harness] = { registration, idleProbe };
     if (registration !== 'verified' || !['passed', untestedLauncher].includes(idleProbe)) healthy = false;
+    const managedEvents = new Set(inspection?.managed.map(use => use.event));
+    const overlap = inspection?.scoped.filter(use => managedEvents.has(use.event)) ?? [];
+    if (overlap.length)
+      hookWarnings.push({ harness, code: 'duplicate-execution-risk',
+        events: [...new Set(overlap.map(use => use.event))],
+        detail: 'The managed hook and a user matcher can run the same launcher twice for one event. Review the matcher in your client settings.' });
+  }
+  // Registrations for harnesses that are not selected (hooks disabled, rolled back, or never
+  // chosen for this harness) outlive the launcher that the installer removes with them.
+  for (const harness of hookHarnesses) {
+    if (hooks.includes(harness)) continue;
+    const uses = inspect(harness);
+    if (!uses?.managed.length && !uses?.scoped.length) continue;
+    hookWarnings.push({ harness, code: 'stale-registration', launcher,
+      events: [...new Set([...uses.managed, ...uses.scoped].map(use => use.event))],
+      detail: launcher === 'missing'
+        ? 'A registration still runs the PolyForge launcher but this installation does not manage native hooks for this harness and the launcher is missing, so the hook exits silently without injecting context.'
+        : `A registration still runs the PolyForge launcher but this installation does not manage native hooks for this harness (launcher: ${launcher}).` });
   }
   const globalLock = path.join(os.homedir(), '.polyforge/global.lock.json');
   const globalDefault = check(() => {
@@ -526,7 +553,7 @@ function adoptionReport(project, state, base) {
   });
   if (!healthy) process.exitCode = 1;
   return { binding: state.scope, release, instructions, skill, globalDefault,
-    sessionStart: hooks.length ? sessionStart : 'disabled' };
+    sessionStart: hooks.length ? sessionStart : 'disabled', ...(hookWarnings.length && { hookWarnings }) };
 }
 
 function usage() {
