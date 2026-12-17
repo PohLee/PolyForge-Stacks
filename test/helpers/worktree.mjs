@@ -10,7 +10,7 @@ export function worktree(t) {
   const main = join(dir, 'main');
   const project = join(dir, 'linked');
   mkdirSync(main);
-  const git = (...args) => execFileSync('git', args, { cwd: main, stdio: 'pipe' });
+  const git = (...args) => execFileSync('git', ['-c', 'core.longpaths=true', ...args], { cwd: main, stdio: 'pipe' });
   git('init', '-q');
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-m', 'Initial');
   const add = (target = project) => git('worktree', 'add', '--detach', target, 'HEAD');

@@ -46,7 +46,8 @@ export function normalTicketIds(plan) {
       throw Error('Each planned ticket needs a unique ID and a risk classification');
     ids.add(ticket.id);
   }
-  return plan.tickets.filter(t => (t.riskLevel ?? t.risk) === 'normal').map(t => t.id);
+  // Scheduler plans name the middle tier "medium". Older risk lists use "normal".
+  return plan.tickets.filter(t => ['normal', 'medium'].includes(t.riskLevel ?? t.risk)).map(t => t.id);
 }
 
 export function checkBatch(brief, expected, locale) {

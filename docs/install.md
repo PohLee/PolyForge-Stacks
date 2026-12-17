@@ -31,11 +31,20 @@ node /path/to/release/bin/polyforge.mjs update --scope project --dry-run
 node /path/to/release/bin/polyforge.mjs update --scope project
 node /path/to/release/bin/polyforge.mjs update --scope project --rollback
 node /path/to/release/bin/polyforge.mjs doctor --scope project
+node /path/to/release/bin/polyforge.mjs doctor --adoption
 ```
 
 Use `--scope global` to update the global default. The installed release also contains `bin/polyforge.mjs`, so these commands can run offline with a verified local package. Updates use the package that runs the command, not an online version lookup. `--check` and `--dry-run` inspect that package and make no changes; they do not claim that it is the latest published version. `--to` accepts the available bundle ID. A single-stack update is refused when the bundle changes because this release format versions the selected combination together. Re-run `init` with explicit selections to change stacks or harnesses.
 
 Fresh project installs without a configured operator authority register native events for the selected harnesses, or for Codex by default. Use `--hooks` to enable them explicitly and reload the client. Updates retain the hook selection. Use `--no-hooks` to remove the PolyForge entries while preserving other client hooks. See [Harness lifecycle hooks](running.md#harness-lifecycle-hooks) for event behavior and run selection.
+
+### Diagnose an agent that misses the project workflow
+
+The Codex registration check covers command handlers. It reports malformed handlers as `invalid` and other handler types as `unsupported`. Either result prevents a successful verification. Doctor leaves client settings unchanged.
+
+Run `doctor --adoption` from the checkout or pass `--project PATH` to the project's release CLI. This read-only check defaults to project scope. It reports the binding, release integrity, managed instructions, project skill and global default comparison. An unbound checkout or disabled hooks are reported without changing them. A different global default leaves the project pin in effect.
+
+For each enabled adapter, `registration` checks the session entry and `idleProbe` tests a synthetic idle session with the matching launcher. The probe ignores real Runs and never executes commands from client settings. A missing or modified installation component, broken registration or failed probe returns a nonzero exit status. If the managed launcher differs from the CLI, the probe reports an untested version. Repeat with the release named in the project index. Fix reported installation issues before reloading the client. A passing probe leaves `discovery` unverified because only the client can show whether it loaded the context. Check client trust settings and start a fresh session after an upgrade.
 
 The installer checks package file hashes and stores a content-derived release ID. It retains prior releases and refuses to overwrite modified managed files or foreign harness entries. The checksum manifest establishes consistency with the supplied package; it is not a signature or independent proof of publisher identity. Knowledge, overrides, existing `AGENTS.md` text, active runs and Paperclip state are preserved. New project directories are created only when absent. The formal contracts directory is not populated with example contracts.
 

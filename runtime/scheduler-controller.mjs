@@ -41,7 +41,7 @@ function context(opts, action, ledger, owner, cp, payload) {
     requestId: null, entryId: null, epoch: owner.epoch, revision: ledger.revision, planDigest: cp.planDigest,
     candidateDigest: null, actor: caller.actor, executionId: caller.executionId, session: caller.session,
     model: null, vendor: null, nonce: operation?.nonce };
-  const result = verifySchedulingOperation({ operation, signature: opts.signature, payload, profile: opts.profile,
+  const result = verifySchedulingOperation({ authorityFile: opts.authorityFile, operation, signature: opts.signature, payload, profile: opts.profile,
     context: { binding, usedNonces: ledger.operations.map(row => row.nonce), now: new Date().toISOString() } });
   if (!result.ok) fail(result.reason);
   return result;
@@ -57,7 +57,7 @@ function transaction(opts, action) {
     const owner = assertWriter(ownerLedger.owner, opts.expected, opts.instanceId);
     const writer = foldDelivery(ownerLedger.events, ownerLedger.binding, opts.continuityPolicy).delivery.writer;
     if (writer && (writer.instanceId !== owner.writerInstanceId || writer.epoch !== owner.epoch || writer.mode !== owner.state)) fail('owner_projection_mismatch');
-    const snapshot = readSchedulingLedger({ project, custody: opts.custody, required: true }), ledger = snapshot.document;
+    const snapshot = readSchedulingLedger({ authorityFile: opts.authorityFile, project, custody: opts.custody, required: true }), ledger = snapshot.document;
     const cp = checkpoint({ project, runId: opts.runId, releaseRoot: opts.releaseRoot });
     const opDigest = sha256(schedulingOperationSigningMessage(opts.operation));
     const previous = ledger.operations.find(row => row.nonce === opts.operation.nonce);
@@ -93,7 +93,7 @@ function transaction(opts, action) {
     let decision = null, verifiedFacts;
     if (action === 'enable') {
       if (ledger.enabled?.[opts.deliveryKey]) fail('already_enabled');
-      verifiedFacts = verifiedSchedulingFacts({ project, deliveryKey: opts.deliveryKey, checkpointDigest: cp.checkpointDigest, plan: cp.plan, planRevision: cp.plan.version, pin: cp.pin, proposalPack: cp.definition, projectConfig: cp.settings.projectConfig, deliveryLimits: cp.settings.deliveryLimits, requests: [], entries: snapshot.entries, receipt: opts.factsReceipt, now: new Date().toISOString() });
+      verifiedFacts = verifiedSchedulingFacts({ authorityFile: opts.authorityFile, project, deliveryKey: opts.deliveryKey, checkpointDigest: cp.checkpointDigest, plan: cp.plan, planRevision: cp.plan.version, pin: cp.pin, proposalPack: cp.definition, projectConfig: cp.settings.projectConfig, deliveryLimits: cp.settings.deliveryLimits, requests: [], entries: snapshot.entries, receipt: opts.factsReceipt, now: new Date().toISOString() });
     } else {
       const enabled = ledger.enabled?.[opts.deliveryKey];
       if (!enabled || enabled.approvalPin !== cp.approvalPin || enabled.epoch !== owner.epoch) fail('scheduler_enable_stale');
@@ -103,7 +103,7 @@ function transaction(opts, action) {
       if (snapshot.entries.some(entry => !knownStates.includes(entry.state))) fail('occupancy_unverifiable');
       // Exit is evidence for a later release, not itself a capacity release.
       const occupancy = snapshot.entries.map(entry => entry.state === 'exited' ? { ...entry, state: 'unknown' } : entry);
-      const facts = verifiedSchedulingFacts({ project, deliveryKey: opts.deliveryKey, checkpointDigest: cp.checkpointDigest, plan: cp.plan, planRevision: cp.plan.version, pin: cp.pin, proposalPack: cp.definition, projectConfig: cp.settings.projectConfig, deliveryLimits: cp.settings.deliveryLimits, requests, entries: occupancy, receipt: opts.factsReceipt, now });
+      const facts = verifiedSchedulingFacts({ authorityFile: opts.authorityFile, project, deliveryKey: opts.deliveryKey, checkpointDigest: cp.checkpointDigest, plan: cp.plan, planRevision: cp.plan.version, pin: cp.pin, proposalPack: cp.definition, projectConfig: cp.settings.projectConfig, deliveryLimits: cp.settings.deliveryLimits, requests, entries: occupancy, receipt: opts.factsReceipt, now });
       if (facts.leadExecutionId !== enabled.leadExecutionId || facts.leadActorId !== enabled.leadActorId) fail('lead_identity_changed');
       verifiedFacts = facts;
       const pools = cp.settings.pools.map(pool => {
@@ -148,7 +148,7 @@ function lifecycle(opts, action) {
     const owner = assertWriter(ownerLedger.owner, opts.expected, opts.instanceId);
     const writer = foldDelivery(ownerLedger.events, ownerLedger.binding, opts.continuityPolicy).delivery.writer;
     if (writer && (writer.instanceId !== owner.writerInstanceId || writer.epoch !== owner.epoch || writer.mode !== owner.state)) fail('owner_projection_mismatch');
-    const snapshot = readSchedulingLedger({ project, custody: opts.custody, required: true }), ledger = snapshot.document;
+    const snapshot = readSchedulingLedger({ authorityFile: opts.authorityFile, project, custody: opts.custody, required: true }), ledger = snapshot.document;
     const entry = ledger.entries.find(e => e.entryId === opts.entryId && e.deliveryKey === opts.deliveryKey && e.runId === opts.runId);
     const enabled = ledger.enabled?.[opts.deliveryKey];
     if (!entry || !enabled || enabled.epoch !== owner.epoch || entry.planDigest !== enabled.planDigest) fail('entry_unavailable');
@@ -164,7 +164,7 @@ function lifecycle(opts, action) {
       epoch:owner.epoch, revision:ledger.revision, planDigest:entry.planDigest, candidateDigest:entry.candidateDigest ?? null,
       actor:caller.actor, executionId:caller.executionId, session:caller.session, model:caller.model, vendor:caller.vendor, nonce:opts.operation.nonce };
     const hostContext = { binding, usedNonces:ledger.operations.map(row => row.nonce), now, entry, leadExecutionId:enabled.leadExecutionId, leadActorId:enabled.leadActorId };
-    const verifyReceipt = () => verifySchedulingOperation({ operation:opts.operation, signature:opts.signature, payload:opts.payload, profile:opts.profile, context:hostContext });
+    const verifyReceipt = () => verifySchedulingOperation({ authorityFile: opts.authorityFile, operation:opts.operation, signature:opts.signature, payload:opts.payload, profile:opts.profile, context:hostContext });
     const verified = verifyReceipt();
     if (!verified.ok) fail(verified.reason);
     if (action === 'start' && ledger.entries.some(other => other.entryId !== entry.entryId && (other.everStarted === true || other.startedAt) && (other.executionId === caller.executionId || other.session === caller.session))) fail('execution_already_started');

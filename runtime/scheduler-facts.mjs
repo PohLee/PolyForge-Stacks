@@ -8,8 +8,8 @@ export const schedulingFactsMessage = claims => canonical({ purpose: 'polyforge-
 
 // Only independently signed attestor observations are converted into kernel
 // facts; the delivery state and serialized eligibility are never authorities.
-export function verifiedSchedulingFacts({ project, deliveryKey, checkpointDigest, plan, planRevision, pin, proposalPack, projectConfig, deliveryLimits, requests, entries, receipt, now }) {
-  const file = process.env.POLYFORGE_AUTHORITY;
+export function verifiedSchedulingFacts({ project, deliveryKey, checkpointDigest, plan, planRevision, pin, proposalPack, projectConfig, deliveryLimits, requests, entries, receipt, now, authorityFile }) {
+  const file = authorityFile ?? process.env.POLYFORGE_AUTHORITY;
   if (!path.isAbsolute(file ?? '')) throw new Error('authority_unavailable');
   const config = JSON.parse(readFileSync(file, 'utf8'));
   if (!sameProjectPath(project, config.project)) throw new Error('authority_project_mismatch');

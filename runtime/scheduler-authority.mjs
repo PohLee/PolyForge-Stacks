@@ -45,7 +45,7 @@ export function schedulingAuthorityCapability(profile) {
 // transaction. In particular, binding, caller identity, entry, and usedNonces
 // must never be copied from the receipt. A successful result does not consume a
 // nonce: the caller must atomically persist it with the authorized operation.
-export function verifySchedulingOperation({ operation, signature, payload, context, profile } = {}) {
+export function verifySchedulingOperation({ operation, signature, payload, context, profile, authorityFile } = {}) {
   const reject = reason => ({ ok: false, reason });
   const capability = schedulingAuthorityCapability(profile);
   if (!capability.available) return reject(capability.reason);
@@ -75,7 +75,7 @@ export function verifySchedulingOperation({ operation, signature, payload, conte
     if (operation.action === 'start' && (!nonempty(context.leadExecutionId) || !nonempty(context.leadActorId) || context.leadExecutionId === operation.executionId || context.leadActorId === operation.actor))
       return reject('independent_execution_required');
   }
-  const file = process.env.POLYFORGE_AUTHORITY;
+  const file = authorityFile ?? process.env.POLYFORGE_AUTHORITY;
   if (!file || !path.isAbsolute(file)) return reject('authority_unavailable');
   let config;
   try { config = JSON.parse(readFileSync(file, 'utf8')); }

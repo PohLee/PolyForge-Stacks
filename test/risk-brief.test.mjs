@@ -25,6 +25,13 @@ test('late approvals must account for work already done and follow-up verificati
 });
 
 import { normalTicketIds, checkBatch } from '../runtime/risk-brief.mjs';
+test('risk checks cover scheduler medium tickets alongside normal-risk tickets', () => {
+  const ids = normalTicketIds({ tickets: [
+    { id: 'A', risk: 'medium' }, { id: 'B', riskLevel: 'normal' }, { id: 'C', risk: 'low' },
+  ] });
+  assert.deepEqual(ids, ['A', 'B']);
+  assert.throws(() => checkBatch({ count: 1, items: [{ ...item, id: 'B' }] }, ids), /Missing: A/);
+});
 test('match the entire normal-risk scope, including identities and total', () => {
   const items = Array.from({ length: 20 }, (_, i) => ({ ...item, id: 'T' + (i + 1) }));
   const tickets = items.map(({ id }) => ({ id, riskLevel: 'normal' }));
