@@ -1,4 +1,5 @@
-export { selectReviewTeam } from './review-diversity.mjs';
+export { selectReviewTeam, reviewAssignments } from './review-diversity.mjs';
+export { blindArenaPacket, paperclipArenaSource } from './arena.mjs';
 import { createHash } from 'node:crypto';
 
 export function canonicalDigest(value) {
@@ -542,7 +543,7 @@ function positiveInteger(value, label) {
 
 export function validateSeatDeclaration(declaration) {
   fields(declaration, ['name']);
-  const allowed = ['name', 'distinctVendor', 'judgeVendorNotIn', 'minSeats', 'onUnavailable', 'waitDeadlineMs'];
+  const allowed = ['name', 'distinctVendor', 'judgeVendorNotIn', 'preferVendorOutside', 'minSeats', 'onUnavailable', 'waitDeadlineMs'];
   for (const key of Object.keys(declaration)) {
     if (!allowed.includes(key)) throw new Error('Unknown seat declaration field: ' + key);
   }
@@ -550,6 +551,7 @@ export function validateSeatDeclaration(declaration) {
     throw new Error('distinctVendor must be a boolean');
   }
   if (Object.hasOwn(declaration, 'judgeVendorNotIn')) stringRows(declaration.judgeVendorNotIn, 'judgeVendorNotIn');
+  if (Object.hasOwn(declaration, 'preferVendorOutside')) stringRows(declaration.preferVendorOutside, 'preferVendorOutside');
   if (Object.hasOwn(declaration, 'minSeats')) positiveInteger(declaration.minSeats, 'minSeats');
   if (Object.hasOwn(declaration, 'onUnavailable')) choice(declaration.onUnavailable, ['wait', 'block'], 'onUnavailable');
   if (Object.hasOwn(declaration, 'waitDeadlineMs')) positiveInteger(declaration.waitDeadlineMs, 'waitDeadlineMs');
@@ -608,6 +610,9 @@ export function checkSeatConstraints(assignments, declaration) {
   if (byName.size < (declaration.minSeats ?? 1)) throw new Error('minSeats is not satisfied');
   if (declaration.distinctVendor && new Set(byName.values()).size !== byName.size) {
     throw new Error('distinctVendor requires a different vendor for each seat');
+  }
+  for (const name of declaration.preferVendorOutside ?? []) {
+    if (!byName.has(name) || !byName.has(declaration.name)) throw new Error('Missing review seat ' + name);
   }
   for (const name of declaration.judgeVendorNotIn ?? []) {
     const judgeVendor = byName.get(declaration.name);
@@ -708,6 +713,8 @@ export const adlcProjectConfigSchema = {
       g3OutOfSystem: nonemptyString,
       escalation: nonemptyString
     }),
+    strictReviewVendors: { type: 'boolean', default: false },
+    arenaAgentIds: { type: 'array', uniqueItems: true, items: nonemptyString },
     seats: { type: 'object', additionalProperties: nonemptyString },
     profiles: {
       type: 'object',

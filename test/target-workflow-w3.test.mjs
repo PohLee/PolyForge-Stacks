@@ -103,6 +103,10 @@ test('WP3.1 G4 binds the technical approval manifest and offers all clarificatio
   assert.ok(review.freshContextRequired);
   assert.equal(review.seat.name, 'implementation-goldfish');
   assert.deepEqual(review.seat.judgeVendorNotIn, [node('technical-design', 'draft-technical-design').seat.name]);
+  for (const version of ['0.1.9', '0.1.10']) {
+    const current = pack.graphs.find(g => g.id === 'technical-design' && g.version === version);
+    assert.deepEqual(current.nodes.find(n => n.id === 'comprehension-review').seat.preferVendorOutside, ['spec-author']);
+  }
   assert.throws(() => technicalValidators.technical_specs({ specs: [{ id: 'SPEC-01' }] }), /Incomplete technical spec/);
   assert.throws(() => technicalValidators.technical_approval_manifest({ version: '1', revisionId: '2', deliverables: [] }), /exact technical revisions/);
 });

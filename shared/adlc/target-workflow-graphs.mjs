@@ -3,7 +3,7 @@ import { validateSeatDeclaration } from './product-method-contracts.mjs';
 
 const task = (id, role, purpose, produces, requiredInputs = []) =>
   ({ id, type: 'task', role, purpose, produces, requiredInputs, decisionTraceRequired: true,
-    ...(['candidate-a', 'candidate-b', 'judge', 'prepare-g2'].includes(id) ? {} : {
+    ...(['candidate-a', 'candidate-b', 'judge', 'judge-peer', 'prepare-g2'].includes(id) ? {} : {
       review: { supervisorRole: role === 'external-product-analyst' ? 'product-manager' : 'cpo',
         maxSelfReviews: 5, decisionType: 'review-disposition' }
     }) });
@@ -84,23 +84,31 @@ export const productSeats = Object.freeze([
   { name: 'pm-author', minSeats: 1, onUnavailable: 'block' },
   { name: 'candidate-a', distinctVendor: true, minSeats: 3, onUnavailable: 'block' },
   { name: 'candidate-b', distinctVendor: true, minSeats: 3, onUnavailable: 'block' },
-  { name: 'judge', judgeVendorNotIn: ['candidate-a', 'candidate-b'], minSeats: 3, onUnavailable: 'block' },
-  { name: 'goldfish', judgeVendorNotIn: ['pm-author'], minSeats: 2, onUnavailable: 'block' },
+  { name: 'judge', distinctVendor: true, preferVendorOutside: ['candidate-a', 'candidate-b'], minSeats: 3, onUnavailable: 'block' },
+  { name: 'judge-peer', distinctVendor: true, preferVendorOutside: ['candidate-a', 'candidate-b'], minSeats: 4, onUnavailable: 'block' },
+  { name: 'goldfish', distinctVendor: true, preferVendorOutside: ['pm-author'], minSeats: 2, onUnavailable: 'block' },
   ...councilIds.map(name => ({ name, distinctVendor: true, minSeats: 3, onUnavailable: 'wait', waitDeadlineMs: 900000 }))
 ].map(seat => Object.freeze(validateSeatDeclaration(seat))));
+
+const blindJudge = (id, kind) => ({
+  ...task(id, 'product-manager', 'Blind review only. Use the anonymous packet in a fresh session. Score each draft 0-10 per rubric item and give feedback for each. Submit left and right, each with scores and feedback. Do not inspect author or peer records.', [kind], ['draft_a', 'draft_b']),
+  seat: productSeats.find(item => item.name === id), freshContextRequired: true,
+  independentOf: id === 'judge' ? ['candidate-a', 'candidate-b'] : ['candidate-a', 'candidate-b', 'judge']
+});
 
 const baseline = legacy('requirements-baseline');
 const requirements = {
   ...baseline, version: '0.1.2', start: 'classify-scope',
   description: 'Prepare a PRD and acceptance scenarios, run mandatory EGM, then use one human G2 decision to approve an exact manifest and satisfy requirements acceptance.',
   nodes: [
-    task('classify-scope', 'product-manager', 'Apply the small-scope criteria from target-product-workflow. Predeclare a 3-6 item rubric for large scope. Identify whether an interaction-design revision is required.', ['scope_record'], ['accepted_intent']),
+    task('classify-scope', 'product-manager', 'Apply the small-scope criteria from target-product-workflow. Predeclare rubric as an array of 3-6 strings for large scope. Identify whether an interaction-design revision is required.', ['scope_record'], ['accepted_intent']),
     decide('scope-route', 'cpo', 'backlog-routing', ['small', 'large'], 'classify-scope', 'scope_record'),
-    { ...task('candidate-a', 'product-manager', 'Use the candidate-a seat. Draft independently against the pinned rubric.', ['draft_a'], ['scope_record']), seat: { ...productSeats.find(item => item.name === 'candidate-a') } },
-    { ...task('candidate-b', 'product-manager', 'Use the candidate-b seat. Draft independently against the pinned rubric without reading draft A.', ['draft_b'], ['scope_record']), seat: { ...productSeats.find(item => item.name === 'candidate-b') }, independentOf: ['candidate-a'] },
-    { ...task('judge', 'product-manager', 'Use the judge seat. Verify the vendor-first seat plan and mandatory judge exclusions, rank against the rubric and synthesize the selected base with the other draft strengths. Block if seat provenance is unavailable.', ['arena_report'], ['draft_a', 'draft_b']), seat: { ...productSeats.find(item => item.name === 'judge') }, independentOf: ['candidate-a', 'candidate-b'] },
-    { ...task('draft-requirements', 'product-manager', 'PM owns the final PRD, Assumptions and stable BDD IDs. Use the small-scope template or the arena result as applicable. For frontend work pin the Creative pre-G2 interaction revision and align BDD. Publish issue document revisions.', ['requirements_draft'], ['scope_record']), seat: { ...productSeats.find(item => item.name === 'pm-author') } },
-    { ...task('challenge-requirements', 'internal-product-analyst', 'Run mandatory EGM feature review per target-product-workflow. Report scope, complianceRelevant, and rounds with a reviewers map and findings array. Require a fresh Goldfish from a different vendor with the read-only packet. Record per-round dimension coverage, findings, dispositions and not-run. Iterate with the PM within the 2/5-round caps. Escalate nonconvergence. Record the final reviewed deliverables as key, revisionId and digest tuples.', ['egm_report', 'readiness_report'], ['requirements_draft']), seat: { ...productSeats.find(item => item.name === 'goldfish') }, independentOf: ['draft-requirements'] },
+    { ...task('candidate-a', 'product-manager', 'Use the candidate-a seat. Draft independently against the pinned rubric. Submit anonymous text in draft_a.text without attribution.', ['draft_a'], ['scope_record']), seat: { ...productSeats.find(item => item.name === 'candidate-a') } },
+    { ...task('candidate-b', 'product-manager', 'Use the candidate-b seat. Draft independently against the pinned rubric without reading draft A. Submit anonymous text in draft_b.text without attribution.', ['draft_b'], ['scope_record']), seat: { ...productSeats.find(item => item.name === 'candidate-b') }, independentOf: ['candidate-a'] },
+    { ...blindJudge('judge', 'arena_report'), outcomes: ['single', 'dual'] },
+    blindJudge('judge-peer', 'arena_peer_report'),
+    { ...task('draft-requirements', 'product-manager', 'PM owns the final PRD, Assumptions and stable BDD IDs. Use the small-scope template or the combined arena feedback as applicable. Resolve ties and document disagreements. For frontend work pin the Creative pre-G2 interaction revision and align BDD. Publish issue document revisions.', ['requirements_draft'], ['scope_record']), seat: { ...productSeats.find(item => item.name === 'pm-author') } },
+    { ...task('challenge-requirements', 'internal-product-analyst', 'Run mandatory EGM feature review per target-product-workflow. Report scope, complianceRelevant, and rounds with a reviewers map and findings array. Require a fresh independent Goldfish under the vendor-first review policy with the read-only packet. Record per-round dimension coverage, findings, dispositions and not-run. Iterate with the PM within the 2/5-round caps. Escalate nonconvergence. Record the final reviewed deliverables as key, revisionId and digest tuples.', ['egm_report', 'readiness_report'], ['requirements_draft']), seat: { ...productSeats.find(item => item.name === 'goldfish') }, independentOf: ['draft-requirements'] },
     task('prepare-g2', 'cpo', 'Pre-review the final reviewed revisions. Pin prd, acceptance.feature and interaction-design when applicable in the approval-manifest issue document. Write the document body as the raw JSON of the approval manifest without id and version. Include EGM report, unresolved escalations, Assumptions and supersedes. Require human disposition for each assumption and escalation, and replace a stale manifest before approval.', ['approval_manifest'], ['readiness_report', 'egm_report']),
     { ...baseline.nodes.find(node => node.id === 'requirements-gate'),
       requiredInputs: ['approval_manifest', 'requirements_draft', 'readiness_report'],
@@ -112,7 +120,8 @@ const requirements = {
   edges: [
     edge('classify-scope', 'scope-route'), edge('scope-route', 'draft-requirements', 'small'),
     edge('scope-route', 'candidate-a', 'large'), edge('candidate-a', 'candidate-b'),
-    edge('candidate-b', 'judge'), edge('judge', 'draft-requirements'),
+    edge('candidate-b', 'judge'), edge('judge', 'draft-requirements', 'single'),
+    edge('judge', 'judge-peer', 'dual'), edge('judge-peer', 'draft-requirements'),
     edge('draft-requirements', 'challenge-requirements'), edge('challenge-requirements', 'prepare-g2'),
     ...baseline.edges.filter(link => ['requirements-gate', 'publish-baseline'].includes(link.from)),
     edge('prepare-g2', 'requirements-gate')
