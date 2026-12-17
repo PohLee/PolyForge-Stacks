@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 export const localOwner = Object.freeze({ id: 'local-owner', kind: 'human', roles: Object.freeze(['human-owner']) });
 
+import { riskSummary } from './risk-brief.mjs';
 import { ownerLanguage, ownerHints, replyLabels } from './owner-language.mjs';
 const askOwner = ownerLanguage + ' ' + 'If your harness has a question tool with options, show the full proposal and its evidence in chat first, ' +
   'then ask with exactly two options labeled with shortReplies.confirm and shortReplies.decline. Translate both labels into the conversation language. Keep the proposal code and outcome in the details. ' +
@@ -27,6 +28,7 @@ export function confirmation(state, message, { recorded = false, replay = true }
       if (replyContext !== undefined && !/^[0-9a-f]{64}$/.test(replyContext))
         throw new Error('Invalid harness reply context');
       if (verdict() === 'decline') throw new Error('The local owner declined this proposal.');
+      const risk = state.riskBriefVersion === 1 && JSON.parse(message).supportingEvidence?.risk_brief;
       mkdirSync(directory, { recursive: true });
       try {
         writeFileSync(file + '.pending', bytes, { flag: 'wx', mode: 0o600 });
@@ -43,6 +45,7 @@ export function confirmation(state, message, { recorded = false, replay = true }
           decline: [process.execPath, dispatcher, 'decline', code, '--project', '.'],
         },
         shortReplies: replyLabels(process.env.POLYFORGE_OWNER_LOCALE ?? state.inputs?.locale ?? 'zh'),
+        ...(risk && { riskSummary: riskSummary(risk, process.env.POLYFORGE_OWNER_LOCALE ?? state.inputs?.locale ?? 'zh') }),
         ownerHints: ownerHints(JSON.parse(message).nodeId),
         instruction: 'Show the exact proposal and its evidence in chat. ' + askOwner + ' Record only an explicit reply to that proposal after it was shown. Reuse that reply if this exact proposal is still pending. Execute the matching terminal.confirm or terminal.decline in terminal.directory. After confirmation, retry the original submission.',
         ...(replay && state.confirmationReplay && {

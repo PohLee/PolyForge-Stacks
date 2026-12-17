@@ -681,3 +681,38 @@ test('a Paperclip assignment cannot mutate an existing local run', (t) => {
     delete process.env.PAPERCLIP_RUN_ID;
   }
 });
+
+test('new harness risk gates require impact and bind it to the confirmation', t => {
+  const prior = process.env.POLYFORGE_AUTHORITY;
+  const f = fixture();
+  delete process.env.POLYFORGE_AUTHORITY;
+  t.after(() => {
+    if (prior === undefined) delete process.env.POLYFORGE_AUTHORITY;
+    else process.env.POLYFORGE_AUTHORITY = prior;
+    rmSync(f.dir, { recursive: true, force: true });
+  });
+  f.graph.start = 'authorize-tech-debt';
+  f.graph.nodes.shift();
+  f.graph.nodes[0].id = 'authorize-tech-debt';
+  f.graph.nodes[0].requiredInputs = [];
+  f.graph.edges.shift();
+  for (const edge of f.graph.edges) edge.from = 'authorize-tech-debt';
+  f.definition.decisionRules[0].requiredEvidence = [];
+  writeFileSync(path.join(f.release, 'dist/portable/example/definition.json'), JSON.stringify(f.definition));
+  start({ ...f.opts, stack: 'example', graphId: 'sample', mode: 'manual' });
+  const proposal = { nodeId: 'authorize-tech-debt', outcome: 'accept', rationale: 'Review merge risk', evidence: [] };
+  assert.throws(() => decide(f.opts, proposal), /Risk brief/);
+  const item = {
+  id: 'T1', risk: 'Contact details may appear in events', impact: 'Unintended disclosure',
+  affected: 'Customers whose contacts are edited', safeguards: 'Event field allowlist',
+  evidence: 'Privacy test report #42', residualRisk: 'Historical events were not checked',
+  approveEffect: 'Omit the separate regression check', declineEffect: 'Revise the test plan',
+  recommendation: 'Keep the check', rationale: 'Historical coverage is missing',
+  approver: 'Lead engineer', whyAsked: 'The plan assigns this review to you', started: false,
+};
+  const offer = risk_brief => decide(f.opts, { ...proposal, supportingEvidence: { risk_brief } });
+  const first = offer(item);
+  assert.match(first.riskSummary, /Unintended disclosure/);
+  assert.notEqual(first.confirm, offer({ ...item, impact: 'Incorrect access' }).confirm);
+  assert.deepEqual(status(f.opts).active, ['authorize-tech-debt']);
+});

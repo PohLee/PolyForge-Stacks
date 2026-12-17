@@ -423,3 +423,45 @@ Paperclip dispatches the three seats automatically. In a standalone agent harnes
 Send `PolyForge Juries GitHub PR#12` to review PR 12 in the project origin. Both `jury` and `juries` name this review, including in natural-language requests such as `Please use jury to review PR #12`. The CLI equivalent is `polyforge juries-start --pr 12`. The dispatcher reads the open PR head from GitHub and looks for a local implementation review of that same repository, number and commit. A unique eligible run (or the eligible run selected in the session) receives the request. For an unmatched PR, an older release, or ambiguous runs, it starts a separate PR-only review. The harness uses the returned run ID automatically. Repeating the request resumes that review for the same commit. A new head gets a new selection. A PR-only review ends at publication and grants no implementation approval. Both paths apply the same seat rules: signed runs use the configured model seats and signed execution evidence; personal runs discover candidates and record declared executions.
 
 The three children independently inspect the same PR diff and contract pins. The publication task records their findings and advisory scores in a single GitHub review on the project PR. In a standalone harness it runs `polyforge juries-publish --run ID` with an authenticated GitHub CLI for the project's origin, then submits the returned receipt. Acceptance checks the report against the live PR commit. A changed head needs a newly reviewed candidate. Earlier pinned implementation workflows retain their original acceptance path.
+
+## Risk decisions
+
+Before asking for a risk downgrade, verification waiver, exception or deferral of technical debt, explain the failure scenario, who could be affected and how. Show the evidence and remaining uncertainty. State which checks would change and why this reviewer has authority. A scheduled engineering review belongs to the assigned engineer. Escalate to the project owner only under an applicable decision rule.
+
+Use one item per decision. Write the values in the reader's language. For example, a request after work started might contain the following illustrative data.
+
+```json
+{
+  "id": "T1",
+  "risk": "Contact details may appear in events",
+  "impact": "Unintended disclosure",
+  "affected": "Customers whose contacts are edited",
+  "safeguards": "Event field allowlist",
+  "evidence": "Privacy test report #42",
+  "residualRisk": "Historical events were not checked",
+  "approveEffect": "Omit the separate regression check",
+  "declineEffect": "Revise the test plan",
+  "recommendation": "Keep the check",
+  "rationale": "Historical coverage is missing",
+  "approver": "Lead engineer",
+  "whyAsked": "The plan assigns this review to you",
+  "started": true,
+  "workDone": "The change is in a pull request",
+  "missedApprovalImpact": "Implementation began before agreement on the privacy test",
+  "retest": "Run the privacy regression against the proposed commit"
+}
+```
+
+Set started to false for prospective decisions. The final three fields are required for work already started. Record the actual timing and do not claim prior authorization.
+
+New personal harness runs require the item in supportingEvidence.risk_brief before presenting merge, technical debt or verification exception decisions, including the exception outcome. Use the same field to explicitly identify other risk requests. The confirmation covers the full item. Changing it requires a new confirmation. Existing checkpoints and signed operator flows retain their original rules.
+
+For a normal-risk exclusion list, use the authoritative current ticket plan. Run this read-only check before asking for any approvals.
+
+```sh
+polyforge check-risk --plan technical_tickets.json --data risk.json --locale en
+```
+
+The second file contains a count and an items array covering every ticket marked normal in the plan, exactly once. The optional choices object maps individual ticket IDs to accept, decline or defer. Omitted choices remain pending. Present every item and route each decision independently. A decline requires revisiting that ticket and the applicable plan before proceeding. The check never records approval. Do not apply a mixed reply to an entire workflow.
+
+These checks verify structure and matching IDs. Reviewers must still verify sources, actual work status, the plan revision and the named reviewer's authority. Free-form conversations outside the dispatcher depend on the agent following these instructions.

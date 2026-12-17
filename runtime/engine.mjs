@@ -239,6 +239,9 @@ function mutation(opts, action, fn, proposal) {
         const claims = action === 'review' ? c.state.pendingReview?.[localNode.id]?.harnessClaims : undefined;
         if (claims) proposal.confirmsClaims = claims;
         else delete proposal.confirmsClaims;
+        const risk = proposal.supportingEvidence?.risk_brief;
+        if (c.state.riskBriefVersion === 1 && (risk !== undefined || riskRequired(localNode.id, proposal.outcome)))
+          riskSummary(risk);
         receipt = confirmation(c.state, decisionBytes(c.state, localNode, proposal));
         proposal.authority = { method: 'harness', digest: receipt.digest };
       }
@@ -407,6 +410,7 @@ export function start({
     fail('delivery_scheduling_requires_implementation_0.2.0');
   const state = {
     schemaVersion: 1,
+    ...(harness && { riskBriefVersion: 1 }),
     runId,
     project,
     stack,
@@ -740,6 +744,7 @@ function nextRoute(state, node, opts) {
 }
 
 // A passive integration point. It never submits work or resumes a gate.
+import { riskRequired, riskSummary } from './risk-brief.mjs';
 import { ownerLanguage, ownerHints } from './owner-language.mjs';
 export function hook(opts, { brief = false, target } = {}) {
   if (hasPaperclipAssignment()) return { action: 'host', dispatch: false };
