@@ -53,10 +53,18 @@ function activeRuns(deadline) {
   return { candidates: candidates.sort(), skipped };
 }
 
-function projectDispatcher() {
-  const lock = JSON.parse(readFileSync(path.join(project, '.agents/polyforge/stack.lock.json'), 'utf8'));
+function projectLock(optional = false) {
+  const file = path.join(project, '.agents/polyforge/stack.lock.json');
+  const data = optional ? readRun(file) : readFileSync(file, 'utf8');
+  if (data === null) return null;
+  const lock = JSON.parse(data);
   if (!/^[0-9a-f]{64}$/.test(lock.release) || !['project', 'global'].includes(lock.scope))
     throw new Error('Invalid PolyForge project lock');
+  return lock;
+}
+
+function projectDispatcher() {
+  const lock = projectLock();
   const base = lock.scope === 'global' ? path.join(homedir(), '.polyforge') : path.join(project, '.agents/polyforge');
   return path.join(base, 'releases', lock.release, 'bin/polyforge.mjs');
 }
@@ -93,6 +101,15 @@ const skippedWarning = (skipped) => skipped.length
   : '';
 const timeoutHint = 'PolyForge run discovery timed out. Select a run explicitly before dispatch.';
 
+export const directWork = 'Answer questions and handle read-only investigation directly. For isolated typos or cosmetic edits outside governed work, edit and verify directly unless project rules or the user require a workflow.';
+export const deliveryRule = 'For software delivery tasks (planning, implementation, PRD orchestration, and issue fixes), use the `polyforge` skill and route the task before delivery work. Read `.agents/polyforge/index.md`.';
+
+function idleContext() {
+  const lock = projectLock(true);
+  if (!lock?.nativeHooks?.includes(harness)) return '';
+  return `PolyForge project ${lock.release.slice(0, 12)}. ${directWork} ${deliveryRule}`;
+}
+
 function context() {
   if (process.env.PAPERCLIP_RUN_ID || process.env.PAPERCLIP_TASK_ID)
     return 'PolyForge route: host. Continue in the assigned Paperclip task.';
@@ -101,7 +118,7 @@ function context() {
   const deadline = performance.now() + inspectionBudgetMs;
   const scan = explicit ? { candidates: [explicit], skipped: [] } : activeRuns(deadline);
   if (scan.timedOut) return skippedWarning(scan.skipped) + timeoutHint;
-  if (!scan.candidates.length) return skippedWarning(scan.skipped).trimEnd();
+  if (!scan.candidates.length) return skippedWarning(scan.skipped).trimEnd() || idleContext();
 
   const dispatcher = projectDispatcher();
   const inspectRun = (command, runId) => inspect(dispatcher, command, runId, deadline);
@@ -109,7 +126,7 @@ function context() {
     : inspectActiveRuns(scan.candidates, scan.skipped, inspectRun, deadline);
   const warning = skippedWarning(scan.skipped);
   if (timedOut) return warning + timeoutHint;
-  if (!runs.length) return warning.trimEnd();
+  if (!runs.length) return warning.trimEnd() || idleContext();
   if (runs.length > 1) return warning + 'Multiple local PolyForge runs are active. Use polyforge confirmations to inspect pending personal proposals. Select a run explicitly before dispatch.';
   const [{ runId, action, revision, routes = [], ends, spikeReturn, spikeReadiness, reviewHandoff, confirmationWarnings }] = runs;
   const hint = `PolyForge route: ${action}. Local run ${runId}. ` +
@@ -322,7 +339,8 @@ function runHook() {
     return;
   }
   if (event !== 'SessionStart') return;
-  const additionalContext = context();
+  // Doctor exercises the idle path without inspecting or dispatching real Runs.
+  const additionalContext = process.argv[3] === '--probe-idle' ? idleContext() : context();
   if (additionalContext) {
     const output = harness === 'copilot' || harness === 'opencode'
       ? { additionalContext }

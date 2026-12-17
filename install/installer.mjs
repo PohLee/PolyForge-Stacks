@@ -8,8 +8,8 @@ import { spawnSync } from 'node:child_process';
 import { isRunId } from '../runtime/run-id.mjs';
 import { hasPaperclipAssignment } from '../runtime/harness-context.mjs';
 import { localIgnoreContent, projectPath, runStorage, sameProjectPath } from '../runtime/project-path.mjs';
-import { hookConfigPaths, hookConfigWrites, hookLauncher, openCodePlugin, openCodeSource } from './hook-registration.mjs';
-import { currentConfirmations, readPendingConfirmation, recordConfirmation } from './harness-hook.mjs';
+import { hookConfigPaths, hookConfigWrites, hookLauncher, openCodePlugin, openCodeSource, sessionRegistration } from './hook-registration.mjs';
+import { currentConfirmations, readPendingConfirmation, recordConfirmation, deliveryRule, directWork } from './harness-hook.mjs';
 import { checkedMode, initialRouting, routingFile, savedMode } from './project-routing.mjs';
 
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -146,11 +146,12 @@ const projectDirectoryNames = [
 ];
 const hookPaths = '.agents/polyforge/project-path.mjs';
 import { ownerLanguage, ownerGlossary } from '../runtime/owner-language.mjs';
-const skill = `---\nname: polyforge\ndescription: Route software delivery requests through PolyForge, including planning, implementation, PRD orchestration and issue fixes. Handle PR code reviews requested as Jury or Juries.\n---\n\n# PolyForge\n\n${ownerLanguage}\n\nRead .agents/polyforge/stack.lock.json and index.md in the project; if unbound, read ~/.polyforge/global.lock.json and resolve its release under ~/.polyforge/releases/. A project lock takes precedence over the global default; never add unselected stacks. If a Paperclip assignment is present, perform only the assigned node and do not start a duplicate workflow. If the source is unclear, stop.\n\nFor software delivery requests, including plan, implement, execute, orchestrate and fix, read the pinned release docs/automatic-routing.md and route the request before doing delivery work. Follow its steps and the release docs/running.md. A global installation needs an explicit project binding before project workflow commands: run the installed global release's bin/polyforge.mjs init --scope global --bind --project <directory>. For init or update, ask in chat for missing scope, stack and harness choices, then pass explicit flags to the CLI. For a new project or global binding, inspect init --dry-run. When routing includes a recommendation, show its guidance and ask once for the default mode, then pass --default-mode. Keep an existing project choice. For init, install, update, doctor and rollback, use the PolyForge CLI in the installed release, as described by the index. Pass user choices as separate arguments, not shell text. For every workflow command run node <release>/bin/polyforge.mjs from the project directory; the dispatcher resolves the run's pinned release. For an upgrade use the CLI from the exact release package supplied by the operator. When next specifies harnessAgentRole, execute the assigned decision or independent review within the harness permissions and submit the actual actor and session. For personal model seats always read hook --run first. When modelDiscovery appears, automatically fetch the host child model catalog before dispatch. On T3 use orchestrator_capabilities and pass its structured providers and inheritedProviderInstanceId to review-catalog --run ID --data - as JSON on stdin. On other hosts use their child model list as {"models":[{"id":"..."}]}. Do not include credentials. Refresh hook --run after recording the catalog. If enumeration is unavailable use the existing routes. Use the returned provider and model to launch a fresh child and record its real actor and session. If a target cannot run, refresh with the remaining eligible models and check the hook again. Give blind judges only the rubric, anonymous texts and scoring instructions. When the hook reports wait-juries-start, offer the chat prompt "PolyForge Juries <run-id>". Treat Jury and Juries as names of the same PR code review, in any letter case, including natural-language requests in the operator's language. When the operator explicitly asks to review a PR (for example "use jury to review PR #12"), use the PR from the request or its unambiguous conversation context. Only ask which PR when the target is unclear. Route directly to Juries instead of starting a delivery workflow. The chat prompt "PolyForge Juries GitHub PR#12" authorizes a review of PR 12 on the current GitHub origin. Follow the run ID from the prompt hook, or run juries-start --pr 12 through the installed dispatcher if no hook supplied it. Use the actual PR number. Continue immediately with hook --run on the returned ID, including for a PR-only review. A PR number is sufficient. An explicit operator request in their own language to start PolyForge Juries authorizes juries-start for the named run. Ask which run if the target is ambiguous. Use the pinned dispatcher and refresh the run hook afterwards, including when the native prompt hook already recorded the start. Questions about Juries do not authorize dispatch. When its hook then returns dispatch routes with subagent assignments, dispatch one fresh read-only child per seat using the specified agent and model. Give each child only its subject, contract pins, and seat instructions. Collect separately attested submissions and continue to the publication task. For independent review, the coordinator supplies review-brief and separate technical evidence to a fresh reviewer. Keep full checkpoint output, raw mixed logs and author self-review out of the first pass. After a fresh review, verify the candidate and attempt and arrange submission of the new review under its actual authority. Report the resulting proposal code and outcome. Use confirmations to present pending personal proposals together with each code, outcome and evidence. Record only the specific choices the user makes. For a personal human proposal, present the full proposal, outcome and evidence in chat. If the harness has a question tool with options, then ask with exactly two options labeled with the proposal's shortReplies.confirm and shortReplies.decline, translated into the conversation language, keeping the code and outcome in the proposal details; any other answer is the owner's comment, so record no verdict, address it and ask again. Without such a tool, ask for the reply in chat. Wait until the user explicitly accepts or declines the exact proposal after seeing it, then run the corresponding confirm or decline command with its code. Reuse that reply if the same proposal is still pending. For an older pinned run use the updated dispatcher to record the reply. For an accepted proposal use its applyCommand or terminal.confirm when offered. After confirm-apply the disposition is complete. With a receipt-only confirmation retry the original submission. Ask for clarification if the choice or proposal is ambiguous. Preserve knowledge and existing approvals.\n\n## Owner glossary\n\nTranslate these meanings into the conversation language. Use the actual workflow and evidence to explain consequences.\n\n${ownerGlossary}\n Missing credentials or verifiable evidence must stop the affected workflow.\n`;
+const skill = `---\nname: polyforge\ndescription: Route software delivery requests through PolyForge, including planning, implementation, PRD orchestration and issue fixes. Handle PR code reviews requested as Jury or Juries.\n---\n\n# PolyForge\n\n${ownerLanguage}\n\nRead .agents/polyforge/stack.lock.json and index.md in the project; if unbound, read ~/.polyforge/global.lock.json and resolve its release under ~/.polyforge/releases/. A project lock takes precedence over the global default; never add unselected stacks. If a Paperclip assignment is present, perform only the assigned node and do not start a duplicate workflow. If the source is unclear, stop.\n\n${directWork}\n\nFor other software delivery requests, including plan, implement, execute, orchestrate and fix, read the pinned release docs/automatic-routing.md and route the request before doing delivery work. Follow its steps and the release docs/running.md. A global installation needs an explicit project binding before project workflow commands: run the installed global release's bin/polyforge.mjs init --scope global --bind --project <directory>. For init or update, ask in chat for missing scope, stack and harness choices, then pass explicit flags to the CLI. For a new project or global binding, inspect init --dry-run. When routing includes a recommendation, show its guidance and ask once for the default mode, then pass --default-mode. Keep an existing project choice. For init, install, update, doctor and rollback, use the PolyForge CLI in the installed release, as described by the index. Pass user choices as separate arguments, not shell text. For every workflow command run node <release>/bin/polyforge.mjs from the project directory; the dispatcher resolves the run's pinned release. For an upgrade use the CLI from the exact release package supplied by the operator. When next specifies harnessAgentRole, execute the assigned decision or independent review within the harness permissions and submit the actual actor and session. For personal model seats always read hook --run first. When modelDiscovery appears, automatically fetch the host child model catalog before dispatch. On T3 use orchestrator_capabilities and pass its structured providers and inheritedProviderInstanceId to review-catalog --run ID --data - as JSON on stdin. On other hosts use their child model list as {"models":[{"id":"..."}]}. Do not include credentials. Refresh hook --run after recording the catalog. If enumeration is unavailable use the existing routes. Use the returned provider and model to launch a fresh child and record its real actor and session. If a target cannot run, refresh with the remaining eligible models and check the hook again. Give blind judges only the rubric, anonymous texts and scoring instructions. When the hook reports wait-juries-start, offer the chat prompt "PolyForge Juries <run-id>". Treat Jury and Juries as names of the same PR code review, in any letter case, including natural-language requests in the operator's language. When the operator explicitly asks to review a PR (for example "use jury to review PR #12"), use the PR from the request or its unambiguous conversation context. Only ask which PR when the target is unclear. Route directly to Juries instead of starting a delivery workflow. The chat prompt "PolyForge Juries GitHub PR#12" authorizes a review of PR 12 on the current GitHub origin. Follow the run ID from the prompt hook, or run juries-start --pr 12 through the installed dispatcher if no hook supplied it. Use the actual PR number. Continue immediately with hook --run on the returned ID, including for a PR-only review. A PR number is sufficient. An explicit operator request in their own language to start PolyForge Juries authorizes juries-start for the named run. Ask which run if the target is ambiguous. Use the pinned dispatcher and refresh the run hook afterwards, including when the native prompt hook already recorded the start. Questions about Juries do not authorize dispatch. When its hook then returns dispatch routes with subagent assignments, dispatch one fresh read-only child per seat using the specified agent and model. Give each child only its subject, contract pins, and seat instructions. Collect separately attested submissions and continue to the publication task. For independent review, the coordinator supplies review-brief and separate technical evidence to a fresh reviewer. Keep full checkpoint output, raw mixed logs and author self-review out of the first pass. After a fresh review, verify the candidate and attempt and arrange submission of the new review under its actual authority. Report the resulting proposal code and outcome. Use confirmations to present pending personal proposals together with each code, outcome and evidence. Record only the specific choices the user makes. For a personal human proposal, present the full proposal, outcome and evidence in chat. If the harness has a question tool with options, then ask with exactly two options labeled with the proposal's shortReplies.confirm and shortReplies.decline, translated into the conversation language, keeping the code and outcome in the proposal details; any other answer is the owner's comment, so record no verdict, address it and ask again. Without such a tool, ask for the reply in chat. Wait until the user explicitly accepts or declines the exact proposal after seeing it, then run the corresponding confirm or decline command with its code. Reuse that reply if the same proposal is still pending. For an older pinned run use the updated dispatcher to record the reply. For an accepted proposal use its applyCommand or terminal.confirm when offered. After confirm-apply the disposition is complete. With a receipt-only confirmation retry the original submission. Ask for clarification if the choice or proposal is ambiguous. Preserve knowledge and existing approvals.\n\n## Owner glossary\n\nTranslate these meanings into the conversation language. Use the actual workflow and evidence to explain consequences.\n\n${ownerGlossary}\n Missing credentials or verifiable evidence must stop the affected workflow.\n`;
 const markerStart = '<!-- polyforge:start -->',
   markerEnd = '<!-- polyforge:end -->';
 const legacyAgentInstruction = 'For PolyForge workflows read `.agents/polyforge/index.md` and the `polyforge` skill. Paperclip assignments execute only their assigned node; do not start a duplicate workflow.';
-const agentInstruction = 'For software delivery tasks (planning, implementation, PRD orchestration, and issue fixes), use the `polyforge` skill and route the task before delivery work. Read `.agents/polyforge/index.md`. Paperclip assignments execute only their assigned node; do not start a duplicate workflow.';
+const previousAgentInstruction = deliveryRule + ' Paperclip assignments execute only their assigned node; do not start a duplicate workflow.';
+const agentInstruction = directWork + ' ' + previousAgentInstruction;
 
 function blockRange(old) {
   const begin = old.indexOf(markerStart),
@@ -180,7 +181,7 @@ function rollbackAgents(agents, previous) {
   let block = previous.agentsBlock;
   if (block === undefined) {
     // Older rollback points stored only the hash. Recover the historical block by its exact hash.
-    const historical = [legacyAgentInstruction, agentInstruction].flatMap((instruction) =>
+    const historical = [legacyAgentInstruction, previousAgentInstruction, agentInstruction].flatMap((instruction) =>
       ['\n', '\r\n'].map((nl) => [markerStart, instruction, markerEnd].join(nl)));
     block = expected === null ? null : [agents.current, ...historical].find((item) => item && digest(item) === expected);
   }
@@ -206,7 +207,7 @@ function parse(args) {
     const a = args.shift();
     if (!a.startsWith('--')) throw Error(`Unexpected argument ${a}`);
     const k = a.slice(2);
-    if (['check', 'dry-run', 'rollback', 'bind', 'help', 'hooks', 'no-hooks'].includes(k)) out[k] = true;
+    if (['check', 'dry-run', 'rollback', 'bind', 'help', 'hooks', 'no-hooks', 'adoption'].includes(k)) out[k] = true;
     else {
       if (!args.length || args[0].startsWith('--')) throw Error(`Missing value for ${a}`);
       out[k] = args.shift();
@@ -466,10 +467,70 @@ function checkManaged(old, root) {
       );
   }
 }
+const hookPathsSource = () => fs.readFileSync(new URL('../runtime/project-path.mjs', import.meta.url));
+const hookLauncherSource = () => fs.readFileSync(new URL('./harness-hook.mjs', import.meta.url), 'utf8')
+  .replace('../runtime/project-path.mjs', './project-path.mjs');
+
+function probeIdleHook(project, harness, release) {
+  // Never execute a shell command from client settings or an unfamiliar launcher.
+  const file = path.join(project, hookLauncher);
+  assertFile(file);
+  const paths = path.join(project, hookPaths);
+  assertFile(paths);
+  if (fs.readFileSync(file, 'utf8') !== hookLauncherSource() || !fs.readFileSync(paths).equals(hookPathsSource()))
+    return 'launcher differs from this CLI';
+  const result = spawnSync(process.execPath, ['--permission', '--allow-fs-read=*', file, harness, '--probe-idle'], {
+    cwd: project, input: JSON.stringify({ hook_event_name: 'SessionStart' }),
+    encoding: 'utf8', timeout: 5000, windowsHide: true,
+  });
+  if (result.status !== 0 || !result.stdout.trim()) return 'failed';
+  const response = JSON.parse(result.stdout);
+  const output = ['copilot', 'opencode'].includes(harness) ? response : response.hookSpecificOutput;
+  return output?.additionalContext?.includes(release.slice(0, 12)) ? 'passed' : 'failed';
+}
+
+function adoptionReport(project, state, base) {
+  if (!state) return { binding: 'unbound' };
+  const check = (inspect) => {
+    try { return inspect(); } catch { return 'invalid'; }
+  };
+  const managed = (file) => {
+    const target = path.join(project, file);
+    assertFile(target);
+    if (!exists(target)) return 'missing';
+    return digest(fs.readFileSync(target)) === state.managed?.[file] ? 'verified' : 'changed';
+  };
+  const release = check(() => {
+    verifyRelease(path.join(base, 'releases', state.release), state.hashes);
+    return 'verified';
+  });
+  const instructions = check(() => readAgents(project, state).current ? 'verified' : 'missing');
+  const skill = check(() => managed('.agents/skills/polyforge/SKILL.md'));
+  const hooks = state.nativeHooks ?? [];
+  const sessionStart = {};
+  let healthy = [release, instructions, skill].every(value => value === 'verified');
+  for (const harness of hooks) {
+    const registration = check(() => sessionRegistration(project, harness, assertFile));
+    const idleProbe = check(() => managed(hookLauncher) === 'verified'
+      ? probeIdleHook(project, harness, state.release) : 'missing or changed launcher');
+    sessionStart[harness] = { registration, idleProbe };
+    if (registration !== 'verified' || idleProbe !== 'passed') healthy = false;
+  }
+  const globalLock = path.join(os.homedir(), '.polyforge/global.lock.json');
+  const globalDefault = check(() => {
+    noSymlinkParents(globalLock, true);
+    if (!exists(globalLock)) return 'absent';
+    return read(globalLock).release === state.release ? 'same' : 'different (project pin takes precedence)';
+  });
+  if (!healthy) process.exitCode = 1;
+  return { binding: state.scope, release, instructions, skill, globalDefault,
+    sessionStart: hooks.length ? sessionStart : 'disabled' };
+}
+
 function usage() {
   const storage = '       polyforge storage list [--project DIR]\n' +
     '       polyforge storage prune [--dry-run] [--run ID] [--key HASH] [--abandoned] [--project DIR]\n';
-  return `Usage: polyforge init|install --scope project|global --stacks adlc,adlc-creative [--harnesses codex,claude,opencode,copilot,gemini] [--project PATH] [--bind] [--hooks] [--default-mode manual|assisted|autonomous]\n       polyforge update --scope project|global [--check|--dry-run|--rollback] [--project PATH] [--hooks|--no-hooks]\n       polyforge doctor|recover --scope project|global [--project PATH]\n       polyforge generate-locks --commit COMMIT [--contract ID] [--root PATH] [--project PATH]\n       polyforge import-baseline --commit COMMIT [--contract ID] [--for implementation] [--root PATH] [--project PATH]\n       polyforge sign-contract-revision --commit COMMIT --contract ID --key FILE --key-id ID [--root PATH] [--project PATH]\n       polyforge import-contract-revision --commit COMMIT --contract ID [--root PATH] [--project PATH]\n       polyforge confirmations [--project PATH]\n${storage}       polyforge confirm|decline <code> [--project PATH]\nProject installs can enable native lifecycle hooks. Global installs require at least one harness.\n`;
+  return `Usage: polyforge init|install --scope project|global --stacks adlc,adlc-creative [--harnesses codex,claude,opencode,copilot,gemini] [--project PATH] [--bind] [--hooks] [--default-mode manual|assisted|autonomous]\n       polyforge update --scope project|global [--check|--dry-run|--rollback] [--project PATH] [--hooks|--no-hooks]\n       polyforge doctor|recover --scope project|global [--project PATH]\n       polyforge doctor --adoption [--scope project] [--project PATH]\n       polyforge generate-locks --commit COMMIT [--contract ID] [--root PATH] [--project PATH]\n       polyforge import-baseline --commit COMMIT [--contract ID] [--for implementation] [--root PATH] [--project PATH]\n       polyforge sign-contract-revision --commit COMMIT --contract ID --key FILE --key-id ID [--root PATH] [--project PATH]\n       polyforge import-contract-revision --commit COMMIT --contract ID [--root PATH] [--project PATH]\n       polyforge confirmations [--project PATH]\n${storage}       polyforge confirm|decline <code> [--project PATH]\nProject installs can enable native lifecycle hooks. Global installs require at least one harness.\n`;
 }
 function planProjectBinding(project, home, stacks, bundle) {
   const previousContext = context;
@@ -778,6 +839,11 @@ export async function main(args) {
   }
   if (!['init', 'install', 'update', 'doctor', 'recover'].includes(command))
     throw Error(`Unknown command ${command}\n${usage()}`);
+  if (out.adoption) {
+    if (command !== 'doctor' || (out.scope && out.scope !== 'project'))
+      throw Error('--adoption requires doctor with project scope');
+    out.scope = 'project';
+  }
   if (out['default-mode']) {
     if (!['init', 'install'].includes(command) || (out.scope === 'global' && !out.bind))
       throw Error('--default-mode is for initial project setup or a new global binding');
@@ -832,6 +898,7 @@ export async function main(args) {
   if (old) validateState(old, ownerRoot, out.scope);
   if (out.scope === 'project' && old?.scope === 'global') base = path.join(home, '.polyforge');
   if (command === 'doctor') {
+    const adoption = out.adoption ? adoptionReport(project, old, base) : undefined;
     console.log(
       json({
         scope: out.scope,
@@ -843,12 +910,13 @@ export async function main(args) {
         nativeHooks: old?.nativeHooks ?? [],
         unfinished: exists(path.join(transactionBase, 'transaction.json')),
         discovery: 'Not verified',
+        adoption,
       }),
     );
     if (old) {
       checkManaged(old, ownerRoot);
       if (out.scope === 'project') readAgents(project, old);
-      verifyRelease(path.join(base, 'releases', old.release), old.hashes);
+      if (!adoption) verifyRelease(path.join(base, 'releases', old.release), old.hashes);
       for (const l of old.links || []) {
         if (l.mode === 'copy') continue;
         if (
@@ -1085,9 +1153,8 @@ export async function main(args) {
       if (!harnesses.includes(harness) && old?.managed?.[relativePath(ownerRoot, path.join(project, rel))])
         writes.push({ p: path.join(project, rel), remove: true });
     for (const [relative, data, enabled] of [
-      [hookPaths, () => fs.readFileSync(new URL('../runtime/project-path.mjs', import.meta.url)), nativeHooks.length > 0],
-      [hookLauncher, () => fs.readFileSync(new URL('./harness-hook.mjs', import.meta.url), 'utf8')
-        .replace('../runtime/project-path.mjs', './project-path.mjs'), nativeHooks.length > 0],
+      [hookPaths, hookPathsSource, nativeHooks.length > 0],
+      [hookLauncher, hookLauncherSource, nativeHooks.length > 0],
       [openCodePlugin, () => openCodeSource, nativeHooks.includes('opencode')],
     ]) {
       const file = path.join(project, relative);

@@ -474,6 +474,41 @@ test('the public hook defers to Paperclip before looking for a local installatio
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), { action: 'host', dispatch: false });
 });
+test('adoption doctor checks the installed session hook without running client settings or modifying files', t => {
+  const pkg = fixture(), project = freshTemp('polyforge-adoption-');
+  t.after(() => { for (const dir of [project, pkg]) fs.rmSync(dir, { recursive: true, force: true }); });
+  const doctor = (status = 0) => {
+    const result = run(pkg, project, 'doctor', '--adoption');
+    assert.equal(result.status, status, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.discovery, 'Not verified');
+    return report.adoption;
+  };
+  assert.equal(doctor().binding, 'unbound');
+  const init = run(pkg, project, 'init', '--scope', 'project', '--stacks', 'adlc', '--hooks');
+  assert.equal(init.status, 0, init.stderr);
+  const file = path.join(project, '.codex/hooks.json');
+  const settings = JSON.parse(fs.readFileSync(file));
+  const modified = JSON.stringify(settings);
+  fs.writeFileSync(file, modified);
+  const report = doctor();
+  assert.equal(report.binding, 'project');
+  assert.equal(report.release, 'verified');
+  assert.equal(report.instructions, 'verified');
+  assert.equal(report.skill, 'verified');
+  assert.deepEqual(report.sessionStart.codex, { registration: 'verified', idleProbe: 'passed' });
+  assert.equal(fs.readFileSync(file, 'utf8'), modified);
+  assert.equal(fs.existsSync(path.join(project, '.polyforge/local/runs')), false);
+
+  settings.hooks.SessionStart[0].hooks[0].command = 'node -e "require(\'fs\').writeFileSync(\'unexpected\',\'\')"';
+  fs.writeFileSync(file, JSON.stringify(settings));
+  assert.equal(doctor(1).sessionStart.codex.registration, 'missing');
+  assert.equal(fs.existsSync(path.join(project, 'unexpected')), false);
+  fs.writeFileSync(file, modified);
+  fs.appendFileSync(path.join(project, '.agents/skills/polyforge/SKILL.md'), 'changed');
+  assert.equal(doctor(1).skill, 'changed');
+});
+
 test('project hooks preserve other client settings and unregister across rollback', (t) => {
   const pkg = fixture(), project = freshTemp('polyforge-native-hooks-');
   t.after(() => { fs.rmSync(project, { recursive: true, force: true }); fs.rmSync(pkg, { recursive: true, force: true }); });
@@ -488,7 +523,16 @@ test('project hooks preserve other client settings and unregister across rollbac
     assert.equal(result.status, 0, result.stderr);
   };
   invoke('init', '--stacks', 'adlc', '--harnesses', 'codex,claude,gemini,copilot,opencode', '--no-hooks');
+  const adoption = () => {
+    const result = run(pkg, project, 'doctor', '--adoption', '--scope', 'project');
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout).adoption.sessionStart;
+  };
+  assert.equal(adoption(), 'disabled');
   invoke('update', '--hooks');
+  const registrations = adoption();
+  for (const client of ['codex', 'claude', 'gemini', 'copilot', 'opencode'])
+    assert.deepEqual(registrations[client], { registration: 'verified', idleProbe: 'passed' });
   const settings = JSON.parse(fs.readFileSync(file));
   assert.deepEqual(settings.permissions, existing.permissions);
   assert.deepEqual(settings.hooks.SessionStart[0], existing.hooks.SessionStart[0]);
@@ -502,6 +546,7 @@ test('project hooks preserve other client settings and unregister across rollbac
   invoke('update', '--rollback');
   assert.deepEqual(JSON.parse(fs.readFileSync(file)), existing);
   assert.equal(fs.existsSync(path.join(project, '.agents/polyforge/harness-hook.mjs')), false);
+  assert.equal(adoption(), 'disabled');
 });
 test('project install preserves existing content, checks integrity and routes runtime', () => {
   const pkg = fixture(),
@@ -539,7 +584,7 @@ test('update and rollback keep prior immutable releases', () => {
   const first = fixture('one'),
     second = fixture('two'),
     project = freshTemp('polyforge-update-');
-  let r = run(first, project, 'init', '--scope', 'project', '--stacks', 'adlc,creative-team');
+  let r = run(first, project, 'init', '--scope', 'project', '--stacks', 'adlc,creative-team', '--hooks');
   assert.equal(r.status, 0, r.stderr);
   const lockPath = path.join(project, '.agents/polyforge/stack.lock.json'),
     before = JSON.parse(fs.readFileSync(lockPath));
@@ -553,6 +598,12 @@ test('update and rollback keep prior immutable releases', () => {
   const after = JSON.parse(fs.readFileSync(lockPath));
   assert.match(fs.readFileSync(path.join(project, 'AGENTS.md'), 'utf8'), /route the task before delivery work/);
   assert.notEqual(after.release, before.release);
+  const idle = spawnSync(process.execPath, [path.join(project, '.agents/polyforge/harness-hook.mjs'), 'codex'], {
+    cwd: project, encoding: 'utf8', input: JSON.stringify({ hook_event_name: 'SessionStart' }),
+    env: { ...process.env, PAPERCLIP_TASK_ID: '', PAPERCLIP_RUN_ID: '', POLYFORGE_RUN_ID: '' },
+  });
+  assert.equal(idle.status, 0, idle.stderr);
+  assert.ok(JSON.parse(idle.stdout).hookSpecificOutput.additionalContext.includes(after.release.slice(0, 12)));
   r = run(second, project, 'update', '--scope', 'project', '--rollback');
   assert.equal(r.status, 0, r.stderr);
   assert.equal(JSON.parse(fs.readFileSync(lockPath)).release, before.release);
@@ -632,6 +683,36 @@ function nativeHookFixture(t, alternateCase = false, project = freshTemp('PolyFo
   const context = (explicit) => decode(hook(explicit)).hookSpecificOutput.additionalContext;
   return { project, alias, cli, startRun, hook, context };
 }
+
+test('idle SessionStart explains project routing without creating work or intercepting questions', t => {
+  const { project, hook, context, cli } = nativeHookFixture(t);
+  const lock = path.join(project, '.agents/polyforge/stack.lock.json');
+  const { release } = JSON.parse(fs.readFileSync(lock));
+  const hint = context();
+  assert.ok(hint.length < 500);
+  assert.ok(hint.includes(release.slice(0, 12)));
+  assert.match(hint, /\.agents\/polyforge\/index\.md/);
+  assert.match(hint, /route the task before delivery work/);
+  assert.match(hint, /questions.*read-only/i);
+  assert.match(hint, /typos/i);
+  for (const file of ['AGENTS.md', '.agents/skills/polyforge/SKILL.md']) {
+    assert.match(fs.readFileSync(path.join(project, file), 'utf8'), /typos/i);
+  }
+  const launcher = path.join(project, '.agents/polyforge/harness-hook.mjs');
+  const question = spawnSync(process.execPath, [launcher, 'codex'], { cwd: project, encoding: 'utf8',
+    input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: 'How does login work?' }) });
+  assert.equal(question.status, 0, question.stderr);
+  assert.equal(question.stdout, '');
+  assert.equal(fs.existsSync(path.join(project, '.polyforge/local/runs')), false);
+  const original = fs.readFileSync(lock);
+  fs.unlinkSync(lock);
+  const unbound = hook();
+  assert.equal(unbound.status, 0, unbound.stderr);
+  assert.equal(unbound.stdout, '');
+  fs.writeFileSync(lock, original);
+  cli('update', '--scope', 'project', '--no-hooks');
+  assert.equal(fs.existsSync(launcher), false);
+});
 
 test('automatic native hook discovery reports damaged checkpoints and still inspects valid runs', (t) => {
   const { project, startRun, hook, context } = nativeHookFixture(t);

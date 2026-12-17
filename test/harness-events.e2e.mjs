@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { selfReviewRounds, supervisorEvidence } from './review-evidence-fixture.mjs';
 
-function fixture(t, harness, signed = true) {
+function fixture(t, harness, signed = true, { idle = false } = {}) {
   const project = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'polyforge native hook ')));
   t.after(() => rmSync(project, { recursive: true, force: true }));
   const config = path.join(project, 'claude-home');
@@ -38,6 +38,7 @@ function fixture(t, harness, signed = true) {
 
   invoke('git', ['init', '--quiet']);
   polyforge('init', '--scope', 'project', '--stacks', 'adlc', '--harnesses', harness, '--hooks');
+  if (idle) return { project, env };
   if (signed) write('authority.json', { project, starter: { id: 'owner', roles: ['human-owner'], modes: ['manual'] }, keys: [] });
   const request = { id: 'hook-request', version: '1' };
   write('inputs.json', { source_request: request });
@@ -137,6 +138,17 @@ async function codexPrompt(t, { project, env }, prompt, { persist, resume } = {}
     clearTimeout(timeout);
   }
 }
+
+test('Codex receives the idle project hint on the first question without starting a Run', async t => {
+  const f = fixture(t, 'codex', false, { idle: true });
+  f.env.CODEX_HOME = path.join(f.project, 'codex-home');
+  mkdirSync(f.env.CODEX_HOME);
+  const lock = JSON.parse(readFileSync(path.join(f.project, '.agents/polyforge/stack.lock.json')));
+  const requests = await codexPrompt(t, f, 'What does this project do?');
+  assert(requests.some(body => body.includes('PolyForge project ' + lock.release.slice(0, 12)) &&
+    body.includes('route the task before delivery work')));
+  assert.equal(existsSync(path.join(f.project, '.polyforge/local/runs')), false);
+});
 
 test('Codex SessionStart includes the installed hook context in the model request', async (t) => {
   const f = fixture(t, 'codex');

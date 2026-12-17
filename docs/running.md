@@ -248,6 +248,8 @@ For an active local run, `next` reads these files from the current checkout and 
 
 ## Harness lifecycle hooks
 
+In a bound project with hooks enabled, an idle session receives a short routing reminder with the project release prefix. Questions and read-only investigation stay direct. Isolated typos and cosmetic edits can be made and checked directly outside governed work, subject to project rules and user instructions. The reminder neither starts a Run nor intercepts writes. Use [the adoption check](install.md#diagnose-an-agent-that-misses-the-project-workflow) if it is missing.
+
 Enable project hooks with `polyforge init --scope project --stacks adlc --harnesses codex,claude --hooks` or `polyforge update --scope project --hooks` for an installed project. Codex, Claude Code, Gemini CLI and GitHub Copilot use their native session-start event. OpenCode adds the context in its project plugin before the model request. Complete the client's normal project and hook trust steps where applicable.
 
 The native hook reads the run selected by `POLYFORGE_RUN_ID` or the single active top-level run in the checkout. If several top-level runs are active, select one explicitly before dispatch. Automatic discovery lists runs it could not inspect, including unreadable checkpoints and unavailable pinned releases, alongside any available route. Confirm the intended run when this happens. If automatic inspection runs out of time, select the run explicitly. Paperclip assignments return guidance to continue in Paperclip before the hook inspects local state. A native event supplies current routing context to the session, with Project Memory for ready authoring tasks. The harness still drives each workflow command and owns timed reminders and external actions.
