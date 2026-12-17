@@ -6,8 +6,9 @@ import { fileURLToPath } from 'node:url';
 
 export const localOwner = Object.freeze({ id: 'local-owner', kind: 'human', roles: Object.freeze(['human-owner']) });
 
-const askOwner = 'If your harness has a question tool with options, show the full proposal and its evidence in chat first, ' +
-  'then ask with exactly two options labeled with shortReplies.confirm and shortReplies.decline. Name the proposal code and outcome in the question. ' +
+import { ownerLanguage, ownerHints, replyLabels } from './owner-language.mjs';
+const askOwner = ownerLanguage + ' ' + 'If your harness has a question tool with options, show the full proposal and its evidence in chat first, ' +
+  'then ask with exactly two options labeled with shortReplies.confirm and shortReplies.decline. Translate both labels into the conversation language. Keep the proposal code and outcome in the details. ' +
   'Treat any other answer as the owner\'s comment: record no verdict, address the comment and ask again. ' +
   'Without such a tool, ask for the reply in chat.';
 
@@ -41,7 +42,8 @@ export function confirmation(state, message, { recorded = false, replay = true }
           confirm: [process.execPath, dispatcher, 'confirm', code, '--project', '.'],
           decline: [process.execPath, dispatcher, 'decline', code, '--project', '.'],
         },
-        shortReplies: { confirm: '\u786e\u8ba4', decline: '\u62d2\u7edd' },
+        shortReplies: replyLabels(process.env.POLYFORGE_OWNER_LOCALE ?? state.inputs?.locale ?? 'zh'),
+        ownerHints: ownerHints(JSON.parse(message).nodeId),
         instruction: 'Show the exact proposal and its evidence in chat. ' + askOwner + ' Record only an explicit reply to that proposal after it was shown. Reuse that reply if this exact proposal is still pending. Execute the matching terminal.confirm or terminal.decline in terminal.directory. After confirmation, retry the original submission.',
         ...(replay && state.confirmationReplay && {
           confirm: 'polyforge confirm-apply --run ' + state.runId + ' --code ' + code,

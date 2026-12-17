@@ -740,6 +740,7 @@ function nextRoute(state, node, opts) {
 }
 
 // A passive integration point. It never submits work or resumes a gate.
+import { ownerLanguage, ownerHints } from './owner-language.mjs';
 export function hook(opts, { brief = false, target } = {}) {
   if (hasPaperclipAssignment()) return { action: 'host', dispatch: false };
   const s = workflowStatus(opts);
@@ -768,12 +769,13 @@ export function hook(opts, { brief = false, target } = {}) {
       modelDiscovery: 'Before dispatch, read the host child model catalog (orchestrator_capabilities on T3) and run review-catalog --run ' +
         s.runId + ' --data FILE. Refresh the hook. Otherwise use the current routes.',
     } : {};
-  if (brief) return { ...discovery, runId: s.runId, graphId: s.graphId, version: s.graphVersion, revision: s.revision,
+  const ownerSubjects = baselineError ? [] : routes.map(r => ownerHints(r.nodeId).subject).filter(Boolean);
+  if (brief) return { ...discovery, ownerLanguage, ownerSubjects, runId: s.runId, graphId: s.graphId, version: s.graphVersion, revision: s.revision,
     action: baselineError ? 'wait-baseline' : action, routes: baselineError ? [] : routes, ...(baselineError && { reason: baselineError }),
     ...(target && { drift: statusDrift(s, target) }),
     ends: s.ends.map(e => e.output), ...(s.spikeReadiness?.outcome === 'blocked' && { blockers: s.spikeReadiness.prerequisites
       .filter(r => r.status === 'missing').map(({ capabilityId, owner, trackingRef }) => ({ capabilityId, owner, trackingRef })) }) };
-  return { ...discovery, action, dispatch: false, runId: s.runId, revision: s.revision, active: s.active, ends: s.ends, routes,
+  return { ...discovery, ownerLanguage, ownerSubjects, action, dispatch: false, runId: s.runId, revision: s.revision, active: s.active, ends: s.ends, routes,
     ...(action === 'ended' && s.spikeReadiness && { spikeReadiness: s.spikeReadiness }),
     ...(action === 'ended' && s.spikeReturn && { spikeReturn: s.spikeReturn }),
     ...(s.scheduler ? { scheduler: s.scheduler } : {}),
