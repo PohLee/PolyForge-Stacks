@@ -53,11 +53,9 @@ function activeRuns(deadline) {
   return { candidates: candidates.sort(), skipped };
 }
 
-function projectLock(optional = false) {
+function projectLock() {
   const file = path.join(project, '.agents/polyforge/stack.lock.json');
-  const data = optional ? readRun(file) : readFileSync(file, 'utf8');
-  if (data === null) return null;
-  const lock = JSON.parse(data);
+  const lock = JSON.parse(readFileSync(file, 'utf8'));
   if (!/^[0-9a-f]{64}$/.test(lock.release) || !['project', 'global'].includes(lock.scope))
     throw new Error('Invalid PolyForge project lock');
   return lock;
@@ -105,8 +103,10 @@ export const directWork = 'Answer questions and handle read-only investigation d
 export const deliveryRule = 'For software delivery tasks (planning, implementation, PRD orchestration, and issue fixes), use the `polyforge` skill and route the task before delivery work. Read `.agents/polyforge/index.md`.';
 
 function idleContext() {
-  const lock = projectLock(true);
-  if (!lock?.nativeHooks?.includes(harness)) return '';
+  // An idle reminder is optional. Dispatch and doctor still validate the lock strictly.
+  let lock;
+  try { lock = projectLock(); } catch { return ''; }
+  if (!Array.isArray(lock.nativeHooks) || !lock.nativeHooks.includes(harness)) return '';
   return `PolyForge project ${lock.release.slice(0, 12)}. ${directWork} ${deliveryRule}`;
 }
 
@@ -128,13 +128,14 @@ function context() {
   if (timedOut) return warning + timeoutHint;
   if (!runs.length) return warning.trimEnd() || idleContext();
   if (runs.length > 1) return warning + 'Multiple local PolyForge runs are active. Use polyforge confirmations to inspect pending personal proposals. Select a run explicitly before dispatch.';
-  const [{ runId, action, revision, routes = [], ends, spikeReturn, spikeReadiness, reviewHandoff, confirmationWarnings }] = runs;
+  const [{ runId, action, revision, routes = [], ends, spikeReturn, spikeReadiness, reviewHandoff, confirmationWarnings, modelDiscovery }] = runs;
   const hint = `PolyForge route: ${action}. Local run ${runId}. ` +
     `Use the run only for work the user authorized. Refresh with polyforge hook --run ${runId} ` +
     `and read polyforge next --run ${runId} before dispatch.`;
   const summary = { runId, revision, routes, ends, ...(spikeReturn && { spikeReturn }), ...(reviewHandoff && { reviewHandoff }) };
   if (spikeReadiness) summary.spikeReadiness = spikeReadiness;
-  if (routes.some(route => route.subagent)) summary.dispatchInstruction =
+  if (modelDiscovery) summary.modelDiscovery = modelDiscovery;
+  if (routes.some(route => route.subagent?.subject)) summary.dispatchInstruction =
     'Launch a separate read-only child now for each PolyForge Juries subagent route. Use its assigned identity and model. Pass only its subject, contract pins and instruction. Do not include the checkpoint or other opinions.';
   if (confirmationWarnings?.length) summary.confirmationWarnings = confirmationWarnings;
   if (routes.length && routes.every((route) => route.action === 'dispatch')) {

@@ -61,15 +61,15 @@ export const PolyForge = async ({ worktree, directory, client }) => {
 `;
 
 export function sessionRegistration(project, harness, assertFile) {
-  const file = path.join(project, harness === 'opencode' ? openCodePlugin : registrations[harness]);
+  const file = path.join(project, registrations[harness]);
   assertFile(file);
   if (!fs.existsSync(file)) return 'missing';
   const data = fs.readFileSync(file, 'utf8');
-  if (harness === 'opencode') return data === openCodeSource ? 'verified' : 'changed';
   const settings = JSON.parse(data);
   const copilot = harness === 'copilot';
   if (copilot && settings.version !== 1) return 'invalid';
   const groups = settings.hooks?.[copilot ? 'sessionStart' : 'SessionStart'] ?? [];
+  if (!Array.isArray(groups) || (!copilot && groups.some(group => !Array.isArray(group?.hooks)))) return 'invalid';
   const handlers = copilot ? groups : groups.flatMap(group => group?.matcher ? [] : group?.hooks ?? []);
   const matches = handlers.filter(h => h?.type === 'command' && h.command === command(harness));
   return matches.length === 1 ? 'verified' : matches.length ? 'duplicate' : 'missing';

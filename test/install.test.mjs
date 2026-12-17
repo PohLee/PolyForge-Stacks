@@ -500,11 +500,19 @@ test('adoption doctor checks the installed session hook without running client s
   assert.equal(fs.readFileSync(file, 'utf8'), modified);
   assert.equal(fs.existsSync(path.join(project, '.polyforge/local/runs')), false);
 
+  const group = settings.hooks.SessionStart[0];
+  const handlers = group.hooks;
+  group.hooks = handlers[0];
+  fs.writeFileSync(file, JSON.stringify(settings));
+  assert.equal(doctor(1).sessionStart.codex.registration, 'invalid');
+  group.hooks = handlers;
   settings.hooks.SessionStart[0].hooks[0].command = 'node -e "require(\'fs\').writeFileSync(\'unexpected\',\'\')"';
   fs.writeFileSync(file, JSON.stringify(settings));
   assert.equal(doctor(1).sessionStart.codex.registration, 'missing');
   assert.equal(fs.existsSync(path.join(project, 'unexpected')), false);
   fs.writeFileSync(file, modified);
+  fs.appendFileSync(path.join(pkg, 'install/harness-hook.mjs'), '\n// newer CLI\n');
+  assert.match(doctor().sessionStart.codex.idleProbe, /not tested.*pinned CLI/);
   fs.appendFileSync(path.join(project, '.agents/skills/polyforge/SKILL.md'), 'changed');
   assert.equal(doctor(1).skill, 'changed');
 });
@@ -705,6 +713,14 @@ test('idle SessionStart explains project routing without creating work or interc
   assert.equal(question.stdout, '');
   assert.equal(fs.existsSync(path.join(project, '.polyforge/local/runs')), false);
   const original = fs.readFileSync(lock);
+  for (const data of ['{', '{"scope":"project","release":"bad"}',
+    JSON.stringify({ scope: 'project', release, nativeHooks: 'codex' })]) {
+    fs.writeFileSync(lock, data);
+    const result = hook();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr, '');
+  }
   fs.unlinkSync(lock);
   const unbound = hook();
   assert.equal(unbound.status, 0, unbound.stderr);
@@ -1094,6 +1110,11 @@ test('runtime arguments keep caller-relative files and project resolution', () =
   assert.equal(r.status, 0, r.stderr);
   const forwarded = JSON.parse(r.stdout.slice(r.stdout.indexOf('[')));
   assert.equal(forwarded[forwarded.indexOf('--project') + 1], project);
+  const preview = spawnSync(process.execPath, [path.join(pkg, 'bin/polyforge.mjs'), 'schedule', 'preview',
+    '--project', 'project', '--policy', 'policy.json'], { cwd: parent, encoding: 'utf8' });
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.deepEqual(JSON.parse(preview.stdout.slice(preview.stdout.indexOf('['))),
+    ['schedule', 'preview', '--project', project, '--policy', path.join(parent, 'policy.json')]);
   for (const [flag, file] of [
     ['--inputs', 'input.json'],
     ['--data', 'data.json'],
@@ -1159,6 +1180,27 @@ test('installed global release binds an uninitialized project using existing def
   assert.equal(bound.scope, 'global');
   assert.equal(bound.release, global.release);
   assert.deepEqual(bound.stacks, ['adlc']);
+});
+
+test('linked checkout refuses rollback to a local-only dispatcher with shared work', t => {
+  const { project, shared } = worktree(t);
+  const legacy = fixture();
+  t.after(() => fs.rmSync(legacy, { recursive: true, force: true }));
+  const init = run(legacy, project, 'init', '--scope', 'project', '--stacks', 'adlc', '--no-hooks');
+  assert.equal(init.status, 0, init.stderr);
+  const update = run(root, project, 'update', '--scope', 'project');
+  assert.equal(update.status, 0, update.stderr);
+  const directory = path.join(shared(project), 'runs');
+  fs.mkdirSync(directory, { recursive: true });
+  const checkpoint = path.join(directory, 'pending.json');
+  fs.writeFileSync(checkpoint, '{}');
+  for (const args of [['--dry-run'], []]) {
+    const rollback = run(root, project, 'update', '--scope', 'project', '--rollback', ...args);
+    assert.match(rollback.stderr, /shared worktree/);
+    assert.equal(fs.readFileSync(checkpoint, 'utf8'), '{}');
+  }
+  fs.unlinkSync(checkpoint);
+  assert.equal(run(root, project, 'update', '--scope', 'project', '--rollback').status, 0);
 });
 
 test('linked runs survive worktree removal and remain bound to the original path', t => {

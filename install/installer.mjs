@@ -471,6 +471,7 @@ const hookPathsSource = () => fs.readFileSync(new URL('../runtime/project-path.m
 const hookLauncherSource = () => fs.readFileSync(new URL('./harness-hook.mjs', import.meta.url), 'utf8')
   .replace('../runtime/project-path.mjs', './project-path.mjs');
 
+const untestedLauncher = 'not tested with this CLI. Use the pinned CLI';
 function probeIdleHook(project, harness, release) {
   // Never execute a shell command from client settings or an unfamiliar launcher.
   const file = path.join(project, hookLauncher);
@@ -478,7 +479,7 @@ function probeIdleHook(project, harness, release) {
   const paths = path.join(project, hookPaths);
   assertFile(paths);
   if (fs.readFileSync(file, 'utf8') !== hookLauncherSource() || !fs.readFileSync(paths).equals(hookPathsSource()))
-    return 'launcher differs from this CLI';
+    return untestedLauncher;
   const result = spawnSync(process.execPath, ['--permission', '--allow-fs-read=*', file, harness, '--probe-idle'], {
     cwd: project, input: JSON.stringify({ hook_event_name: 'SessionStart' }),
     encoding: 'utf8', timeout: 5000, windowsHide: true,
@@ -510,11 +511,12 @@ function adoptionReport(project, state, base) {
   const sessionStart = {};
   let healthy = [release, instructions, skill].every(value => value === 'verified');
   for (const harness of hooks) {
-    const registration = check(() => sessionRegistration(project, harness, assertFile));
+    const registration = check(() => harness === 'opencode' ? managed(openCodePlugin)
+      : sessionRegistration(project, harness, assertFile));
     const idleProbe = check(() => managed(hookLauncher) === 'verified'
       ? probeIdleHook(project, harness, state.release) : 'missing or changed launcher');
     sessionStart[harness] = { registration, idleProbe };
-    if (registration !== 'verified' || idleProbe !== 'passed') healthy = false;
+    if (registration !== 'verified' || !['passed', untestedLauncher].includes(idleProbe)) healthy = false;
   }
   const globalLock = path.join(os.homedir(), '.polyforge/global.lock.json');
   const globalDefault = check(() => {
@@ -730,6 +732,7 @@ export async function main(args) {
     'review-brief',
     'review-catalog',
     'check-risk',
+    'schedule',
     'generate-locks',
     'import-baseline',
     'sign-contract-revision',
@@ -817,7 +820,7 @@ export async function main(args) {
     for (let j = 0; j < forwarded.length - 1; j++) {
       if (forwarded[j] === '--project') forwarded[j + 1] = runtimeProject;
       else if (command === 'review-catalog' && forwarded[j] === '--data' && forwarded[j + 1] === '-') continue;
-      else if (['--inputs', '--data', '--plan', '--key', '--attestation', '--packet'].includes(forwarded[j]))
+      else if (['--inputs', '--data', '--plan', '--policy', '--key', '--attestation', '--packet'].includes(forwarded[j]))
         forwarded[j + 1] = path.resolve(process.cwd(), forwarded[j + 1]);
     }
     if (!forwarded.includes('--project') && runtimeProject !== project) forwarded.push('--project', runtimeProject);
@@ -942,6 +945,15 @@ export async function main(args) {
       throw Error('Invalid rollback release');
     for (const l of prev.links || []) if (l.mode !== 'copy') assertLink(l);
     verifyRelease(path.join(base, 'releases', prev.release), prev.hashes);
+    // The shared checkpoint reader first shipped with runtime/run-files.mjs.
+    // An older dispatcher would overlook both active runs and pending replies.
+    if (out.scope === 'project' && !Object.hasOwn(prev.hashes, 'runtime/run-files.mjs')) {
+      const { roots, primary } = runStorage(project);
+      if (roots.length > 1 && ['runs', 'confirmations', 'confirmations/receipts'].some(folder => {
+        const dir = path.join(primary, folder);
+        return exists(dir) && fs.readdirSync(dir).some(name => folder !== 'confirmations' || name !== 'receipts');
+      })) throw Error('Cannot roll back to a release without shared worktree storage while checkpoints or confirmations remain. Keep a storage-aware release.');
+    }
     if (json(prev.links || []) !== json(prev.state.links || [])) throw Error('Invalid rollback links');
     for (const [p, data] of Object.entries(prev.files || {})) {
       if (
