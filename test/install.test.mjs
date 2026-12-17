@@ -506,6 +506,10 @@ test('adoption doctor checks the installed session hook without running client s
   fs.writeFileSync(file, JSON.stringify(settings));
   assert.equal(doctor(1).sessionStart.codex.registration, 'invalid');
   group.hooks = handlers;
+  handlers.push(null);
+  fs.writeFileSync(file, JSON.stringify(settings));
+  assert.equal(doctor(1).sessionStart.codex.registration, 'invalid');
+  handlers.pop();
   settings.hooks.SessionStart[0].hooks[0].command = 'node -e "require(\'fs\').writeFileSync(\'unexpected\',\'\')"';
   fs.writeFileSync(file, JSON.stringify(settings));
   assert.equal(doctor(1).sessionStart.codex.registration, 'missing');
@@ -1201,6 +1205,35 @@ test('linked checkout refuses rollback to a local-only dispatcher with shared wo
   }
   fs.unlinkSync(checkpoint);
   assert.equal(run(root, project, 'update', '--scope', 'project', '--rollback').status, 0);
+});
+
+test('a bare worktree cannot roll back shared runs to a parent-based dispatcher', t => {
+  const { main, git } = worktree(t);
+  const bare = path.join(main, 'repo.git'), project = path.join(main, 'checkout');
+  git('clone', '--bare', main, bare);
+  git('-C', bare, 'worktree', 'add', '--detach', project, 'HEAD');
+  const init = run(root, project, 'init', '--scope', 'project', '--stacks', 'adlc', '--no-hooks');
+  assert.equal(init.status, 0, init.stderr);
+  const file = path.join(project, '.agents/polyforge/stack.lock.json');
+  const state = JSON.parse(fs.readFileSync(file));
+  assert.ok(state.hashes['runtime/run-files.mjs']);
+  assert.equal(state.sharedStorageVersion, 2);
+  delete state.sharedStorageVersion;
+  fs.writeFileSync(file, JSON.stringify(state));
+  const store = path.join('.polyforge/local/worktrees', hash(fs.realpathSync.native(project)), 'runs');
+  const legacy = path.join(main, store);
+  fs.mkdirSync(legacy, { recursive: true });
+  fs.writeFileSync(path.join(legacy, 'old.json'), '{}');
+  const update = () => run(root, project, 'update', '--scope', 'project', '--hooks');
+  assert.match(update().stderr, /finish work with the original release/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), state);
+  fs.renameSync(path.dirname(legacy), path.join(main, 'archived'));
+  const upgraded = update();
+  assert.equal(upgraded.status, 0, upgraded.stderr);
+  fs.mkdirSync(path.join(bare, store), { recursive: true });
+  fs.writeFileSync(path.join(bare, store, 'new.json'), '{}');
+  const rollback = run(root, project, 'update', '--scope', 'project', '--rollback');
+  assert.match(rollback.stderr, /incompatible shared worktree layout/);
 });
 
 test('linked runs survive worktree removal and remain bound to the original path', t => {

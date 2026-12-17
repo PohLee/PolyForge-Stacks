@@ -72,13 +72,16 @@ export function runStorage(project, { create = false } = {}) {
   const local = path.join(cwd, '.polyforge/local');
   // A linked checkout has a gitfile. A submodule can also have one, but
   // its Git directory and common directory are the same.
-  let primary = local;
+  let primary = local, layout = 0;
   if (hasGitFile(cwd)) {
     const { root, linked, legacyParent } = gitDirectories(cwd);
     if (linked) {
+      // Layout 1 uses a conventional checkout root. Layout 2 isolates bare
+      // repositories and separate Git directories under their common directory.
+      layout = legacyParent ? 2 : 1;
       const key = worktreeKey(cwd);
       if (legacyParent && lstatSync(path.join(legacyParent, '.polyforge/local/worktrees', key), { throwIfNoEntry: false }))
-        throw Error('Legacy shared worktree store found for ' + key + '. Verify its repository and migrate it to ' + root + ' before continuing.');
+        throw Error('Legacy shared worktree store found for ' + key + '. Keep it in place and finish work with the original release before upgrading. See docs/running.md.');
       const shared = path.join(root, '.polyforge/local');
       if (create) ensurePrivateStore(shared);
       primary = path.join(shared, 'worktrees', key);
@@ -86,7 +89,7 @@ export function runStorage(project, { create = false } = {}) {
   }
   const roots = primary === local ? [local] : [primary, local];
   return {
-    primary,
+    primary, layout,
     roots,
     locate(...parts) {
       const file = path.join(primary, ...parts);

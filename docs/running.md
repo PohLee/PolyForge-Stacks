@@ -278,7 +278,9 @@ The ADLC 1.0.0 role consolidation is a prelaunch candidate with a changed Pack d
 
 ## Manage shared worktree storage
 
-For bare repositories such as `repos/a.git` and separate Git directories, the shared store lives under the Git common directory itself. Older versions used its parent, which could mix sibling repositories. If a legacy store is reported, stop writers, back up the data and verify the recorded project and repository before moving only that project's keyed directory into the correct repository's `.polyforge/local/worktrees/`. Preserve older releases and backups. A project rollback to a dispatcher without shared storage is blocked while shared checkpoints or confirmations remain.
+For bare repositories such as `repos/a.git` and separate Git directories, the shared store lives under the Git common directory itself. Older versions used its parent, which could mix sibling repositories. Before upgrading, stop writers and back up the original project, pinned releases, confirmations and shared data. Use the original installed dispatcher at the original project path to finish any pending Runs, settle scheduler reservations and close handoffs. Leave their files in place while working. A pinned runtime still reads its original paths.
+
+The new installer stops if it finds a legacy keyed worktree store. Once work has finished, verify repository ownership and archive that project's complete keyed directory outside the shared store. Preserve the old scheduling, continuity and home host records with the backups. Never move live checkpoints into the new layout or prune sibling data. Start fresh work with the new release. For recovery, restore the original release, data and paths together. Rollback to an incompatible layout is blocked while shared checkpoints or confirmations remain.
 
 Run these commands from the main checkout or another worktree of the same repository. Use `--project DIR` to select a repository explicitly. No project installation is required for inspection.
 

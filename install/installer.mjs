@@ -599,6 +599,7 @@ function planProjectBinding(project, home, stacks, bundle) {
     const projectState = {
       format: 1,
       scope: 'global',
+      sharedStorageVersion: 2,
       release: releaseId,
       stacks,
       harnesses: [],
@@ -945,14 +946,15 @@ export async function main(args) {
       throw Error('Invalid rollback release');
     for (const l of prev.links || []) if (l.mode !== 'copy') assertLink(l);
     verifyRelease(path.join(base, 'releases', prev.release), prev.hashes);
-    // The shared checkpoint reader first shipped with runtime/run-files.mjs.
-    // An older dispatcher would overlook both active runs and pending replies.
-    if (out.scope === 'project' && !Object.hasOwn(prev.hashes, 'runtime/run-files.mjs')) {
-      const { roots, primary } = runStorage(project);
-      if (roots.length > 1 && ['runs', 'confirmations', 'confirmations/receipts'].some(folder => {
+    if (out.scope === 'project') {
+      const { layout, primary } = runStorage(project);
+      // Older releases with run-files only understand the conventional checkout layout.
+      const supported = !Object.hasOwn(prev.hashes, 'runtime/run-files.mjs') ? 0 :
+        prev.state.sharedStorageVersion === 2 ? 2 : 1;
+      if (layout > supported && ['runs', 'confirmations', 'confirmations/receipts'].some(folder => {
         const dir = path.join(primary, folder);
         return exists(dir) && fs.readdirSync(dir).some(name => folder !== 'confirmations' || name !== 'receipts');
-      })) throw Error('Cannot roll back to a release without shared worktree storage while checkpoints or confirmations remain. Keep a storage-aware release.');
+      })) throw Error('Cannot roll back to an incompatible shared worktree layout while checkpoints or confirmations remain. Keep a compatible release.');
     }
     if (json(prev.links || []) !== json(prev.state.links || [])) throw Error('Invalid rollback links');
     for (const [p, data] of Object.entries(prev.files || {})) {
@@ -1005,6 +1007,8 @@ export async function main(args) {
     console.log(`Rolled back to ${prev.release}`);
     return;
   }
+  // Resolve the store before replacing a dispatcher that may still own legacy Runs.
+  if (project) runStorage(project);
   const catalog = read(path.join(source, 'dist', 'portable', 'manifest.json'));
   const available = Object.keys(catalog.stacks || {}).filter((s) => /^[a-z0-9-]+$/.test(s));
   const stacks = [...new Set((out.stacks ? list(out.stacks) : old?.stacks || []).map(normalize))];
@@ -1239,6 +1243,7 @@ export async function main(args) {
   const state = {
     format: 1,
     scope: out.scope === 'project' && old?.scope === 'global' ? 'global' : out.scope,
+    sharedStorageVersion: 2,
     linkMode: out.scope === 'global' ? linkMode : undefined,
     release: b.id,
     stacks,

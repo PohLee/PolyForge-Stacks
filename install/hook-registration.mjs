@@ -69,7 +69,10 @@ export function sessionRegistration(project, harness, assertFile) {
   const copilot = harness === 'copilot';
   if (copilot && settings.version !== 1) return 'invalid';
   const groups = settings.hooks?.[copilot ? 'sessionStart' : 'SessionStart'] ?? [];
-  if (!Array.isArray(groups) || (!copilot && groups.some(group => !Array.isArray(group?.hooks)))) return 'invalid';
+  const validHandler = handler => handler && typeof handler.type === 'string' && handler.type.trim() &&
+    (handler.type !== 'command' || (typeof handler.command === 'string' && handler.command.trim()));
+  if (!Array.isArray(groups) || !groups.every(group => copilot ? validHandler(group) :
+    Array.isArray(group?.hooks) && group.hooks.every(validHandler))) return 'invalid';
   const handlers = copilot ? groups : groups.flatMap(group => group?.matcher ? [] : group?.hooks ?? []);
   const matches = handlers.filter(h => h?.type === 'command' && h.command === command(harness));
   return matches.length === 1 ? 'verified' : matches.length ? 'duplicate' : 'missing';
