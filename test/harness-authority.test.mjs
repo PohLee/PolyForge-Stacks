@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pack } from '../shared/adlc/index.mjs';
 import { readPendingConfirmation, recordConfirmation } from '../install/harness-hook.mjs';
-import { decide, hook, next, recover, review, reviewBrief, start, status, submit } from '../runtime/engine.mjs';
+import { decide, hook, next, recordReviewCatalog, recover, review, reviewBrief, start, status, submit } from '../runtime/engine.mjs';
+import { discoverReviewCatalog, normalizeReviewCatalog } from '../runtime/review-catalog.mjs';
 import { selfReviewRounds, supervisorEvidence } from './review-evidence-fixture.mjs';
 
 // Personal harness runs have no operator trust file. Every authority they need comes
@@ -180,6 +181,102 @@ test('personal model seats record the declared execution and keep vendor diversi
     artifacts: { reading: { version: '1', value: { ok: true } } }, model: 'model-b' };
   assert.throws(() => submit(run.opts, { ...read, vendor: 'vendor a' }), /No verified independent team/);
   assert.equal(submit(run.opts, { ...read, vendor: 'Vendor B' }).completed.read.outcome, null);
+});
+
+const codexModels = ['gpt-6.3-astra','gpt-6.2-astra','gpt-6.2-sol'];
+const hostModels = { providers: [
+  { driverKind: 'codex', providerInstanceId: 'native-a', models: codexModels.map(id => ({ id })) },
+  { driverKind: 'opencode', providerInstanceId: 'gateway', models: ['gateway/claude-opus-5.5','unknown-model'] },
+  { driverKind: 'claudeAgent', providerInstanceId: 'native-b', models: ['claude-opus-5-5', 'claude-sonnet-5-5'] },
+  { driverKind: 'other', canRunChildTask: false, models: ['deepseek-v4-pro'] },
+  { driverKind: 'other', models: [{ id: 'gemini-4-carbon', available: false }] },
+] };
+
+test('host catalogs deduplicate upstream identities, exclude unavailable targets and whitelist routing fields', () => {
+  const models = normalizeReviewCatalog(hostModels);
+  assert.equal(models.length, 5);
+  assert.deepEqual(models.map(m => m.vendor), ['openai','openai','openai','anthropic','anthropic']);
+  assert.equal(models[3].providerInstanceId, 'native-b');
+  assert.equal(normalizeReviewCatalog({ models: ['proxy/claude-opus-5-5'] })[0].vendor, 'anthropic');
+  const custom = normalizeReviewCatalog({ models: [{ id: 'local', vendor: 'V', identity: { family: 'f' }, privateData: 'omit' }] });
+  assert.deepEqual(custom, [{ model: 'local', vendor: 'v', identity: { family: 'f' } }]);
+  assert.equal(discoverReviewCatalog({}), undefined);
+});
+
+function discoveryRun(t) {
+  const source = pack.graphs.find(g => g.id === 'requirements-baseline' && g.version === '0.1.4');
+  const ids = ['candidate-a','candidate-b','judge','judge-peer'];
+  const graph = { id: 'arena', version: '1', start: 'scope', nodes: [
+    { id: 'scope', type: 'task', produces: ['product_scope'] }, ...source.nodes.filter(n => ids.includes(n.id)),
+    { id: 'draft-requirements', type: 'task', produces: ['spec'] },
+  ], edges: [{ from: 'scope', to: 'candidate-a' }, ...source.edges.filter(e => ids.includes(e.from))] };
+  const run = personalRun(t, { graph });
+  const original = { CODEX_HOME: process.env.CODEX_HOME, POLYFORGE_MODEL_CATALOG: process.env.POLYFORGE_MODEL_CATALOG };
+  process.env.CODEX_HOME = run.dir;
+  delete process.env.POLYFORGE_MODEL_CATALOG;
+  t.after(() => {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const cache = path.join(run.dir, 'models_cache.json');
+  writeFileSync(cache, JSON.stringify({ fetched_at: new Date().toISOString(),
+    models: [...codexModels.map(slug => ({ slug, visibility: 'list' })), { slug: 'claude-opus-5-5', visibility: 'hide' }] }));
+  const begin = inputs => {
+    run.begin({ inputs });
+    submit(run.opts, { nodeId: 'scope', actor: 'pm', session: 'scope-session',
+      artifacts: { product_scope: { version: '1', value: { rubric: ['risk','fit','scope'] } } } });
+  };
+  return { ...run, begin, cache };
+}
+
+test('personal discovery upgrades the cache from P5 to P2, binds real actors and replans around completed authors', t => {
+  const { begin, opts } = discoveryRun(t);
+  begin();
+  const current = () => hook(opts).routes[0];
+  assert.equal(current().subagent.reviewTier, 'P5');
+  assert.ok(hook(opts).modelDiscovery);
+  recordReviewCatalog(opts, hostModels);
+  assert.equal(hook(opts).modelDiscovery, undefined);
+  assert.equal(current().subagent.reviewTier, 'P2');
+  assert.equal(current().subagent.agentId, undefined);
+  const draft = (id, actor, model = current().subagent.model) => submit(opts, {
+    nodeId: 'candidate-' + id, actor, session: 'session-' + id, isolationEvidence: 'isolated',
+    model, vendor: current().subagent.vendor, artifacts: { ['draft_' + id]: { version: '1', value: { text: 'proposal ' + id } } },
+  });
+  assert.throws(() => draft('a','writer-a','wrong-model'), /separate execution/);
+  assert.equal(draft('a','writer-a').assignments['candidate-a'].seat.agentId, 'writer-a');
+  assert.equal(current().subagent.providerInstanceId, 'native-b');
+  assert.throws(() => draft('b','writer-a'), /Independent execution/);
+  draft('b','writer-b');
+  assert.equal(current().subagent.reviewTier, 'P2');
+  recordReviewCatalog(opts, { models: [codexModels[1]] });
+  assert.equal(current().subagent.reviewTier, 'P4');
+  assert.doesNotMatch(JSON.stringify(next(opts)), /writer-|native-|openai|anthropic/);
+  recordReviewCatalog(opts, { models: [] });
+  assert.equal(current().action, 'wait-seat');
+  assert.equal(current().reviewTier, 'P6');
+});
+
+test('explicit personal inventories win over a detected catalog and cannot be overwritten', t => {
+  const { begin, opts } = discoveryRun(t);
+  const reviewModels = ['a','b','c'].map((name,i) => ({ agentId: name, vendor: name, model: name,
+    seats: [['candidate-a','candidate-b','judge'][i]] }));
+  begin({ reviewModels });
+  assert.equal(hook(opts).routes[0].subagent.reviewTier, 'P1');
+  assert.equal(hook(opts).routes[0].subagent.agentId, 'a');
+  assert.throws(() => recordReviewCatalog(opts, hostModels), /automatic personal/);
+});
+
+test('an expired cache falls back to declared seats while a host file is detected automatically', t => {
+  const { begin, opts, cache } = discoveryRun(t);
+  writeFileSync(cache, JSON.stringify({ fetched_at: '2000-01-01', models: codexModels }));
+  begin();
+  assert.equal(hook(opts).routes[0].subagent.model, undefined);
+  assert.equal(hook(opts).routes[0].action, 'dispatch');
+  writeFileSync(cache, JSON.stringify(hostModels));
+  assert.equal(discoverReviewCatalog({ POLYFORGE_MODEL_CATALOG: cache }).models.length, 5);
 });
 
 test('a personal arena blinds both judges, reverses order, and combines disagreement for the PM', t => {

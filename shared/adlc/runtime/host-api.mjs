@@ -829,7 +829,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
           const first = run.nodeStates.judge.output;
           const reports = peer ? [first.arena_report, value] : [value];
           const feedback = arenaFeedback(paperclipArenaSource(run), reports);
-          const dual = execution.reviewTier === 'dual';
+          const dual = execution.reviewTier === 'P2';
           if (peer && (!dual || first.route !== 'dual')) throw new Error('Missing two-vendor judge assignment');
           output = { [kind]: value, ...(!peer && { route: dual ? 'dual' : 'single' }),
             ...((peer || !dual) && { arenaFeedback: feedback }) };

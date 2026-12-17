@@ -51,6 +51,7 @@ export function checkSeat({ graph, state }, node, payload, trust) {
   const options = group.map(n => {
     const eligibleSeat = sharedJudges && n.seat.name === 'judge-peer' ? 'judge' : n.seat.name;
     const prior = state.assignments?.[n.id]?.seat;
+    if (trust.discovered && prior) return [prior];
     const eligible = [];
     for (const row of trust.models || []) {
       if ((councilGraph(graph) || graph.id === prJuries) && councilSeats.includes(n.id) && councilAuthors(state).has(row.agentId)) continue;
@@ -62,8 +63,8 @@ export function checkSeat({ graph, state }, node, payload, trust) {
         )
       )
         continue;
-      const { reviewTier, diversity, diversityReason, vendorCount, ...model } = row;
-      eligible.push({ ...model, name: n.seat.name });
+      const { reviewTier, diversity, diversityReason, vendorCount, discovered, ...model } = row;
+      eligible.push({ ...model, name: n.seat.name, ...(trust.discovered && { discovered: true }) });
     }
     return eligible;
   });
@@ -80,29 +81,32 @@ export function checkSeat({ graph, state }, node, payload, trust) {
   });
   const team = selectReviewTeam(reviewAssignments(options, optionalPeer), valid, {
     strictReviewVendors: trust.strictReviewVendors || state.inputs?.strictReviewVendors,
+    vendorLimit: new Set(options.flat().map(row => row.vendor)).size,
   });
-  if (!team)
-    throw Error(
-      'No verified independent team for ' + node.seat.name + '. Pause and obtain the missing capability.',
-    );
+  if (!team) {
+    const error = Error('No verified independent team for ' + node.seat.name + '. Pause and obtain the missing capability.');
+    if (names.has('judge')) error.reviewTier = 'P6';
+    throw error;
+  }
   const chosen = team.find((r) => r.name === node.seat.name);
   if (!payload) return chosen;
   if (
-    payload.actor !== chosen.agentId ||
+    (!trust.discovered && payload.actor !== chosen.agentId) ||
     payload.model !== chosen.model ||
     (payload.vendor !== undefined && payload.vendor.trim().toLowerCase() !== chosen.vendor.trim().toLowerCase()) ||
     !payload.isolationEvidence ||
-    group.some((n) => n.id !== node.id && state.assignments?.[n.id]?.session === payload.session)
+    group.some((n) => n.id !== node.id && (state.assignments?.[n.id]?.session === payload.session ||
+      state.assignments?.[n.id]?.actor === payload.actor))
   )
     throw Error(
       'Use a separate execution with isolation evidence for ' +
         chosen.name +
         ' assigned to ' +
-        chosen.agentId +
+        (trust.discovered ? chosen.vendor : chosen.agentId) +
         ' / ' +
         chosen.model,
     );
-  return chosen;
+  return trust.discovered ? { ...chosen, agentId: payload.actor } : chosen;
 }
 
 // Capabilities are supplied by the host, not inferred from the execution claim.

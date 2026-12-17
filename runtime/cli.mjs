@@ -20,6 +20,7 @@ import {
   confirmAndApply,
   startCouncil,
   startCouncilForPull,
+  recordReviewCatalog,
   publishCouncil,
   decide,
   recover,
@@ -42,6 +43,7 @@ const usage = `PolyForge portable runtime
   confirm-apply --run ID --code CODE [--project DIR]
   juries-start|juries-publish --run ID [--project DIR]
   juries-start --pr NUMBER [--project DIR]
+  review-catalog --run ID --data FILE [--project DIR]
   status-brief --run ID [--target REF] [--project DIR]
   child-start|child-collect --run ID --node ID [--project DIR]
   sign-decision|sign-attestation --run ID --data FILE --key FILE --key-id ID
@@ -189,6 +191,10 @@ try {
   } else if (command === 'confirm-apply') {
     if (!opts.run || !opts.code || Object.keys(opts).some(k => !['run','code','project'].includes(k))) throw new Error('Expected --run ID --code CODE');
     result = confirmAndApply(common, opts.code);
+  } else if (command === 'review-catalog') {
+    if (!opts.run || !opts.data || Object.keys(opts).some(k => !['run','project','data'].includes(k)))
+      throw new Error('Expected --run ID --data FILE');
+    result = recordReviewCatalog(common, JSON.parse(readFileSync(opts.data === '-' ? 0 : opts.data, 'utf8')));
   } else if (command === 'juries-start' && opts.pr !== undefined) {
     if (!/^[1-9]\d*$/.test(opts.pr) || Object.keys(opts).some(k => !['pr','project'].includes(k)))
       throw new Error('Expected --pr NUMBER');

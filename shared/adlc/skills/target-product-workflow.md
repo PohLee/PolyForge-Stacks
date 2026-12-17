@@ -6,7 +6,18 @@ Route research through autonomous-investigation when evidence is insufficient. C
 
 Small-scope spec template applies if at most one module changes, with no new entity, migration or UI component, and the change is reversible. Use sections for problem, users, outcome and metric, scope, non-goals, requirements, state and interaction, Assumptions, and stable BDD scenario IDs. For large scope, pin a rubric of 3-6 strings. Two independent authors submit anonymous draft text. Remove bylines and other identifying marks.
 
-Prefer three vendors. With two vendors, prefer one author and one independent judge from each. Otherwise prefer a separate judge vendor, then a judge sharing one author vendor. With one vendor use three different models. Every same-vendor pair needs distinct canonical families or versions. Pause for human review if independent seats are unavailable.
+G2 selects the first feasible combination in this order. Each seat uses a different actor and execution.
+
+| Tier | Authors | Judges |
+| --- | --- | --- |
+| P1 | A, B | C |
+| P2 | A, B | A, B in separate blind reviews |
+| P3 | A, A | B |
+| P4 | A, B | A or B |
+| P5 | A, A | A |
+| P6 | Insufficient independent seats | Pause for human intervention |
+
+Letters represent model vendors. Every same-vendor pair needs different model IDs and distinct canonical families or known versions. Completed authors remain pinned. Once the first P2 judge submits, the second ballot is required.
 
 Give each judge only the anonymous left and right draft texts and the rubric, in a fresh context. Never share the checkpoint, dispatch log, authors or peer opinions. Submit left and right with integer scores (0-10 per item) and feedback. The host combines scores by draft, preserving both opinions. PM resolves ties, records disagreements and owns the final draft.
 

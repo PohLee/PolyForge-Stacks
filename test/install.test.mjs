@@ -435,6 +435,33 @@ function run(pkg, project, ...args) {
     cwd: project,
   });
 }
+test('installed personal runtime discovers cached models and accepts a live host catalog through stdin', t => {
+  const project = freshTemp('polyforge-review-catalog-');
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const env = { ...process.env, CODEX_HOME: project };
+  for (const key of ['POLYFORGE_AUTHORITY','POLYFORGE_MODEL_CATALOG','PAPERCLIP_RUN_ID','PAPERCLIP_TASK_ID']) delete env[key];
+  const invoke = (args, input) => {
+    const row = spawnSync(process.execPath, [path.join(root, 'bin/polyforge.mjs'), ...args, '--project', project],
+      { cwd: project, env, encoding: 'utf8', input });
+    assert.equal(row.status, 0, row.stderr);
+    return JSON.parse(row.stdout);
+  };
+  invoke(['init','--scope','project','--stacks','adlc','--no-hooks']);
+  fs.writeFileSync(path.join(project, 'models_cache.json'), JSON.stringify({ fetched_at: new Date().toISOString(),
+    models: [{ slug: 'gpt-6.3-astra', visibility: 'list' }] }));
+  fs.writeFileSync(path.join(project, 'in.json'), JSON.stringify({ accepted_intent: { id: 'intent', version: '1' } }));
+  const run = ['--run','catalog'];
+  const started = invoke(['start', ...run, '--stack','adlc','--graph','requirements-baseline','--mode','manual','--inputs','in.json']);
+  assert.equal(started.reviewCatalog.source, 'codex-cache');
+  assert.equal(started.reviewCatalog.models.length, 1);
+  const live = { providers: [{ driverKind: 'codex', models: [{ id: 'gpt-6.3-astra' }] },
+    { driverKind: 'claudeAgent', models: [{ id: 'claude-sonnet-5-5' }] },
+    { driverKind: 'opencode', models: [{ id: 'gateway/claude-sonnet-5-5' }] },
+    { driverKind: 'antigravity', models: [{ id: 'gemini-4-neon' }] }] };
+  assert.equal(invoke(['review-catalog', ...run, '--data','-'], JSON.stringify(live)).count, 3);
+  assert.deepEqual(invoke(['status', ...run]).reviewCatalog.models.map(m => m.vendor), ['openai','anthropic','google']);
+});
+
 test('the public hook defers to Paperclip before looking for a local installation', (t) => {
   const project = freshTemp('polyforge-host-hook-');
   t.after(() => fs.rmSync(project, { recursive: true, force: true }));
@@ -484,6 +511,7 @@ test('project install preserves existing content, checks integrity and routes ru
   const installedSkill = fs.readFileSync(path.join(project, '.agents/skills/polyforge/SKILL.md'), 'utf8');
   assert.match(installedSkill, /docs\/automatic-routing\.md/);
   assert.match(installedSkill, /planning, implementation, PRD orchestration and issue fixes/);
+  assert.match(installedSkill, /orchestrator_capabilities.*review-catalog/);
   let lock = JSON.parse(fs.readFileSync(path.join(project, '.agents/polyforge/stack.lock.json')));
   assert.deepEqual(lock.stacks, ['adlc']);
   assert.ok(

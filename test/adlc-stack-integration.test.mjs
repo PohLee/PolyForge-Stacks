@@ -209,7 +209,7 @@ for (const panel of ['single', 'dual']) test('large G2 routes a verified ' + pan
   const engine = new GraphEngine();
   await engine.registerPack(pack);
   const api = createAdlcHostApi({ engine, runValidationDigest, resolveActor: ({ claimedActor }) => claimedActor,
-    services: { getCouncilExecution: async () => ({ reviewTier: panel, model: 'fixture', vendor: 'one' }) } });
+    services: { getCouncilExecution: async () => ({ reviewTier: panel === 'dual' ? 'P2' : 'P3', model: 'fixture', vendor: 'one' }) } });
   const run = await api.startRun({ packId: pack.id, packVersion: pack.version, graphId: 'requirements-baseline',
     mode: 'autonomous', input: { accepted_intent: { id: 'intent', version: '1' } }, actor: owner });
   const runId = run.id;

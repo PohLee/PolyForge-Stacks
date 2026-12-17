@@ -50,14 +50,14 @@ test('the local arena keeps committed authors when a fourth independent seat dis
   const choose = name => checkSeat({ graph, state }, graph.nodes.find(n => n.id === name), null, { models });
   for (const id of ['candidate-a', 'candidate-b']) {
     const seat = choose(id);
-    assert.equal(seat.reviewTier, 'dual');
+    assert.equal(seat.reviewTier, 'P2');
     state.assignments[id] = { seat };
   }
   models.pop();
-  assert.equal(choose('judge').reviewTier, 'P3');
+  assert.equal(choose('judge').reviewTier, 'P4');
   assert.throws(() => choose('judge-peer'), /No verified/);
   state.assignments = {};
-  assert.equal(choose('judge').reviewTier, 'P2');
+  assert.equal(choose('judge').reviewTier, 'P3');
 });
 
 for (const name of ['goldfish', 'implementation-goldfish']) {
