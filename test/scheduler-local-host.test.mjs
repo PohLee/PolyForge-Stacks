@@ -14,6 +14,16 @@ import { openLocalHost } from '../runtime/scheduler-local-host.mjs';
 import { localSchedulingEnabled } from '../runtime/scheduler-local-state.mjs';
 import { fixture } from './helpers/scheduler-fixture.mjs';
 
+test('opening another project leaves local scheduling authority isolated', t => {
+  const first = fixture(t), second = fixture(t);
+  const previous = process.env.POLYFORGE_AUTHORITY;
+  proposeScheduling({ project: first.project, runId: 'run', releaseRoot: first.release }, first.proposal);
+  const host = openLocalHost({ ...first, releaseRoot: first.release });
+  openLocalHost({ ...second, releaseRoot: second.release });
+  assert.equal(host.enable('run').status, 'enabled');
+  assert.equal(process.env.POLYFORGE_AUTHORITY, previous);
+});
+
 test('local host drives enable, admission, start, exit and cost settlement', t => {
   const { project, home, release, models, proposal } = fixture(t);
   proposeScheduling({ project, runId: 'run', releaseRoot: release }, proposal);

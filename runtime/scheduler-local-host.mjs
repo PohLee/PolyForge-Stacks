@@ -71,13 +71,12 @@ export function openLocalHost({ project: input, home, models = [], releaseRoot }
     keys: [{ id: OWNER, kind: 'human', roles: ['human-owner'], publicKey: owner.publicPem },
       { id: OBSERVER, kind: 'attestor', roles: ['evidence-attestor'], publicKey: observer.publicPem }],
     models: inventory }));
-  process.env.POLYFORGE_AUTHORITY = authorityFile;
   const custody = createLocalCustody({ dir: path.join(dir, 'custody'), id: custodyId });
   const selfInstance = instanceId(instance.publicKey);
-  return build({ project, dir, custody, inventory, releaseRoot, owner, observer, selfInstance });
+  return build({ project, dir, custody, inventory, releaseRoot, owner, observer, selfInstance, authorityFile });
 }
 
-function build({ project, dir, custody, inventory, releaseRoot, owner, observer, selfInstance }) {
+function build({ project, dir, custody, inventory, releaseRoot, owner, observer, selfInstance, authorityFile }) {
   const sig = (key, id, operation) => ({ keyId: id, signature: sign(null, Buffer.from(schedulingOperationSigningMessage(operation)), key.privateKey).toString('base64') });
   const nonceFor = parts => 'n' + sha256(parts).slice(7, 39);
 
@@ -91,7 +90,7 @@ function build({ project, dir, custody, inventory, releaseRoot, owner, observer,
   }
   const base = (runId, data) => {
     const { expected } = delivery(runId, data);
-    return { project, deliveryKey: runId, runId, releaseRoot, custody, profile: localProfile, instanceId: selfInstance, expected };
+    return { project, deliveryKey: runId, runId, releaseRoot, custody, authorityFile, profile: localProfile, instanceId: selfInstance, expected };
   };
   const ledgerRevision = () => custody.read().document.revision;
 

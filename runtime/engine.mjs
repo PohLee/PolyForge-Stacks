@@ -599,13 +599,17 @@ function judgeBrief(state, node) {
     produces: node.produces, packet: blindArenaPacket(arenaSource(state), node.id === 'judge-peer') };
 }
 
+function candidateBrief(state, node) {
+  return { runId: state.runId, nodeId: node.id, revision: state.revision, instruction: node.purpose,
+    produces: node.produces, scope: (state.artifacts.product_scope ?? state.artifacts.scope_record)?.value,
+    accepted_intent: state.inputs.accepted_intent };
+}
+
 function isolatedBrief(state) {
   const judge = state.instructions.find(blindJudge);
   if (judge) return judgeBrief(state, judge);
   const second = state.instructions.find(node => node.id === 'candidate-b' && node.seat?.name === 'candidate-b');
-  if (second) return { runId: state.runId, nodeId: second.id, revision: state.revision, instruction: second.purpose,
-    produces: second.produces, scope: (state.artifacts.product_scope ?? state.artifacts.scope_record)?.value,
-    accepted_intent: state.inputs.accepted_intent };
+  if (second) return candidateBrief(state, second);
 }
 
 export function status(opts) {
@@ -713,7 +717,7 @@ function nextRoute(state, node, opts) {
       return { nodeId, action: 'dispatch', subagent: { freshContext: true,
         ...reviewTarget(assigned),
         ...(blindJudge(node) && { readOnly: true }),
-        ...isolatedBrief(state) },
+        ...(node.seat.name === 'candidate-a' ? candidateBrief(state, node) : isolatedBrief(state)) },
         instruction: node.purpose };
     } catch (error) { return { nodeId, action: 'wait-seat', reason: error.message,
       ...(error.reviewTier && { reviewTier: error.reviewTier }) }; }

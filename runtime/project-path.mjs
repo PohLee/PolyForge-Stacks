@@ -33,7 +33,11 @@ function gitDirectories(cwd) {
     cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
   }).trim().split(/\r?\n/);
   const directory = path.resolve(cwd, common);
-  return { root: projectPath(path.dirname(directory)), linked: path.resolve(cwd, git) !== directory };
+  // Only a conventional .git directory has a checkout as its parent. Sibling
+  // bare repositories and separate Git directories must never share a store.
+  const root = path.basename(directory) === '.git' ? path.dirname(directory) : directory;
+  return { root: projectPath(root), linked: path.resolve(cwd, git) !== directory,
+    legacyParent: root === directory ? path.dirname(directory) : undefined };
 }
 
 export const localIgnoreContent = '*\n!.gitignore\n';
@@ -70,11 +74,14 @@ export function runStorage(project, { create = false } = {}) {
   // its Git directory and common directory are the same.
   let primary = local;
   if (hasGitFile(cwd)) {
-    const { root, linked } = gitDirectories(cwd);
+    const { root, linked, legacyParent } = gitDirectories(cwd);
     if (linked) {
+      const key = worktreeKey(cwd);
+      if (legacyParent && lstatSync(path.join(legacyParent, '.polyforge/local/worktrees', key), { throwIfNoEntry: false }))
+        throw Error('Legacy shared worktree store found for ' + key + '. Verify its repository and migrate it to ' + root + ' before continuing.');
       const shared = path.join(root, '.polyforge/local');
       if (create) ensurePrivateStore(shared);
-      primary = path.join(shared, 'worktrees', worktreeKey(cwd));
+      primary = path.join(shared, 'worktrees', key);
     }
   }
   const roots = primary === local ? [local] : [primary, local];

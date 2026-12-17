@@ -4,9 +4,23 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { manageStorage } from '../install/storage.mjs';
-import { runStorage, worktreeKey } from '../runtime/project-path.mjs';
+import { commonRoot, runStorage, worktreeKey } from '../runtime/project-path.mjs';
+import { execFileSync } from 'node:child_process';
 import { withRunLocks } from '../runtime/run-files.mjs';
 import { worktree } from './helpers/worktree.mjs';
+
+test('sibling bare repositories use distinct storage roots', t => {
+  const { main } = worktree(t);
+  const roots = ['a.git', 'b.git'].map(name => {
+    const repo = path.join(main, name), project = repo + '-checkout';
+    execFileSync('git', ['clone', '-q', '--bare', main, repo]);
+    execFileSync('git', ['-C', repo, 'worktree', 'add', '-q', '--detach', project, 'HEAD']);
+    assert.equal(commonRoot(project), repo);
+    assert.equal(commonRoot(repo), repo);
+    return runStorage(project).primary;
+  });
+  assert.notEqual(path.dirname(roots[0]), path.dirname(roots[1]));
+});
 
 function fixture(t) {
   const repo = worktree(t);

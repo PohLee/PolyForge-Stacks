@@ -40,6 +40,8 @@ polyforge start --stack adlc --graph implementation --mode manual --run orders-1
 
 For technical design, omit `--for implementation` and start `technical-design`. A selected import checks the target, transitive dependencies, their shared files and common sources. Missing, duplicated or cyclic dependencies stop admission. A later change outside that scope can proceed independently. Each run retains the original commit. For a scoped amendment, update the affected documents and declarations, regenerate the affected locks and obtain approval on the new commit. The separate signed local revision chain below uses a legacy baseline.
 
+Keep drafts outside the pinned contract folders or in a separate worktree until the design is ready for review. Even adding an untracked file under the selected contract's `technical/` folder changes the verified scope. Run workflow commands from the original, clean checkout.
+
 In a personal harness run, show the owner the contract changes, selected IDs, commit and scope digest in the start proposal. Record the explicit verdict, then retry the same start with the same run ID. Regenerating a lock or writing review text grants no approval. Recovery checks the confirmation receipt again.
 
 In signed assisted mode the project evidence attestor verifies the repository, authorized reviewer, approved PR review and exact reviewed commit. Sign the start with `currentContracts: true`, `initialBaselineReviewed: true` and `approvedPullRequest` containing `repository`, numeric `pullNumber`, numeric `reviewId` and `headSha` equal to the imported commit. The attestor performs the GitHub lookup. The runtime verifies the project-bound signature and the pinned inputs at start and during subsequent validation. Keep `POLYFORGE_AUTHORITY` available and retain the original attestor's public key in that trust file for the life of the run.
@@ -276,6 +278,8 @@ The ADLC 1.0.0 role consolidation is a prelaunch candidate with a changed Pack d
 
 ## Manage shared worktree storage
 
+For bare repositories such as `repos/a.git` and separate Git directories, the shared store lives under the Git common directory itself. Older versions used its parent, which could mix sibling repositories. If a legacy store is reported, stop writers, back up the data and verify the recorded project and repository before moving only that project's keyed directory into the correct repository's `.polyforge/local/worktrees/`. Preserve older releases and backups. A project rollback to a dispatcher without shared storage is blocked while shared checkpoints or confirmations remain.
+
 Run these commands from the main checkout or another worktree of the same repository. Use `--project DIR` to select a repository explicitly. No project installation is required for inspection.
 
 ```sh
@@ -478,12 +482,12 @@ Set started to false for prospective decisions. The final three fields are requi
 
 New personal harness runs require the item in supportingEvidence.risk_brief before presenting merge, technical debt or verification exception decisions, including the exception outcome. Use the same field to explicitly identify other risk requests. The confirmation covers the full item. Changing it requires a new confirmation. Existing checkpoints and signed operator flows retain their original rules.
 
-For a normal-risk exclusion list, use the authoritative current ticket plan. Run this read-only check before asking for any approvals.
+For a normal-risk exclusion list, use the authoritative current ticket plan. Include tickets marked `normal` and the scheduler's equivalent `medium` tier. Run this read-only check before asking for any approvals.
 
 ```sh
 polyforge check-risk --plan technical_tickets.json --data risk.json --locale en
 ```
 
-The second file contains a count and an items array covering every ticket marked normal in the plan, exactly once. The optional choices object maps individual ticket IDs to accept, decline or defer. Omitted choices remain pending. Present every item and route each decision independently. A decline requires revisiting that ticket and the applicable plan before proceeding. The check never records approval. Do not apply a mixed reply to an entire workflow.
+The second file contains a count and an items array covering every ticket in that tier exactly once. The optional choices object maps individual ticket IDs to accept, decline or defer. Omitted choices remain pending. Present every item and route each decision independently. A decline requires revisiting that ticket and the applicable plan before proceeding. The check never records approval. Do not apply a mixed reply to an entire workflow.
 
 These checks verify structure and matching IDs. Reviewers must still verify sources, actual work status, the plan revision and the named reviewer's authority. Free-form conversations outside the dispatcher depend on the agent following these instructions.

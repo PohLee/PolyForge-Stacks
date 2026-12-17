@@ -236,6 +236,9 @@ test('personal discovery upgrades the cache from P5 to P2, binds real actors and
   begin();
   const current = () => hook(opts).routes[0];
   assert.equal(current().subagent.reviewTier, 'P5');
+  assert.deepEqual(current().subagent.scope.rubric, ['risk', 'fit', 'scope']);
+  assert.equal(current().subagent.nodeId, 'candidate-a');
+  assert.equal(current().subagent.readOnly, undefined);
   assert.ok(hook(opts).modelDiscovery);
   recordReviewCatalog(opts, hostModels);
   assert.equal(hook(opts).modelDiscovery, undefined);
