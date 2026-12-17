@@ -403,7 +403,7 @@ test('a project-scoped run honors a decline written by a legacy hook after rollb
 function fixture(version = 'one') {
   const dir = freshTemp('polyforge-install-');
   const launcher = ['bin/polyforge.mjs', 'install/installer.mjs', 'install/project-routing.mjs', 'install/hook-registration.mjs', 'install/harness-hook.mjs',
-    'runtime/owner-language.mjs', 'runtime/run-id.mjs', 'runtime/harness-context.mjs', 'runtime/project-path.mjs'];
+    'runtime/risk-brief.mjs', 'runtime/owner-language.mjs', 'runtime/run-id.mjs', 'runtime/harness-context.mjs', 'runtime/project-path.mjs'];
   for (const f of launcher) {
     fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
     fs.copyFileSync(path.join(root, f), path.join(dir, f));

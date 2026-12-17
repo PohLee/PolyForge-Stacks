@@ -668,6 +668,7 @@ export async function main(args) {
     'status-brief',
     'review-brief',
     'review-catalog',
+    'check-risk',
     'generate-locks',
     'import-baseline',
     'sign-contract-revision',
@@ -755,7 +756,7 @@ export async function main(args) {
     for (let j = 0; j < forwarded.length - 1; j++) {
       if (forwarded[j] === '--project') forwarded[j + 1] = runtimeProject;
       else if (command === 'review-catalog' && forwarded[j] === '--data' && forwarded[j + 1] === '-') continue;
-      else if (['--inputs', '--data', '--key', '--attestation', '--packet'].includes(forwarded[j]))
+      else if (['--inputs', '--data', '--plan', '--key', '--attestation', '--packet'].includes(forwarded[j]))
         forwarded[j + 1] = path.resolve(process.cwd(), forwarded[j + 1]);
     }
     if (!forwarded.includes('--project') && runtimeProject !== project) forwarded.push('--project', runtimeProject);

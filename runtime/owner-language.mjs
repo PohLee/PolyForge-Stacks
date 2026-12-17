@@ -1,3 +1,4 @@
+import { riskGuide } from './risk-brief.mjs';
 export const decisions = new Map([
   ["triage-disposition", "Assess the incoming request"],
   ["admission-route", "Decide whether to add the work to the backlog"],
@@ -223,6 +224,9 @@ const terms = new Map([
 ]);
 
 export const ownerLanguage = [
+  riskGuide,
+  'For a normal-risk exclusion list first run polyforge check-risk --plan technical_tickets.json --data risk.json on the current plan and {count, items}. Present all items separately. This read-only check never grants approval.',
+  'For a risk decision include one item as supportingEvidence.risk_brief. Do not use a workflow-wide confirmation to approve a subset.',
   "For every owner-facing update, review, decision, error and handoff, use the language of the owner's latest message and their product names.",
   "Lead with what changed or is waiting, why, who acts next and what happens next. Before asking, explain what accepting and declining each do, what remains unverified and what this does not authorize.",
   "Keep internal codes, node names and acronyms out of headings and questions. Put exact references, the proposal code, outcome and evidence in supporting details. Preserve the complete proposal. Never translate machine fields or infer approval.",

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { normalTicketIds, checkBatch } from './risk-brief.mjs';
 import { readFileSync } from 'node:fs';
 import { sign } from 'node:crypto';
 import { importLocalContractRevision, signLocalContractRevision } from './local-contract-revision.mjs';
@@ -33,6 +34,7 @@ import {
 } from './engine.mjs';
 
 const usage = `PolyForge portable runtime
+  check-risk --plan FILE --data FILE [--locale zh|en] [--project DIR]
   generate-locks --commit COMMIT [--contract ID] [--root PATH] [--project DIR]
   import-baseline --commit COMMIT [--contract ID] [--for implementation] [--root PATH] [--project DIR]
   sign-contract-revision --commit COMMIT --contract ID --key FILE --key-id ID [--root PATH] [--project DIR]
@@ -74,7 +76,12 @@ try {
   }
   const common = { project: opts.project, runId: opts.run };
   let result;
-  if (command === 'schedule') {
+  if (command === 'check-risk') {
+    if (!opts.plan || !opts.data || Object.keys(opts).some(k => !['plan','data','locale','project'].includes(k)))
+      throw Error('Expected --plan technical_tickets.json --data risk.json');
+    const ids = normalTicketIds(JSON.parse(readFileSync(opts.plan, 'utf8')));
+    result = checkBatch(JSON.parse(readFileSync(opts.data, 'utf8')), ids, opts.locale);
+  } else if (command === 'schedule') {
     if (['enable', 'plan', 'confirm-start', 'confirm-exit', 'confirm-never-started', 'reconcile'].includes(scheduleCommand)) {
       if (!opts.run || !opts.data || Object.keys(opts).some(option => !['run', 'data', 'project'].includes(option)))
         throw new Error('schedule command requires --run and --data; accepts --project');
