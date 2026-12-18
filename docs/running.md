@@ -476,6 +476,10 @@ To avoid owner attestations for independent review, the evidence service signs t
 
 ## Codebase grooming
 
+Start with `polyforge grooming capabilities --project <directory>`. This release is off by default and allows [explicit experimental activation](grooming-activation.md) only. To preview a project-specific audit-only document, run `polyforge grooming activation-template --by "Operator name" --project <directory>`. The command prints JSON and makes no changes. Use `--capabilities grooming-audit,architecture-grooming-offer` to include the post-architecture prompt. The operator should review the scope, versions and acknowledgement before saving the UTF-8 JSON outside the repository and setting `POLYFORGE_GROOMING_ACTIVATION` to its absolute path. No environment name enables grooming automatically.
+
+Choose audit-only access unless you need delivery. Read the [admission evidence protocol](grooming-observations.md) before starting downstream work. Experimental activation alone retains strict evidence checks. Follow the [rule lifecycle](grooming-prevention.md) for prevention and [signed delivery and closure](grooming-closure.md) for findings. The [release checklist](grooming-release.md) includes suspension and rollback.
+
 `codebase-grooming@0.1.0` audits a pinned revision. The Lead Engineer submits and an independent Principal Engineer reviews. A run defaults to `audit-only` and ends with a reviewed report. See [Codebase grooming](codebase-grooming.md#implementation-status) for what is enforced.
 
 ```json
@@ -550,7 +554,7 @@ Run `polyforge grooming lint-ci --data scan.json` after the approved project lin
 
 Scan the same rules at both revisions. Use the [occurrence fingerprint](../shared/adlc/runtime/grooming-ledger.mjs) for stable identity and hash the normalized source construct separately for detecting edits. Ignore changes in line position. A PR scan must cover every occurrence of each listed rule. Use `partial` for narrower coverage. Missing matches then stay pending. Both modes reject new violations, unresolved renames and edits that still violate an expired exemption. A complete PR scan also rejects stale exemptions. An untouched expired occurrence produces a warning. A nonzero exit fails the CI step.
 
-For a scheduled repository scan use `full` and omit the two base fields. Run it against a trusted checkout with write access to the ledger. It queues cleanup for unused or expired exemptions. No scan installs rules or edits source files.
+For a scheduled repository scan use `full` and omit the two base fields. Run it against a trusted checkout with write access to the ledger. It queues cleanup for unused or expired exemptions. Both `full` and `pr` require all active ledger rules in `ruleIds`. Never use a partial scan as a complete CI check. No scan installs rules or edits source files.
 
 Have the host scheduler run `polyforge grooming dispatch-due --project-id orders --repository github.com/acme/orders` regularly. Set `POLYFORGE_GROOMING_DISPATCH` in the trusted host environment to an absolute executable path. It receives one JSON request on stdin containing `projectId`, `repository`, `requestId` and `task`. The adapter handles the following kinds.
 
@@ -559,6 +563,18 @@ Have the host scheduler run `polyforge grooming dispatch-due --project-id orders
 * `exemption-cleanup` opens or updates a cleanup item for the Lead Engineer.
 
 Return JSON on stdout with the same `requestId` and a durable `ref` only after acceptance. Deduplicate deliveries by `requestId` across retries, including a crash before the local receipt is saved. Failed requests stay pending in `grooming due`. The scheduler leaves architecture offers for a human and cannot approve remediation or mark findings fixed.
+
+#### Local scheduled queue
+
+For a file-based handoff, leave `POLYFORGE_GROOMING_DISPATCH` unset. Create an owner-only directory outside the repository on a persistent filesystem that supports hard links. Set `POLYFORGE_GROOMING_OUTBOX` to its absolute path. Run the CLI as the trusted project operator with the same authority and activation settings as the audit. For example, this crontab entry runs every 15 minutes after the operator has configured the host environment.
+
+```cron
+*/15 * * * * POLYFORGE_GROOMING_OUTBOX=/var/lib/polyforge/orders-queue /usr/local/bin/polyforge grooming dispatch-due --project /srv/orders --project-id orders --repository github.com/acme/orders
+```
+
+On Windows, set the same variable for the scheduled account and use Task Scheduler to run the installed CLI with those arguments and absolute Windows paths on the same interval. Keep the ledger and queue on persistent storage across jobs. Do not schedule from an untrusted PR checkout.
+
+Each `<request digest>.json` contains the same request sent to an executable adapter. The queue receipt acknowledges file publication only. The LE or a trusted consumer must still pick up the request, notify the owner or initiate an authorized scoped review. Deduplicate by `requestId` and retain published files until the ledger shows the dispatch receipt. A retry verifies the original content before acknowledging it. A conflicting file or failed publication leaves work pending. To pause, disable the scheduled job and preserve the queue and ledger. Run `grooming due` to inspect outstanding work before restarting.
 
 ## Risk decisions
 

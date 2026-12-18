@@ -14,6 +14,13 @@ export const ledgerEventTypes = Object.freeze([
   'pr-binding', 'maintenance-admission', 'pe-review-receipt',
 ]);
 
+// New writes of delivery and closure are limited to this vocabulary. Older ledgers may hold other
+// records; they stay readable because folding never applies the write-path rules.
+export const deliveryReceiptKinds = Object.freeze(['standalone-maintenance-merge-receipt', 'grooming-delivery-merge-receipt']);
+export const closureKinds = Object.freeze(['standalone-maintenance-closure', 'grooming-finding-closure']);
+export const recordableFindingStatuses = Object.freeze(['deferred', 'rejected', 'returned', 'unresolved', 'reopened', 'closed']);
+const OBJECT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+
 export function emptyLedger({ projectId, repository }) {
   requireThat(present(projectId) && present(repository), 'A grooming ledger needs projectId and repository');
   return { kind: 'grooming-ledger', version: 1, projectId, repository, revision: 0, events: [] };
@@ -46,6 +53,7 @@ export function appendLedgerEvent(ledger, event, expectedRevision) {
   }
   if (expectedRevision !== undefined && expectedRevision !== ledger.revision)
     throw new GroomingBlocked('ledger_revision_conflict', 'Ledger moved from revision ' + expectedRevision + ' to ' + ledger.revision + '. Reload and reconcile before retrying.', { revision: ledger.revision });
+  checkNewEvent(ledger, event);
   const stored = { ...event, revision: ledger.revision + 1 };
   return { ledger: { ...ledger, revision: stored.revision, events: [...ledger.events, stored] }, appended: true, event: stored };
 }
@@ -93,7 +101,10 @@ export function foldLedger(ledger) {
       case 'finding-recorded': state.findings[e.findingId] = { ...(state.findings[e.findingId] ?? {}), ...e.record, findingId: e.findingId, history: [...(state.findings[e.findingId]?.history ?? []), e.eventId] }; break;
       case 'finding-status': {
         const current = state.findings[e.findingId] ?? { findingId: e.findingId, history: [] };
-        if (e.status === 'closed') checkClosure(e.closure, current);
+        if (e.status === 'closed') {
+          checkRecordedClosure(e.closure, current);
+          if (closureKinds.includes(e.closure.kind)) checkClosureFacts(e.closure, current, {});
+        }
         state.findings[e.findingId] = { ...current, status: e.status, statusReason: e.reason, history: [...current.history, e.eventId] };
         break;
       }
@@ -146,7 +157,7 @@ export function foldLedger(ledger) {
       case 'settings-change': state.settings.push(e.record); break;
       case 'run-link': state.runs.push(e.record); break;
       case 'due-work': state.due[e.dueKey] ??= e.record; break;
-      case 'prevention-status': state.prevention[e.ruleId] = { ...(state.prevention[e.ruleId] ?? {}), ...e.record }; break;
+      case 'prevention-status': state.prevention[e.ruleId] = foldPreventionStatus(state.prevention[e.ruleId], e); break;
       case 'incident-referral': state.incidents.push(e.record); break;
       case 'return': state.returns.push(e.record); break;
       // A pull request bound to an approved delivery member. Keyed by repository and PR so a
@@ -167,6 +178,54 @@ export function foldLedger(ledger) {
   }
   return state;
 }
+
+// ---- Prevention lifecycle ---------------------------------------------------
+// A rule becomes active only through verified lifecycle evidence written by
+// runtime/grooming-prevention.mjs. Older records (a free-form status) stay readable
+// but are never active or verified, and cannot change a verified rule.
+
+export const preventionTransitions = Object.freeze({
+  approve: { from: [null], to: 'approved' },
+  install: { from: ['approved'], to: 'installed' },
+  'ci-verify': { from: ['installed'], to: 'ci-verified' },
+  validate: { from: ['ci-verified'], to: 'validated' },
+  accept: { from: ['validated'], to: 'active' },
+  reopen: { from: ['validated', 'active'], to: 'reopened' },
+  rollback: { from: ['approved', 'installed', 'ci-verified', 'validated', 'active', 'reopened'], to: 'rolled-back' },
+  decline: { from: [null, 'approved', 'installed', 'ci-verified', 'validated', 'reopened', 'deferred'], to: 'declined' },
+  defer: { from: [null, 'approved', 'installed', 'ci-verified', 'validated', 'reopened'], to: 'deferred' },
+});
+export const preventionClosedStatuses = Object.freeze(['rolled-back', 'declined', 'deferred', 'reopened']);
+
+/** Fold one prevention-status event into the rule record. Pure: signatures are verified before append. */
+export function foldPreventionStatus(prior, e) {
+  const r = e.record;
+  if (!(isObject(r) && r.kind === 'prevention-lifecycle')) {
+    // Legacy or free-form record: readable, never active, and unable to alter a verified rule.
+    if (prior?.verified) return { ...prior, legacyIgnored: (prior.legacyIgnored ?? 0) + 1 };
+    return { ...(prior ?? {}), ...r, ruleId: e.ruleId, legacy: true, verified: false, active: false };
+  }
+  const spec = preventionTransitions[r.transition];
+  requireThat(spec && r.ruleId === e.ruleId && r.to === spec.to, 'Unknown prevention transition ' + r.transition);
+  const known = prior?.verified === true;
+  const continuing = known && spec.from.includes(prior.status);
+  if (continuing) {
+    requireThat(r.from === prior.status && r.generation === prior.generation && r.sequence === prior.sequence + 1 && r.prev === prior.chainDigest,
+      'Prevention transition ' + r.transition + ' does not follow the recorded lifecycle of ' + e.ruleId);
+  } else {
+    requireThat(spec.from.includes(null) && (!known || preventionClosedStatuses.includes(prior.status)) &&
+      r.from === null && r.sequence === 1 && r.generation === (known ? prior.generation + 1 : 1) && r.prev === (known ? prior.chainDigest : null),
+    'Prevention transition ' + r.transition + ' cannot start or follow the recorded lifecycle of ' + e.ruleId);
+  }
+  const chainDigest = groomingDigest(r);
+  const base = continuing ? prior : { ruleId: e.ruleId, previousGenerations: known ? [...(prior.previousGenerations ?? []), { generation: prior.generation, status: prior.status, chainDigest: prior.chainDigest }] : [] };
+  return { ...base, ...r.summary, ruleId: e.ruleId, status: spec.to, active: spec.to === 'active', verified: true, legacy: false,
+    generation: r.generation, sequence: r.sequence, chainDigest, transition: r.transition, updatedAt: e.at,
+    history: [...(continuing ? prior.history : []), { transition: r.transition, status: spec.to, eventId: e.eventId, at: e.at, digest: chainDigest }] };
+}
+
+/** True only for a rule whose lifecycle evidence reached acceptance. Hosts re-verify signatures before relying on it. */
+export const isPreventionActive = record => record?.verified === true && record.active === true && record.status === 'active';
 
 export const prBindingKey = (repository, pullNumber) => repository + '#' + pullNumber;
 
@@ -194,17 +253,101 @@ export function dueWork(state, now) {
 }
 
 /**
+ * Write-path rules for events that report delivery or closure. A self-reported claim is never a
+ * delivery: a delivery event carries a signed merge receipt, and a finding closes only with a
+ * signed closure that cites those receipts. Hosts verify the signatures before appending.
+ */
+function checkNewEvent(ledger, event) {
+  requireThat(event.type !== 'closure', 'A closure is recorded only as a finding-status closed event with signed closure evidence');
+  if (event.type === 'prevention-status') {
+    const r = event.record;
+    requireThat(present(event.ruleId) && r?.kind === 'prevention-lifecycle' && r.version === 1 &&
+      r.projectId === ledger.projectId && r.repository === ledger.repository && isObject(r.evidence) &&
+      r.evidenceDigest === groomingDigest(r.evidence), 'A new prevention status requires verified lifecycle evidence');
+    foldPreventionStatus(foldLedger(ledger).prevention[event.ruleId], event);
+  }
+  if (event.type === 'delivery') {
+    requireThat(present(event.findingId), 'A delivery event names its finding');
+    requireThat(isObject(event.record) && (deliveryReceiptKinds.includes(event.record.kind) || event.record.kind === 'group-failure'),
+      'A delivery event carries a signed delivery merge receipt, not a self-reported claim');
+  }
+  if (event.type !== 'finding-status') return;
+  requireThat(present(event.findingId) && recordableFindingStatuses.includes(event.status),
+    'A finding status event names its finding and one of ' + recordableFindingStatuses.join(', '));
+  const current = foldLedger(ledger).findings[event.findingId];
+  requireThat(isObject(current) && present(current.runId), 'Finding ' + event.findingId + ' has no recorded grooming finding');
+  if (event.status === 'closed') checkClosure(event.closure, current, { strict: true, ledger, findingId: event.findingId, now: event.at });
+  else if (event.status === 'reopened') requireThat(current.status === 'closed', 'Only a closed finding can be reopened');
+  else requireThat(current.status !== 'closed', 'Reopen a closed finding before recording ' + event.status);
+}
+
+/**
  * PE closes a finding only when the delivered revision is identified, the original check and
  * affected regressions pass and any agreed observation window has elapsed.
+ *
+ * Ledgers written before closure evidence was signed hold looser records. Folding them applies the
+ * legacy rules above. A closure of a current kind, and every newly written closure, must also
+ * carry the verifiable facts below: the delivery receipts it rests on, the merge commit, the
+ * independent PE, a distinct recheck for each of the original check, regressions and
+ * compatibility, the observation window and, for a workaround, proof that it was removed.
  */
-export function checkClosure(closure, finding = {}) {
+function checkRecordedClosure(closure, finding) {
   requireThat(isObject(closure) && present(closure.deliveredRevision) && present(closure.verificationRef), 'Closing a finding needs the delivered revision and verification results');
   requireThat((closure.verifiedBy?.roles ?? []).includes('principal-engineer') && present(closure.verifiedBy.id), 'Only the PE verifies closure');
   requireThat(closure.originalCheck === 'pass' && closure.regressions === 'pass' && closure.compatibility !== 'fail', 'The original check, regressions and compatibility checks must pass');
   requireThat(closure.observationWindowElapsed !== false, 'Wait for the agreed observation window');
   requireThat(closure.workaroundStillPrimary !== true, 'A workaround still serving as the primary path keeps the item open');
   requireThat(!['deferred', 'rejected', 'returned', 'unresolved'].includes(finding.status), 'A ' + finding.status + ' item cannot be marked fixed');
+}
+
+export function checkClosure(closure, finding = {}, options = {}) {
+  checkRecordedClosure(closure, finding);
+  checkClosureFacts(closure, finding, { ...options, strict: true });
   return closure;
+}
+
+function checkClosureFacts(closure, finding, { strict = false, ledger, findingId, now } = {}) {
+  const need = (ok, message) => requireThat(ok, 'Closure evidence: ' + message);
+  need(closureKinds.includes(closure.kind) && closure.version === 1, 'use a versioned ' + closureKinds.join(' or '));
+  need(OBJECT_ID.test(closure.deliveredRevision), 'deliveredRevision must be the merge commit SHA');
+  need(['human', 'agent'].includes(closure.verifiedBy.kind) && closure.verifiedBy.roles.length === 1, 'the verifier is a single-role principal-engineer identity');
+  need(present(closure.executionId), 'the PE review has its own execution ID');
+  const reviewedAt = time(closure.reviewedAt, 'reviewedAt');
+  if (now !== undefined) need(reviewedAt <= time(now, 'now'), 'reviewedAt lies in the future');
+  const refs = ['originalCheckRef', 'regressionsRef', 'compatibilityRef'].map(key => closure[key]);
+  need(closure.compatibility === 'pass' && refs.every(present), 'the original check, regressions and compatibility each pass with their own evidence reference');
+  need(new Set([...refs, closure.verificationRef]).size === refs.length + 1, 'each recheck cites distinct evidence, not the verification run or another check');
+  need(closure.workaroundStillPrimary === false && closure.observationWindowElapsed === true, 'record that no workaround is still primary and that the observation window elapsed');
+  const window = closure.observationWindow;
+  need(isObject(window) && present(window.evidenceRef) && ['elapsed', 'not-required'].includes(window.status), 'the observation window records its status and evidence');
+  if (window.status === 'elapsed') {
+    need(time(window.endedAt, 'observation window endedAt') <= reviewedAt, 'the observation window ended after the PE review');
+    if (window.startedAt !== undefined) need(time(window.startedAt, 'observation window startedAt') <= time(window.endedAt, 'observation window endedAt'), 'the observation window ends before it starts');
+  }
+  if (finding.category === 'workaround' || closure.workaround !== undefined)
+    need(isObject(closure.workaround) && closure.workaround.removed === true && closure.workaround.replacementVerified === true && present(closure.workaround.evidenceRef),
+      'a workaround closes only with proof that the cause is fixed at its owner and the bypass was removed');
+  if (!ledger) {
+    need(!strict, 'closure needs the ledger and finding it closes');
+    return;
+  }
+  // Bind the closure to the delivery receipts recorded for this finding, after any reopening.
+  need(closure.findingId === findingId, 'the closure names a different finding');
+  need(['confirmed', 'reopened'].includes(finding.status) && present(finding.decision?.by), 'only a PE-confirmed finding recorded by its grooming run can close');
+  const digests = closure.mergeReceiptDigests ?? [closure.mergeReceiptDigest];
+  need(Array.isArray(digests) && digests.length > 0 && digests.every(d => typeof d === 'string' && /^sha256:[0-9a-f]{64}$/.test(d)) && new Set(digests).size === digests.length,
+    'cite the digest of each delivery receipt');
+  const receipts = digests.map(digest => ledger.events.find(e => e.type === 'delivery' && e.findingId === findingId && deliveryReceiptKinds.includes(e.record?.kind) &&
+    groomingDigest(e.record) === digest)?.record);
+  need(receipts.every(Boolean), 'every cited delivery receipt must be recorded for this finding');
+  const reopened = ledger.events.findLast(e => e.type === 'finding-status' && e.findingId === findingId && e.status === 'reopened');
+  const last = receipts.reduce((a, b) => time(b.mergedAt, 'mergedAt') >= time(a.mergedAt, 'mergedAt') ? b : a);
+  need(closure.deliveredRevision === last.mergeCommitSha, 'deliveredRevision must be the last merged receipt\'s merge commit');
+  for (const receipt of receipts) {
+    need(time(receipt.observedAt, 'observedAt') <= reviewedAt, 'the PE review predates the merge observation');
+    need(!reopened || time(receipt.mergedAt, 'mergedAt') > time(reopened.at, 'reopened at'), 'a reopened finding needs a new verified delivery');
+    if (window.status === 'elapsed') need(time(receipt.mergedAt, 'mergedAt') <= time(window.endedAt, 'observation window endedAt'), 'the observation window ended before the merge');
+  }
 }
 
 // ---- Dead code observation -------------------------------------------------
@@ -259,8 +402,8 @@ export function assessRemovalCandidate(candidate, { settings, now, previous } = 
         time(p.releasedAt, 'releasedAt') >= time(protection.at, 'protectedAt')))
       return { symbolId: candidate.symbolId, status: 'hold', reasons: ['Recorded protection requires evidence of a subsequent release'] };
   }
-  if ((candidate.possibleConsumers ?? []).some(c => c.status !== 'excluded'))
-    return { symbolId: candidate.symbolId, status: 'unresolved', reasons: ['Possible consumers need investigation'] };
+  if ((candidate.possibleConsumers ?? []).some(c => c?.status !== 'excluded' || !present(c.id) || !present(c.evidenceRef)))
+    return { symbolId: candidate.symbolId, status: 'unresolved', reasons: ['Possible consumers need a named exclusion and supporting evidence'] };
   if (at - time(candidate.introducedAt, 'introducedAt') < s.newSymbolReviewDays * DAY && candidate.integrationStatus !== 'documented')
     return { symbolId: candidate.symbolId, status: 'unresolved', reasons: ['Recently introduced without documented integration status'] };
   if (candidate.materialChangeAt && previous?.observedFrom && time(candidate.materialChangeAt, 'materialChangeAt') > time(previous.observedFrom, 'observedFrom'))
@@ -283,7 +426,8 @@ export function assessRemovalCandidate(candidate, { settings, now, previous } = 
   for (const need of required) {
     if (!present(need?.environment) || !present(need?.consumer))
       return { ...base, status: 'hold', reasons: [...reasons, 'Continuity requires a named environment and consumer'] };
-    const intervals = (candidate.continuity ?? []).filter(i => i.environment === need.environment && i.consumer === need.consumer);
+    const intervals = (candidate.continuity ?? []).filter(i => i.environment === need.environment && i.consumer === need.consumer &&
+      (present(i.sourceRef) || present(i.source)));
     const gap = continuityGap(intervals, observedFrom, at);
     if (gap) return { ...base, status: 'hold', restartFrom: gap.restartFrom,
       reasons: [...reasons, 'Coverage gap for ' + need.environment + '/' + need.consumer + '. Backfill or start a new uninterrupted window.'] };

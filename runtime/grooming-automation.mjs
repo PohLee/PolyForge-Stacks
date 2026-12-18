@@ -1,6 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { isAbsolute } from 'node:path';
-import { appendLedger, readLedger } from './grooming-host.mjs';
+import { randomUUID } from 'node:crypto';
+import { linkSync, lstatSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join, relative, sep } from 'node:path';
+import { appendLedger, readLedger, requirePortableGroomingCapability } from './grooming-host.mjs';
+import { verifyPreventionRecord } from './grooming-prevention.mjs';
 import {
   classifyLintObservation, dueWork, foldLedger, groomingDigest, present, requireThat, time,
 } from '../shared/adlc/runtime/grooming.mjs';
@@ -36,9 +39,10 @@ function occurrenceMap(rows, ruleIds) {
 // CI supplies normalized diagnostics from the configured scanner. Only the
 // project's ledger can grant an exemption. PR scans never write to it.
 export function lintCi(project, input) {
+  requirePortableGroomingCapability(project, 'grooming-audit');
   const { projectId, repository, scan, ruleIds, violations, expectedRevision, headSha } = input;
   requireThat(['pr', 'partial', 'full'].includes(scan), 'Expected pr, partial or full scan');
-  requireThat(Array.isArray(ruleIds) && ruleIds.length && ruleIds.every(present) && Array.isArray(violations),
+  requireThat(Array.isArray(ruleIds) && ruleIds.length && ruleIds.every(present) && new Set(ruleIds).size === ruleIds.length && Array.isArray(violations),
     'Declare the checked ruleIds and violations');
   const head = execFileSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: project, encoding: 'utf8' }).trim();
   requireThat(head === headSha, 'Lint diagnostics do not match the checked-out head');
@@ -52,6 +56,14 @@ export function lintCi(project, input) {
   const ledger = readLedger(project, key);
   requireThat(ledger.revision === expectedRevision, 'Refresh the grooming ledger and repeat the scan');
   const state = foldLedger(ledger);
+  for (const [id, row] of Object.entries(state.prevention)) {
+    if (!row.verified || !row.active || (scan === 'partial' && !ruleIds.includes(id))) continue;
+    requireThat(ruleIds.includes(id), 'Complete scans must include active rules: ' + id);
+    // Approval must be current at acceptance. An installed rule keeps enforcing
+    // after the approval window, provided its signatures and files still match.
+    const verified = verifyPreventionRecord(project, ledger, id, row.lastEvidenceAt);
+    requireThat(verified.active, 'Recheck installed rule ' + id + ': ' + verified.reasons.join(', '));
+  }
   const now = new Date().toISOString();
   const grants = new Map();
   for (const x of Object.values(state.exemptions)) {
@@ -121,20 +133,46 @@ function pendingGroomingWork(state, now) {
   return [...work.values()].filter(task => !state.due[receiptKey(task.dueKey)]);
 }
 
+// Publish each complete request once. A retry after publication but before the
+// ledger receipt must find the same payload. Never replace a conflicting file.
+function queueRequest(directory, request) {
+  const ref = join(directory, request.requestId.slice('sha256:'.length) + '.json');
+  const tmp = ref + '.' + randomUUID() + '.tmp';
+  writeFileSync(tmp, JSON.stringify(request, null, 2) + '\n', { flag: 'wx', mode: 0o600, flush: true });
+  try {
+    try { linkSync(tmp, ref); }
+    catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      requireThat(lstatSync(ref).isFile() && groomingDigest(JSON.parse(readFileSync(ref, 'utf8'))) === groomingDigest(request),
+        'Conflicting grooming request in outbox: ' + ref);
+    }
+  } finally { unlinkSync(tmp); }
+  return { requestId: request.requestId, ref };
+}
+
 // Scheduler adapters must durably deduplicate by requestId. A crash or a
 // concurrent ledger edit between delivery and acknowledgement replays that ID.
-export function dispatchGroomingDue(project, key, command) {
-  requireThat(isAbsolute(command ?? ''), 'Set POLYFORGE_GROOMING_DISPATCH to a trusted absolute executable path');
+export function dispatchGroomingDue(project, key, command, outbox) {
+  requirePortableGroomingCapability(project, 'grooming-audit');
+  requireThat(Boolean(command) !== Boolean(outbox) && isAbsolute(command || outbox || ''),
+    'Set exactly one absolute path for POLYFORGE_GROOMING_DISPATCH or POLYFORGE_GROOMING_OUTBOX');
+  if (outbox) {
+    outbox = realpathSync.native(outbox);
+    const path = relative(realpathSync.native(project), outbox);
+    requireThat(lstatSync(outbox).isDirectory() && (isAbsolute(path) || path === '..' || path.startsWith('..' + sep)),
+      'Use a trusted grooming outbox directory outside the project');
+  }
   const ledger = readLedger(project, key);
   const work = pendingGroomingWork(foldLedger(ledger), new Date().toISOString());
   const dispatched = [];
   let revision = ledger.revision;
   for (const task of work) {
     if (task.kind === 'architecture-offer') continue; // Only a human may answer.
+    requirePortableGroomingCapability(project, 'grooming-audit');
     const id = receiptKey(task.dueKey);
     const requestId = groomingDigest([key.projectId, key.repository, task.dueKey]);
     const request = { ...key, requestId, task };
-    const receipt = JSON.parse(execFileSync(command, [], {
+    const receipt = outbox ? queueRequest(outbox, request) : JSON.parse(execFileSync(command, [], {
       input: JSON.stringify(request), encoding: 'utf8', timeout: 30000, windowsHide: true,
     }));
     requireThat(receipt?.requestId === requestId && present(receipt.ref), 'Dispatcher must return the matching requestId and durable ref');

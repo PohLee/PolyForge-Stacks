@@ -21,7 +21,7 @@ Run experiments in a disposable copy under sandboxed-execution. Keep proposed ed
 
 ## Removal of unused code
 
-Name the environment and consumer for each required coverage interval. Record both `releasedAt` and `releaseEvidenceRef` for each completed protection. A planned release date cannot establish that an experiment, fallback or migration has ended.
+Name the environment and consumer for each required coverage interval and cite the underlying history in `sourceRef` or `source`. For each possible consumer, including dynamically loaded plugins, supply its `id` and an `evidenceRef` before marking it `excluded`. Record both `releasedAt` and `releaseEvidenceRef` for each completed protection. A planned release date cannot establish that an experiment, fallback or migration has ended.
 
 Check for a continuing purpose first. A pending integration, a zero-traffic experiment arm, a disabled fallback and a compatibility adapter are protected. Start the clock from evidence, never from file or commit age. `eligibleAt = observedFrom + deadCodeGraceDays`. Eligibility needs continuous coverage of every applicable environment and consumer across the window; two endpoint snapshots or disconnected intervals are not enough. New use cancels the candidate. A shorter grace period never accelerates an existing candidate. Even at zero days require the checks, proof and review. Never delete on a timer.
 

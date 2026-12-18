@@ -11,45 +11,14 @@ import { foldLedger, prBindingKey } from './grooming-ledger.mjs';
 const sha = value => typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
 const digestRef = value => typeof value === 'string' && /^sha256:[0-9a-f]{64}$/.test(value);
 
-/**
- * Capabilities a host must declare before it may use each grooming path. Versions are the
- * minimum the release supports. `tested` stays false until the activation scenarios in
- * docs/codebase-grooming.md have passed on both hosts; untested capabilities cannot activate.
- * `portableEvidence` names the automated Portable tests that cover the capability so far.
- */
-const portableTest = 'test/grooming-portable.test.mjs';
-const portableVerificationTest = 'test/grooming-verification.test.mjs';
-export const groomingCapabilityMatrix = Object.freeze({
-  'grooming-audit': { portableEvidence: [portableTest, 'test/grooming-evidence.test.mjs'], pack: 'adlc@1.1.0', graphs: ['codebase-grooming@0.1.0'], portable: '@polyforge/stacks@1.2.1', graph: 'Paperclip-PolyForge-Graph (unreleased)', tested: false,
-    requires: ['startRun and node validation through createAdlcHostApi', 'services.groomingLedger', 'services.groomingObservations'] },
-  'grooming-remediation': { portableEvidence: [portableTest], pack: 'adlc@1.1.0', graphs: ['codebase-grooming@0.1.0'], portable: '@polyforge/stacks@1.2.1', graph: 'Paperclip-PolyForge-Graph (unreleased)', tested: false,
-    requires: ['grooming-audit', 'authenticated human owner decisions', 'services.groomingObservations for revalidation'] },
-  'downstream-grooming-enforcement': { portableEvidence: [portableTest, portableVerificationTest], pack: 'adlc@1.1.0', graphs: ['implementation', 'verification', 'request-triage', 'bug-fast-lane', 'architecture-improvement', 'technical-design'],
-    portable: '@polyforge/stacks@1.2.1 (start, resume and exact G5 and request-merge with signed PE receipts and separately attested observations; ordered groups only on a signed group observation)', graph: 'Paperclip-PolyForge-Graph (unreleased)', tested: false,
-    requires: ['grooming-remediation', 'source grooming run and services.groomingLedger to verify the handoff', 'services.groomingPrBindings', 'services.resolveGroomingPeReviewReceipt at G5', 'services.groomingObservations at G5 and before the merge write'] },
-  'maintenance-admission': { portableEvidence: [portableVerificationTest], pack: 'adlc@1.1.0', graphs: ['maintenance-change@0.1.0', 'verification'],
-    portable: '@polyforge/stacks@1.2.1 (verification@0.1.12 with its ordinary contract pins; implementation does not accept the receipt)', graph: 'Paperclip-PolyForge-Graph (unreleased)', tested: false,
-    requires: ['downstream-grooming-enforcement', 'verification start that accepts a host-verified maintenance_admission_receipt', 'verify-maintenance cites that verification run'] },
-  // Separate from maintenance-admission so a host that supports the contracted path does not
-  // silently gain the standalone one. createAdlcHostApi does not implement it yet.
-  'standalone-maintenance-admission': { portableEvidence: [portableVerificationTest, 'test/grooming-closure.test.mjs'], pack: 'adlc@1.1.0', graphs: ['maintenance-change@0.1.0', 'verification@0.1.12'],
-    portable: '@polyforge/stacks@1.2.1 (attestor-signed contract inventory and change observation; verification@0.1.12 without contract pins)', graph: 'disabled until the host implements it', tested: false,
-    requires: ['maintenance-admission', 'a trusted contract-inventory observation of the baseline and the candidate head, refreshed at verification start, G5 and the merge request',
-      'a trusted maintenance-change-observation of the actual diff and contract impact', 'verification@0.1.12 start that accepts standalone_maintenance_admission with empty contract_pins'] },
-  'grooming-merge-delegation': { portableEvidence: [], pack: 'adlc@1.1.0', graphs: ['verification'], portable: 'unsupported', graph: 'requires migration 041, branch sync and delegation opt-in', tested: false,
-    requires: ['downstream-grooming-enforcement', 'assessGroomingMerge on the delegated path', 'services.resolveGroomingPeReviewReceipt', 'services.observeProtectedInputs', 'services.groomingObservations'] },
-  'architecture-grooming-offer': { portableEvidence: [portableTest], pack: 'adlc@1.1.0', graphs: ['architecture-improvement@0.1.0'], portable: '@polyforge/stacks@1.2.1', graph: 'Paperclip-PolyForge-Graph (unreleased)', tested: false,
-    requires: ['run completion event', 'services.groomingLedger for idempotent offers', 'operator prompt surface'] },
-});
-
-/** Check declared host capabilities at admission and resume. Missing support blocks with the interface it needs. */
-export function requireGroomingCapability(declared = {}, capability) {
-  const row = groomingCapabilityMatrix[capability];
-  requireThat(row, 'Unknown grooming capability ' + capability);
-  const host = declared[capability];
-  if (!host?.enabled) throw new GroomingBlocked('grooming_capability_missing', capability + ' is not enabled on this host. Required: ' + row.requires.join('; '), { capability, requires: row.requires });
-  return host;
-}
+// The release compatibility matrix and the activation policy live in grooming-capabilities.mjs.
+// Re-exported here so every host and test reaches the same gate through this module.
+export {
+  groomingCapabilityMatrix, requireGroomingCapability, groomingCapabilityActive, resolveGroomingCapabilities,
+  describeGroomingCapabilities, isResolvedGroomingCapabilities, createGroomingPolicy, releaseCeiling,
+  GROOMING_LEVELS, GROOMING_HOSTS, GROOMING_ACTIVATION_ENV, GROOMING_ACTIVATION_KIND, EXPERIMENT_STATEMENT,
+  experimentalGroomingActivation, parseVersion, compareVersions, placeholderVersion,
+} from './grooming-capabilities.mjs';
 
 export function validateGroomingHandoff(h) {
   requireThat(isObject(h) && h.kind === 'grooming-handoff' && h.version === 1 && present(h.id) && present(h.revision), 'grooming_handoff must be a versioned grooming-handoff');

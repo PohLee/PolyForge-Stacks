@@ -44,7 +44,7 @@ const from = '2026-10-01T00:00:00Z';
 const target = { environment: 'prod', consumer: 'api' };
 const candidate = {
   symbolId: 'catalog.old', introducedAt: from, firstNonUseObservedAt: from, historicalRecordRef: 'trace:1',
-  requiredCoverage: [target], continuity: [{ ...target, from, to: now }],
+  requiredCoverage: [target], continuity: [{ ...target, from, to: now, sourceRef: 'trace:1' }],
   reachabilityReviewRef: 'callers:1', isolatedRemovalRef: 'build:1', recoveryRehearsalRef: 'rollback:1',
 };
 
@@ -54,10 +54,42 @@ test('a blank consumer or environment cannot prove continuous non-use at any gra
     assert.equal(assessRemovalCandidate(candidate, options).status, 'eligible');
     for (const incomplete of [{}, { consumer: 'api' }, { environment: 'prod', consumer: ' ' }]) {
       const verdict = assessRemovalCandidate({ ...candidate, requiredCoverage: [incomplete],
-        continuity: [{ ...incomplete, from, to: now }] }, options);
+        continuity: [{ ...incomplete, from, to: now, sourceRef: 'trace:1' }] }, options);
       assert.equal(verdict.status, 'hold');
     }
   }
+});
+
+test('a dynamic plugin stays unresolved until its registration is excluded with evidence', () => {
+  const review = consumer => assessRemovalCandidate({ ...candidate, possibleConsumers: [consumer] },
+    { now, settings: { deadCodeGraceDays: 0 } });
+  const plugin = { id: 'plugin:catalog', status: 'registered' };
+  assert.equal(review(plugin).status, 'unresolved');
+  assert.equal(review({ ...plugin, status: 'excluded' }).status, 'unresolved');
+  assert.equal(review({ ...plugin, status: 'excluded', evidenceRef: 'registry:retired' }).status, 'eligible');
+});
+
+test('unsupported intervals cannot fill a gap in deployment evidence', () => {
+  const left = '2026-11-01T00:00:00Z', right = '2026-11-02T00:00:00Z';
+  const review = sourceRef => assessRemovalCandidate({ ...candidate, continuity: [
+    { ...target, from, to: left, source: 'history:october' },
+    { ...target, from: left, to: right, sourceRef },
+    { ...target, from: right, to: now, source: 'history:november' },
+  ] }, { now });
+  assert.equal(review(' ').status, 'hold');
+  assert.equal(review('deployment:backfill').status, 'eligible');
+});
+
+test('an experiment enabled on day 10 and retired on day 18 restarts the full 30 days', () => {
+  const day = n => new Date(Date.parse(from) + n * 86_400_000).toISOString();
+  const history = observationHistory([from, { status: 'observing', observedFrom: from }],
+    [day(10), { status: 'protected', releaseCondition: 'experiment retired' }]);
+  const released = { ...candidate, protections: [{ releaseCondition: 'experiment retired', releasedAt: day(18),
+    releaseEvidenceRef: 'experiment:retired' }] };
+  const review = n => assessRemovalCandidate(released, { previous: history, now: day(n) });
+  assert.equal(review(30).status, 'observing');
+  assert.equal(review(30).eligibleAt, day(48));
+  assert.equal(review(48).status, 'eligible');
 });
 
 test('a release date without evidence cannot lift a rollback or experiment protection', () => {

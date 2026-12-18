@@ -10,6 +10,7 @@ import { foldLedger, preventionCandidates, countPatternOccurrences, occurrenceFi
 import {
   validateGroomingHandoff, validateMaintenanceContract, checkMaintenanceCandidate, requireGroomingCapability, isStandaloneMaintenance,
   validateStandaloneMaintenanceContract, checkContractInventory, checkStandaloneChangeEvidence, checkStandaloneAdmissionDecision, STANDALONE_MAINTENANCE,
+  groomingCapabilityActive,
 } from './grooming-delivery.mjs';
 
 // Host-neutral transition checks. Portable and the Graph Host API both build a run adapter
@@ -61,7 +62,7 @@ export function checkGroomingTransition(run, { action, nodeId, outcome, artifact
         requireThat(request.settingsChange.decisions.pe.actor !== actor?.id, 'The starter cannot approve their own settings');
         requireThat(time(request.settingsChange.effectiveAt, 'effectiveAt') <= time(run.now, 'now'), 'Settings are not effective yet');
       }
-      if (request.linkedReport) requireThat(capabilities['grooming-remediation']?.enabled, 'grooming_capability_missing: linked remediation requires the grooming-remediation capability');
+      if (request.linkedReport) requireThat(groomingCapabilityActive(capabilities, 'grooming-remediation'), 'grooming_capability_missing: linked remediation requires the grooming-remediation capability to be active (an activation resolved by the grooming policy)');
       return request;
     }
     if (action === 'submit') {
@@ -72,7 +73,7 @@ export function checkGroomingTransition(run, { action, nodeId, outcome, artifact
     }
     if (action === 'decide') {
       if (['select-remedies', 'approve-remedy', 'route-remedy', 'owner-approval', 'revalidate-approval'].includes(nodeId))
-        requireThat(capabilities['grooming-remediation']?.enabled, 'grooming_capability_missing: remediation requires the grooming-remediation capability');
+        requireThat(groomingCapabilityActive(capabilities, 'grooming-remediation'), 'grooming_capability_missing: remediation requires the grooming-remediation capability to be active (an activation resolved by the grooming policy)');
       return checkGroomingDecision(run, nodeId, outcome, decision);
     }
     return true;
@@ -128,7 +129,7 @@ export function checkGroomingTransition(run, { action, nodeId, outcome, artifact
       return true;
     }
     if (action === 'decide' && nodeId === 'verify-maintenance') {
-      const supported = capabilities['maintenance-admission']?.enabled === true && (!standalone || capabilities[STANDALONE_MAINTENANCE.capability]?.enabled === true);
+      const supported = groomingCapabilityActive(capabilities, 'maintenance-admission') && (!standalone || groomingCapabilityActive(capabilities, STANDALONE_MAINTENANCE.capability));
       requireThat(outcome === (supported ? 'verification-requested' : 'held'),
         supported ? 'Request verification for the admitted candidate' : 'maintenance_admission_unsupported: this host does not declare ' +
           (standalone ? 'standalone-maintenance-admission' : 'maintenance-admission') + ', so verification cannot accept a host-verified maintenance receipt. Hold the item.');
@@ -247,8 +248,15 @@ export function groomingLedgerEvents(run, { action, nodeId, outcome, decisionId,
         continue;
       }
       // The work reference is keyed by the stable source event, so a retried handoff reuses the item.
+      const proposals = run.artifact('prevention_proposals') ?? run.artifact('linked_selection')?.preventionProposals;
+      const rules = proposals?.patterns.filter(p => p.proposal && u.handoff.origin.subjectIds.includes(p.patternId))
+        .map(p => ({ patternId: p.patternId, ruleId: p.proposal.ruleId }));
+      const prevention = rules?.length ? { rules, proposalsDigest: groomingDigest(proposals),
+        humanPeReviewRequired: u.handoff.origin.humanPeReviewRequired, risk: u.handoff.risk.effective,
+        decisions: u.handoff.authority.decisions } : undefined;
       events.push({ ...base('handoff'), eventId: 'handoff:' + u.sourceEventId, workRef: u.sourceEventId,
-        record: { batchId: u.batchId, destination: u.destination, starterRole: u.starterRole, workItem: u.workRef } });
+        record: { batchId: u.batchId, destination: u.destination, starterRole: u.starterRole, workItem: u.workRef,
+          ...(prevention && { prevention }) } });
       if (u.receipt) events.push({ ...base('handoff-receipt'), eventId: 'handoff-receipt:' + u.sourceEventId + ':' + (u.receipt.runId ?? u.receipt.ref),
         workRef: u.sourceEventId, receipt: u.receipt });
     }

@@ -6,7 +6,6 @@ import { projectPath, runStorage, sameProjectPath } from './project-path.mjs';
 import { readRunFile } from './run-files.mjs';
 import { isRunId } from './run-id.mjs';
 import { decisionBytes, decisionSubjects } from './decision-signing.mjs';
-import { isGitObjectId } from '../shared/adlc-creative-team/contracts/git-object-id.mjs';
 import {
   GROOMING_WORKFLOW, MAINTENANCE_WORKFLOW, GroomingBlocked, groomingDigest, stableJson,
   emptyLedger, appendLedgerEvent, foldLedger, planArchitectureOffer, answerArchitectureOffer,
@@ -18,40 +17,127 @@ import {
   approvalSubjectDigest, resolveGroomingSettings, expired, time, prBindingKey,
   maintenanceAdmissionReceipt, checkMaintenanceAdmissionReceipt, requireGroomingCapability, nextGroupStep, requireThat,
   STANDALONE_MAINTENANCE, isStandaloneMaintenance, checkContractInventory, checkStandaloneChangeEvidence,
-  standaloneMaintenanceAdmission, checkStandaloneMaintenanceAdmission, checkClosure, present,
+  standaloneMaintenanceAdmission, checkStandaloneMaintenanceAdmission, checkClosure, present, isObject,
+  closureKinds, deliveryReceiptKinds, recordableFindingStatuses,
+  resolveGroomingCapabilities, groomingCapabilityActive, describeGroomingCapabilities, experimentalGroomingActivation,
+  GROOMING_ACTIVATION_ENV, GROOMING_HOSTS,
 } from '../shared/adlc/runtime/grooming.mjs';
 import { defaultContractsRoot } from './host-observation.mjs';
+import { ASSURANCE, resolveGroomingAssurance } from './grooming-assurance.mjs';
+import { enforceTrustedAdmission } from './grooming-external-evidence.mjs';
+import { checkPreventionExemption, preparePreventionEvent } from './grooming-prevention.mjs';
+import {
+  MERGE_RECEIPT_KIND, CLOSURE_KIND, LEGACY_MERGE_KIND, LEGACY_CLOSURE_KIND, DELIVERY_VERIFICATION_VERSIONS, provableDestinations,
+  mergeReceiptSigningMessage, closureSigningMessage, deliveryRoute, unprovenRoute, checkMergeObservation, checkMergedHead, sameSubject,
+  deliveryEventId, closureEventId, receiptsOfClosure, checkGroupReceipts, checkClosureAgainstReceipts,
+} from './grooming-closure.mjs';
 
 // Portable host for codebase grooming: the project ledger, architecture follow-up offers and
 // the domain hook. Local records are owner-only files; they are never Paperclip decisions.
 
-// Capabilities this Portable release enables. Merge delegation stays disabled because the
-// Portable sync-grant path cannot run the grooming checks.
-export const portableGroomingCapabilities = Object.freeze({
-  'grooming-audit': { enabled: true },
-  'grooming-remediation': { enabled: true },
-  'architecture-grooming-offer': { enabled: true },
+// What this Portable release implements. This is support, never activation: a capability runs only
+// when the operator's activation document (see below) turns it on at a level the release permits.
+// Merge delegation stays unsupported because the Portable sync-grant path cannot run the grooming checks.
+const capabilityVersion = '0.1.0';
+export const portableGroomingSupport = Object.freeze({
+  'grooming-audit': { enabled: true, version: capabilityVersion },
+  'grooming-remediation': { enabled: true, version: capabilityVersion },
+  'architecture-grooming-offer': { enabled: true, version: capabilityVersion },
   // Start, resume, PR binding and exact G5 verify the carried handoff against the local source
   // run and ledger. G5 and the merge request each need their own signed observation and a
   // signed PE receipt for the exact head.
-  'downstream-grooming-enforcement': { enabled: true, limits: [
+  'downstream-grooming-enforcement': { enabled: true, version: capabilityVersion, limits: [
     'PE review receipts must be signed by a principal-engineer key in the trust file; manual-origin work needs a human key',
     'revalidation and merge observations come only from a signed evidence-attestor attestation; without one the batch holds',
     'ordered multi-PR groups proceed only on a signed group observation of every prior stage; an attested failure blocks the group revision'] },
   // verification@0.1.12 accepts the receipt only alongside its ordinary product and technical
   // contract pins and their signed start attestation. The receipt adds checks; it replaces none.
-  'maintenance-admission': { enabled: true, version: '0.1.0', limits: [
+  'maintenance-admission': { enabled: true, version: capabilityVersion, limits: [
     'only verification accepts maintenance_admission_receipt; implementation is produced by implement-maintenance',
     'verification still needs current product and technical contract pins with a signed start attestation',
     'the verification scope must list every admitted acceptance ID and regression check'] },
   // Maintenance for a project with no product or technical contracts. Every fact that makes the
   // path applicable comes from a signed evidence attestor; local records can only refuse it.
-  'standalone-maintenance-admission': { enabled: true, version: '0.1.0', limits: [
+  'standalone-maintenance-admission': { enabled: true, version: capabilityVersion, limits: [
     'the contract inventory and the actual diff are signed by a project evidence attestor; Portable cannot observe contracts held outside this repository itself',
     'local runs that pin product or technical contracts, and a committed ' + defaultContractsRoot + '/INDEX.json at the baseline or head, refuse the path',
     'one delivery member, private change kinds only, no consumers or compatibility obligations; code-delivery is not extended'] },
   'grooming-merge-delegation': { enabled: false, reason: 'the Portable sync-grant path cannot run the grooming checks; grooming work uses exact G5' },
 });
+
+// ---- Activation ---------------------------------------------------------------------------------
+// The operator opts in with a JSON document at the absolute path in POLYFORGE_GROOMING_ACTIVATION,
+// kept outside the repository like the trust file. See docs/grooming-activation.md. Every gate reads
+// it again, so revoking it, letting it expire or upgrading the host or pack stops grooming at the
+// next admission, resume or transition.
+
+const packageFile = new URL('../package.json', import.meta.url);
+const packDefinitionFile = new URL('../dist/portable/adlc/definition.json', import.meta.url);
+
+/** The identity of this Portable build and the project it serves. Unknown versions fail closed. */
+export function portableGroomingHost(project) {
+  let version;
+  try {
+    const manifest = JSON.parse(readFileSync(packageFile, 'utf8'));
+    if (manifest.name === GROOMING_HOSTS.portable.id) version = manifest.version;
+  } catch { /* an unreadable manifest leaves the version unknown, which no capability accepts */ }
+  return { id: GROOMING_HOSTS.portable.id, version, scopeId: projectPath(project) };
+}
+
+/** The ADLC pack a run was started under, or the pack this release ships when no run is given. */
+export function portableGroomingPack(state) {
+  if (state?.packVersion) return { id: state.packId ?? 'adlc', version: state.packVersion };
+  try {
+    const definition = JSON.parse(readFileSync(packDefinitionFile, 'utf8'));
+    return { id: definition.id, version: definition.version };
+  } catch { return { id: 'adlc', version: undefined }; }
+}
+
+/** The operator's activation document, `undefined` when none is configured, or a blocker for an unreadable one. */
+function readPortableActivation() {
+  const file = process.env[GROOMING_ACTIVATION_ENV];
+  if (!file) return { activation: undefined };
+  const blocked = (code, message) => ({ problem: new GroomingBlocked(code, message) });
+  if (!path.isAbsolute(file)) return blocked('grooming_activation_invalid', GROOMING_ACTIVATION_ENV + ' must be an absolute path');
+  let document;
+  try { document = JSON.parse(readFileSync(file, 'utf8')); }
+  catch (error) { return blocked('grooming_activation_invalid', GROOMING_ACTIVATION_ENV + ' is unreadable or not JSON: ' + error.message); }
+  // The document names its project the way the host does, so a copied file cannot move to another project.
+  if (typeof document?.scope?.id === 'string' && path.isAbsolute(document.scope.id)) document = { ...document, scope: { ...document.scope, id: projectPath(document.scope.id) } };
+  return { activation: document };
+}
+
+/**
+ * The capabilities active for this project right now. Each entry is `{ enabled: true, level, version }`
+ * or `{ enabled: false, code, reason }`. Only a map from this function passes the grooming gates.
+ */
+export function resolvePortableGroomingCapabilities(project, { state, now = new Date().toISOString() } = {}) {
+  const { activation, problem } = readPortableActivation();
+  return resolveGroomingCapabilities({ declared: portableGroomingSupport, activation, activationProblem: problem?.blocker,
+    host: portableGroomingHost(project), pack: portableGroomingPack(state), now });
+}
+
+/** Block unless the capability is active for this project. Call before any write a capability covers. */
+export function requirePortableGroomingCapability(project, capability, { state } = {}) {
+  return requireGroomingCapability(resolvePortableGroomingCapabilities(project, { state }), capability);
+}
+
+/** Whether the capability is active for this project, for paths that skip quietly when it is not. */
+export function portableGroomingCapabilityActive(project, capability, { state } = {}) {
+  return groomingCapabilityActive(resolvePortableGroomingCapabilities(project, { state }), capability);
+}
+
+/**
+ * The document an operator saves to opt into the experiment for this project. Nothing is written.
+ * It pins this build, lists the capabilities to turn on and records who accepts the experiment.
+ */
+export function portableExperimentalActivation(project, { acknowledgedBy, capabilities, acknowledgedAt, expiresAt } = {}) {
+  const names = capabilities ?? Object.keys(portableGroomingSupport).filter(name => portableGroomingSupport[name].enabled);
+  const unknown = names.filter(name => !portableGroomingSupport[name]?.enabled);
+  if (unknown.length) throw new Error('This Portable release cannot activate: ' + unknown.join(', '));
+  return experimentalGroomingActivation({ scope: projectPath(project), host: portableGroomingHost(project), pack: portableGroomingPack(),
+    capabilities: Object.fromEntries(names.map(name => [name, portableGroomingSupport[name].version])), acknowledgedBy, acknowledgedAt, expiresAt });
+}
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 
@@ -162,6 +248,16 @@ const ledgerKey = state => {
 /** Domain hook called from runtime/domain.mjs before a transition is applied. */
 export function validatePortableGrooming({ state, graph, node, action, payload }) {
   if (!isGroomingGraph(graph.id)) return;
+  // Admission, every later transition and recovery all pass the activation policy again.
+  const capabilities = resolvePortableGroomingCapabilities(state.project, { state });
+  requireGroomingCapability(capabilities, 'grooming-audit');
+  if (graph.id === MAINTENANCE_WORKFLOW || state.inputs?.grooming_request?.auditIntent === 'audit-and-remediate')
+    requireGroomingCapability(capabilities, 'grooming-remediation');
+  if (graph.id === MAINTENANCE_WORKFLOW) {
+    requireGroomingCapability(capabilities, 'maintenance-admission');
+    if (isStandaloneMaintenance(state.artifacts?.maintenance_contract?.value))
+      requireGroomingCapability(capabilities, STANDALONE_MAINTENANCE.capability);
+  }
   if (state.inputs?.standalone_maintenance_admission !== undefined)
     throw new Error('Only verification@0.1.12 accepts standalone_maintenance_admission');
   if (action === 'recover') {
@@ -181,7 +277,7 @@ export function validatePortableGrooming({ state, graph, node, action, payload }
   if (action === 'start' && graph.id === MAINTENANCE_WORKFLOW) {
     const verified = verifyLocalHandoff(state.project, validateGroomingHandoff(state.inputs.grooming_handoff), MAINTENANCE_WORKFLOW);
     checkDownstreamStarter(verified.handoff, localStarter(state));
-    checkAdmissionEvidence(verified);
+    checkAdmissionEvidence(verified, { state, payload, purpose: 'maintenance-admission' });
   }
   // Resume re-verifies the handoff against the source run and ledger, as for other receivers.
   if (action !== 'start' && graph.id === MAINTENANCE_WORKFLOW) verifyLocalHandoff(state.project, validateGroomingHandoff(state.inputs.grooming_handoff), MAINTENANCE_WORKFLOW);
@@ -199,7 +295,7 @@ export function validatePortableGrooming({ state, graph, node, action, payload }
     (action === 'submit' && ['confirm', 'prevent-recurrence', 'load-linked-report'].includes(node?.id));
   const ledger = needsLedger ? readLedger(state.project, key) : undefined;
   checkGroomingTransition(run, {
-    action, nodeId: node?.id, outcome: payload.outcome, artifacts, ledger, capabilities: portableGroomingCapabilities,
+    action, nodeId: node?.id, outcome: payload.outcome, artifacts, ledger, capabilities,
     actor: action === 'submit' ? { id: payload.actor, session: payload.session } : state.startedBy,
     decision: action === 'decide' ? { id: undefined, actor: { id: payload.actor, session: payload.session, kind: payload.kind, roles: payload.roles }, grooming: payload.grooming } : undefined,
     evidence,
@@ -409,6 +505,7 @@ function sourceHandoff(project, handoffId) {
  * at G5, where the pull request author is known.
  */
 export function recordPeReviewReceipt(project, receipt, now = new Date().toISOString()) {
+  requirePortableGroomingCapability(project, 'downstream-grooming-enforcement');
   if (!verifyReceiptSignature(project, receipt))
     throw new GroomingBlocked('grooming_pe_receipt_unverified', 'The receipt must be signed by its reviewer, a principal-engineer key in the trust file');
   const found = sourceHandoff(project, receipt.handoffId);
@@ -539,14 +636,15 @@ function verifyDownstreamHandoff(state, graphId, { mergeStep = false, deliveredA
     throw new Error('standalone_maintenance_admission requires verification@0.1.12 and its maintenance_admission_receipt');
   if (receipt === undefined) return verifyLocalHandoff(state.project, handoff, graphId);
   if (graphId !== 'verification') throw new Error('Only verification accepts a maintenance_admission_receipt');
-  requireGroomingCapability(portableGroomingCapabilities, 'maintenance-admission');
+  const capabilities = resolvePortableGroomingCapabilities(state.project, { state });
+  requireGroomingCapability(capabilities, 'maintenance-admission');
   const verified = verifyLocalHandoff(state.project, handoff, MAINTENANCE_WORKFLOW, deliveredAt);
   const maintenance = readMaintenanceRun(state.project, receipt?.maintenanceRunId);
   const { receipt: expected, standalone, contract, candidate } = localMaintenanceReceipt(maintenance, state.runId, { routed: mergeStep });
   requireThat(expected.handoffDigest === groomingDigest(verified.handoff), 'The maintenance run was admitted under another grooming handoff');
   checkMaintenanceAdmissionReceipt(receipt, expected, state.inputs.pr_head);
   if (standalone) {
-    requireGroomingCapability(portableGroomingCapabilities, STANDALONE_MAINTENANCE.capability);
+    requireGroomingCapability(capabilities, STANDALONE_MAINTENANCE.capability);
     requireThat(graphId === 'verification' && state.graphVersion === '0.1.12', 'Standalone maintenance requires verification@0.1.12');
     checkStandaloneMaintenanceAdmission(carried, standalone);
     const pins = state.inputs.contract_pins;
@@ -586,10 +684,15 @@ export function validatePortableDownstream({ state, graph, node, action, payload
     return;
   }
   if (!groomingDestinations.includes(graph.id)) throw new Error(graph.id + ' does not accept grooming work');
+  // Grooming work keeps its authority downstream only while the capabilities that enforce it are active.
+  // Start, resume, recovery, G5 and the merge request all arrive here, so a lapsed activation stops them.
+  const capabilities = resolvePortableGroomingCapabilities(state.project, { state });
+  requireGroomingCapability(capabilities, 'grooming-remediation');
+  requireGroomingCapability(capabilities, 'downstream-grooming-enforcement');
   const verified = verifyDownstreamHandoff(state, graph.id, { mergeStep });
   if (action === 'start') {
     checkDownstreamStarter(verified.handoff, payload.starter ?? localStarter(state), graph.id);
-    checkAdmissionEvidence(verified);
+    checkAdmissionEvidence(verified, { state, payload, purpose: 'downstream-admission' });
   }
   if (verified.standalone && (action === 'start' || mergeStep)) checkCurrentStandaloneEvidence(state, verified, payload);
   if (needsBindings) {
@@ -692,11 +795,22 @@ function checkGroupHistory(state, handoff, ledger, group, now) {
 }
 
 /**
- * Downstream admission on Portable relies on the retained revalidation the grooming run recorded.
- * Its attested external evidence must still be within externalEvidenceMaxAgeHours; otherwise the
- * receiver holds until a linked grooming run refreshes it.
+ * Admission of a handoff-carrying run (downstream or maintenance start).
+ *
+ * Production, the default, re-observes at admission: the receiving run's start must be attested
+ * by a project evidence attestor over a fresh observation that is bound to this handoff version,
+ * this run and this purpose, and it must retain the batch (see grooming-external-evidence.mjs).
+ * Only an explicit `experimental` level, chosen by the host gate or the protected trust file and
+ * never by run input, keeps the older check below: the revalidation the grooming run recorded
+ * must still be within externalEvidenceMaxAgeHours, otherwise the receiver holds until a linked
+ * grooming run refreshes it. That check looks only at the past and is not production evidence.
  */
-function checkAdmissionEvidence(verified, now = new Date().toISOString()) {
+function checkAdmissionEvidence(verified, context = {}, now = new Date().toISOString()) {
+  if (!context.state || resolveGroomingAssurance(context.state.project).mode !== ASSURANCE.experimental ||
+      requirePortableGroomingCapability(context.state.project, 'downstream-grooming-enforcement', { state: context.state }).level !== 'experimental')
+    return enforceTrustedAdmission({ project: context.state?.project, receiving: context.state, payload: context.payload, verified,
+      purpose: context.purpose, readRun: runId => readLocalRun(context.state.project, runId), now,
+      requireCapability: (project, capability) => requirePortableGroomingCapability(project, capability, { state: context.state }) });
   const { handoff, source, state } = verified;
   const record = state.revalidations.find(r => r.batchId === handoff.delivery.batchId && r.decisionId === handoff.authority.latestRevalidation);
   const observedAt = record?.facts?.externalEvidence?.observedAt;
@@ -770,6 +884,8 @@ function offerContext(project, state) {
 /** Persist one offer per project and completed architecture-improvement run. */
 export function recordArchitectureOffer(project, state, now = new Date().toISOString()) {
   if (state?.graphId !== 'architecture-improvement' || state.active?.length) return null;
+  // An inactive offer capability leaves the architecture run exactly as it was: no offer, no ledger write.
+  if (!portableGroomingCapabilityActive(project, 'architecture-grooming-offer', { state })) return null;
   const context = offerContext(project, state);
   const decision = (state.decisions ?? []).findLast(d => d.nodeId === 'authorize-tech-debt');
   const offer = planArchitectureOffer({ ...context, now, run: { id: state.runId, graphId: state.graphId, ends: state.ends,
@@ -800,6 +916,7 @@ function projectOffers(project, runs) {
 }
 
 export function listOffers(project) {
+  if (!portableGroomingCapabilityActive(project, 'architecture-grooming-offer')) return [];
   const runs = localRuns(project);
   return projectOffers(project, runs).filter(o => ['pending', 'later'].includes(o.status)).map(o => ({ ...o,
     activeReviews: activeReviews(runs, o) }));
@@ -810,6 +927,7 @@ export function listOffers(project) {
  * runId carried in the answer, so a retried answer reuses the same run.
  */
 export function answerOffer({ project, offerId, answer, start }) {
+  requirePortableGroomingCapability(project, 'architecture-grooming-offer');
   const lock = path.join(groomingDirectory(project, { create: true }), 'offer-' + sha256(offerId));
   return withFileLock(lock, () => applyOfferAnswer(project, offerId, answer, start));
 }
@@ -864,11 +982,11 @@ function applyOfferAnswer(project, offerId, answer, start) {
 // offers are written only by their transitions.
 const recordableTypes = ['observation', 'exemption', 'handoff-receipt', 'delivery', 'finding-status', 'prevention-status'];
 
-const standaloneMergeKind = 'standalone-maintenance-merge-receipt';
-const standaloneClosureKind = 'standalone-maintenance-closure';
-
-export const standaloneMergeSigningMessage = (project, receipt) => signingMessage('polyforge-' + standaloneMergeKind + '-v1', project, receipt);
-export const standaloneClosureSigningMessage = (project, closure) => signingMessage('polyforge-' + standaloneClosureKind + '-v1', project, closure);
+export const standaloneMergeSigningMessage = (project, receipt) => mergeReceiptSigningMessage(project, { ...receipt, kind: LEGACY_MERGE_KIND });
+export const standaloneClosureSigningMessage = (project, closure) => closureSigningMessage(project, { ...closure, kind: LEGACY_CLOSURE_KIND });
+/** Bytes the evidence attestor signs for a merge receipt, and the PE signs for a closure, of the current kinds. */
+export const deliveryMergeSigningMessage = mergeReceiptSigningMessage;
+export const findingClosureSigningMessage = closureSigningMessage;
 
 function verifyApproval(project, state, decision, nodeId, subjectName, role, humanRequired) {
   const key = trustConfig(project)?.keys.find(k => k.id === decision?.actor && k.id === decision.authority?.keyId &&
@@ -877,130 +995,201 @@ function verifyApproval(project, state, decision, nodeId, subjectName, role, hum
   requireThat(key && decision.authorityVerified === true && decision.subjectsSigned === true && /^[a-f0-9]{64}$/.test(decision.signedCheckpoint) &&
     subject && stableJson(subject) === stableJson(decision.subjects?.[subjectName]) && verifiesSignature(key,
       decisionBytes(state, { id: nodeId, type: 'decision' }, decision, decision.signedCheckpoint), decision.authority.signature),
-  'Standalone delivery needs the signed ' + nodeId + ' approval of the exact ' + subjectName);
+  'Delivery needs the signed ' + nodeId + ' approval of the exact ' + subjectName);
 }
 
-// The receipt is issued after the PR provider confirms the actual merge of this completed request.
-function standaloneDeliverySubject(project, state, deliveredAt) {
+// The PE and owner approvals the handoff names must be the signed decisions of the source run.
+function verifySourceApprovals(project, source, handoff) {
+  for (const approval of handoff.authority.decisions) {
+    const decisionId = approval.id.slice(0, -(handoff.delivery.batchId.length + 1));
+    const stored = source.decisions?.find(d => d.id === decisionId);
+    requireThat(stored && ['approve-remedy', 'owner-approval'].includes(stored.nodeId), 'The source run has no signed approval ' + decisionId);
+    const owner = stored.nodeId === 'owner-approval';
+    verifyApproval(project, source, stored, stored.nodeId, 'reviewed_grooming_report', owner ? 'human-owner' : 'principal-engineer', owner || handoff.origin.humanPeReviewRequired);
+  }
+}
+
+const sortedUnique = values => [...new Set(values.filter(Boolean))].sort();
+
+/**
+ * Everything the host can prove about a completed verification run that carries grooming work, on
+ * every provable route: contracted maintenance, standalone maintenance and ordinary verification.
+ * The receipt is issued only after the PR provider confirms the actual merge of this completed request.
+ */
+function deliverySubject(project, state, deliveredAt) {
   const end = state.events?.findLast(e => e.type === 'end' && e.nodeId === 'implementation-merge-requested');
-  requireThat(sameProjectPath(projectPath(project), state.project) && state.graphId === 'verification' && state.graphVersion === '0.1.12' &&
-    state.inputs?.standalone_maintenance_admission && !state.active?.length && !state.supersededBy && end &&
-    state.ends?.some(e => e.nodeId === end.nodeId), 'Standalone delivery needs a completed local verification merge request');
+  requireThat(sameProjectPath(projectPath(project), state.project) && state.graphId === 'verification' &&
+    DELIVERY_VERIFICATION_VERSIONS.includes(state.graphVersion) && isObject(state.inputs?.grooming_handoff) && !state.active?.length &&
+    !state.supersededBy && end && state.ends?.some(e => e.nodeId === end.nodeId),
+  'Delivery needs a completed local verification merge request that carries its grooming handoff');
   const finishedAt = time(end.time, 'merge request completion');
   requireThat(!deliveredAt || time(deliveredAt, 'mergedAt') >= finishedAt, 'The recorded merge predates the completed Verification request');
-  const verified = verifyDownstreamHandoff(state, state.graphId, { mergeStep: true, deliveredAt: deliveredAt ?? end.time });
-  const { handoff, maintenance: admission, standalone, candidate } = verified;
-  const recordedAdmission = verified.state.admissions[admission.receiptId];
-  const binding = verified.state.prBindings[prBindingKey(admission.repository, admission.pullNumber)];
-  requireThat(standalone && recordedAdmission?.verificationRunId === state.runId && binding?.workRef === verified.workRef &&
-    binding.handoffId === handoff.id, 'Standalone delivery needs the accepted maintenance admission and its bound PR');
-  const findingId = handoff.origin.subjectIds[0];
-  requireThat(handoff.origin.subjectIds.length === 1 && Object.hasOwn(verified.state.findings, findingId) &&
-    verified.contract.subjectIds.includes(findingId), 'Standalone delivery needs the finding approved in the accepted handoff');
+  const hasReceipt = state.inputs.maintenance_admission_receipt !== undefined;
+  const destination = state.inputs.grooming_handoff.delivery?.destination;
+  // A handoff to any other graph has no delivery chain this host can check. Hold; never infer it.
+  if (!hasReceipt && destination !== 'verification') throw unprovenRoute(destination);
+  const verified = verifyDownstreamHandoff(state, 'verification', { mergeStep: true, deliveredAt: deliveredAt ?? end.time });
+  const { handoff, workRef, source, standalone } = verified;
+  const route = deliveryRoute({ destination: handoff.delivery.destination, hasMaintenanceReceipt: hasReceipt, standalone: Boolean(standalone) });
+  const ledgerState = verified.state;
+  const pr = state.inputs.pr_head;
+  const admission = verified.maintenance;
+  if (admission) {
+    const recorded = ledgerState.admissions[admission.receiptId];
+    requireThat(recorded?.verificationRunId === state.runId, 'Delivery needs the accepted maintenance admission and its bound PR');
+  }
+  const binding = ledgerState.prBindings[prBindingKey(pr.repository, pr.pullNumber)];
+  requireThat(binding?.workRef === workRef && binding.handoffId === handoff.id, 'Delivery needs the accepted handoff and its bound PR');
+  const member = handoff.delivery.deliveryGroupMembers.find(m => m.memberId === binding.memberId);
+  requireThat(member && member.repository === pr.repository, 'The bound PR must belong to an approved delivery member');
+  const findingIds = sortedUnique(handoff.origin.subjectIds);
+  requireThat(findingIds.length === handoff.origin.subjectIds.length && findingIds.every(id => {
+    const finding = ledgerState.findings[id];
+    return isObject(finding) && ['confirmed', 'reopened'].includes(finding.status) && present(finding.runId) && present(finding.decision?.by);
+  }), 'Delivery needs the PE-confirmed findings approved in the accepted handoff');
+  if (verified.contract) requireThat(stableJson(sortedUnique(verified.contract.subjectIds)) === stableJson(findingIds), 'Delivery needs the finding approved in the accepted handoff');
+  verifySourceApprovals(project, source, handoff);
 
   const g5 = state.decisions?.findLast(d => d.nodeId === 'g5');
   const request = state.artifacts?.implementation_merge_request;
   const manifest = state.artifacts?.verification_manifest;
-  const pr = state.inputs.pr_head;
   requireThat(g5?.outcome === 'accept' && state.completed?.g5?.outcome === 'accept' && request?.nodeId === 'request-merge' &&
     request.attempt === state.completed?.['request-merge']?.attempt && manifest?.nodeId === 'verify-head' &&
-    manifest.value?.checkoutSha === pr.headSha, 'Standalone delivery needs the exact completed Verification outputs and G5');
+    manifest.value?.checkoutSha === pr.headSha, 'Delivery needs the exact completed Verification outputs and G5');
   verifyApproval(project, state, g5, 'g5', 'verification_manifest', 'human-owner', true);
-  const maintenance = readMaintenanceRun(project, admission.maintenanceRunId);
-  const approval = maintenance.decisions?.find(d => d.id === admission.admissionDecisionId);
-  verifyApproval(project, maintenance, approval, 'admit-maintenance', 'maintenance_contract', 'principal-engineer', handoff.origin.humanPeReviewRequired);
+  let maintenance;
+  if (admission) {
+    maintenance = readMaintenanceRun(project, admission.maintenanceRunId);
+    const approval = maintenance.decisions?.find(d => d.id === admission.admissionDecisionId);
+    verifyApproval(project, maintenance, approval, 'admit-maintenance', 'maintenance_contract', 'principal-engineer', handoff.origin.humanPeReviewRequired);
+  }
   const output = request.value;
   requireThat(output?.decisionId === g5.id && output.runId === state.runId && output.repository === pr.repository &&
-    output.pullNumber === pr.pullNumber && output.headSha === pr.headSha && output.headSha === candidate.headSha &&
+    output.pullNumber === pr.pullNumber && output.headSha === pr.headSha && (!verified.candidate || output.headSha === verified.candidate.headSha) &&
     output.manifest?.id === g5.subjects.verification_manifest.id && output.manifest?.revisionId === g5.subjects.verification_manifest.version,
   'The completed merge request must bind the signed G5, Verification manifest and admitted candidate');
-  const subject = { kind: standaloneMergeKind, version: 1, projectId: handoff.origin.projectId, repository: output.repository,
-    pullNumber: output.pullNumber, headSha: output.headSha, decisionId: g5.id, manifestId: output.manifest.id, revisionId: output.manifest.revisionId,
-    manifestDigest: groomingDigest(manifest.value), requestDigest: groomingDigest(output), handoffId: handoff.id, findingId,
-    verificationRunId: state.runId, admissionReceiptId: admission.receiptId };
-  const assignments = [state.assignments?.['request-merge'], maintenance.assignments?.['prepare-maintenance'],
-    maintenance.assignments?.['implement-maintenance']];
-  const authors = [output.authorAgentId, ...assignments.map(a => a?.actor)];
-  const executions = [g5.session, ...assignments.map(a => a?.session)];
-  return { subject, authors, executions, humanPeRequired: handoff.origin.humanPeReviewRequired };
+  const pins = state.inputs.contract_pins;
+  if (route !== 'maintenance-standalone')
+    requireThat(Array.isArray(pins) && pins.length > 0, 'Delivery of contracted work needs the product and technical contract pins verified at G5');
+  const settings = validateGroomingRequest(source.inputs.grooming_request).settings;
+  const context = state.artifacts?.merge_context?.value;
+  const mergeAuthors = [context?.authorAgentId ?? context?.risk?.authorAgentId].filter(Boolean).map(id => ({ id }));
+  const peReview = resolvePeReceipt(project, ledgerState, { handoff, pr, now: end.time, settings, authors: mergeAuthors });
+  requireThat(peReview.receipt, 'Delivery needs the signed PE review of ' + pr.repository + '#' + pr.pullNumber + ' at ' + pr.headSha +
+    (peReview.errors?.length ? ': ' + peReview.errors.join('; ') : ''));
+
+  let subject;
+  if (route === 'maintenance-standalone') {
+    // The original standalone subject, unchanged, so receipts already in a ledger keep verifying.
+    subject = { kind: LEGACY_MERGE_KIND, version: 1, projectId: handoff.origin.projectId, repository: output.repository,
+      pullNumber: output.pullNumber, headSha: output.headSha, decisionId: g5.id, manifestId: output.manifest.id, revisionId: output.manifest.revisionId,
+      manifestDigest: groomingDigest(manifest.value), requestDigest: groomingDigest(output), handoffId: handoff.id, findingId: findingIds[0],
+      verificationRunId: state.runId, admissionReceiptId: admission.receiptId };
+    requireThat(findingIds.length === 1 && handoff.delivery.deliveryGroupMembers.length === 1, 'Standalone delivery covers one finding and one member');
+  } else {
+    subject = { kind: MERGE_RECEIPT_KIND, version: 1, route, projectId: handoff.origin.projectId, repository: output.repository,
+      pullNumber: output.pullNumber, headSha: output.headSha, decisionId: g5.id, manifestId: output.manifest.id, revisionId: output.manifest.revisionId,
+      manifestDigest: groomingDigest(manifest.value), requestDigest: groomingDigest(output), handoffId: handoff.id, handoffRevision: handoff.revision,
+      handoffDigest: groomingDigest(handoff), sourceRunId: handoff.origin.sourceRunId, approvalSubjectDigest: handoff.authority.decisions[0].subjectDigest,
+      findingIds, memberId: member.memberId, stage: member.stage, groupRevision: handoff.delivery.groupRevision ?? handoff.revision,
+      verificationRunId: state.runId, admissionReceiptId: admission?.receiptId ?? null, contractPinsDigest: groomingDigest(pins ?? []),
+      contractMergeReceiptDigest: state.inputs.contract_merge_receipt === undefined ? null : groomingDigest(state.inputs.contract_merge_receipt),
+      peReceiptDigest: groomingDigest({ reviewer: peReview.receipt.reviewer.id, executionId: peReview.receipt.executionId, signature: peReview.receipt.signature }) };
+  }
+  const assignments = [state, maintenance].flatMap(run => Object.values(run?.assignments ?? {}));
+  return { subject, route, findingIds, handoff, humanPeRequired: handoff.origin.humanPeReviewRequired,
+    authors: sortedUnique([output.authorAgentId, ...mergeAuthors.map(a => a.id), ...assignments.map(a => a?.actor)]),
+    executions: sortedUnique([g5.session, ...assignments.map(a => a?.session)]) };
 }
 
-function verifyStandaloneDelivery(project, ledger, record, now) {
+function verifyDelivery(project, ledger, record, now) {
+  requireThat(isObject(record) && deliveryReceiptKinds.includes(record.kind), 'Delivery needs the signed merge receipt of the actual merge');
   const key = trustConfig(project)?.keys.find(k => k.id === record.keyId && k.kind === 'attestor' && k.roles?.includes('evidence-attestor'));
-  requireThat(verifiesSignature(key, standaloneMergeSigningMessage(project, record), record.signature),
-    'Standalone delivery needs a signature from a trusted project evidence attestor');
-  const mergedAt = time(record.mergedAt, 'mergedAt');
-  const observedAt = time(record.observedAt, 'observedAt');
-  requireThat(record.merged === true && isGitObjectId(record.mergeCommitSha) && present(record.evidenceRef) &&
-    mergedAt <= observedAt && observedAt <= time(now, 'now'), 'Standalone delivery needs a dated observation of the actual merged PR and merge commit');
+  requireThat(verifiesSignature(key, mergeReceiptSigningMessage(project, record), record.signature),
+    'Delivery needs a signature from a trusted project evidence attestor');
+  checkMergeObservation(record, { now });
   const state = readLocalRun(project, record.verificationRunId);
-  const verified = standaloneDeliverySubject(project, state, record.mergedAt);
+  const verified = deliverySubject(project, state, record.mergedAt);
+  checkMergedHead(record, verified.subject.headSha);
   requireThat(ledger.projectId === record.projectId && ledger.repository === record.repository &&
-    stableJson(pick(record, Object.keys(verified.subject))) === stableJson(verified.subject),
+    sameSubject(record, verified.subject),
   'The merge receipt must match the approved finding, admission, Verification output and exact PR');
   return verified;
 }
 
-function standaloneFindingIds(project, ledger, state) {
-  const ids = new Set(Object.values(state.admissions).flatMap(a => a.standaloneFindingIds ?? []));
-  for (const event of ledger.events)
-    if (event.type === 'delivery' && event.record?.kind === standaloneMergeKind) ids.add(event.findingId);
-  // Older standalone runs did not label their ledger admission. Resolve them from the local contract.
-  for (const run of localRuns(project)) {
-    const handoff = run.inputs?.grooming_handoff;
-    if (run.graphId === MAINTENANCE_WORKFLOW && handoff?.origin?.projectId === ledger.projectId && handoff.origin.repository === ledger.repository &&
-        isStandaloneMaintenance(run.artifacts?.maintenance_contract?.value) &&
-        (run.active?.length || run.decisions?.some(d => d.nodeId === 'admit-maintenance' && d.outcome === 'admit')))
-      for (const id of handoff.origin.subjectIds) ids.add(id);
-  }
-  return ids;
-}
-
-function prepareStandaloneDelivery(project, ledger, event, now) {
+// A finding is covered by a delivery only while the ledger still holds it as confirmed or reopened.
+function prepareDelivery(project, ledger, event, now) {
   const { record } = event;
-  const { subject } = verifyStandaloneDelivery(project, ledger, record, now);
-  requireThat(event.findingId === subject.findingId, 'The merge receipt applies only to its approved finding');
-  const eventId = 'standalone-delivery:' + subject.verificationRunId;
-  requireThat(!ledger.events.some(e => e.type === 'delivery' && e.record?.kind === standaloneMergeKind &&
-    e.record?.repository === subject.repository && e.record?.pullNumber === subject.pullNumber && e.eventId !== eventId),
-  'This merged pull request already has a standalone delivery receipt');
-  return { type: 'delivery', eventId, at: now, findingId: subject.findingId, record };
+  // A replay of a recorded receipt is a no-op, even after its finding closed. Changed content conflicts.
+  if (isObject(record) && present(record.verificationRunId) && deliveryReceiptKinds.includes(record.kind)) {
+    const stored = ledger.events.find(e => e.eventId === deliveryEventId(record, event.findingId));
+    if (stored) return { type: 'delivery', eventId: stored.eventId, at: now, findingId: event.findingId, record };
+  }
+  const { subject, findingIds } = verifyDelivery(project, ledger, record, now);
+  requireThat(findingIds.includes(event.findingId), 'The merge receipt applies only to its approved finding');
+  const eventId = deliveryEventId(record, event.findingId);
+  requireThat(!ledger.events.some(e => e.type === 'delivery' && deliveryReceiptKinds.includes(e.record?.kind) &&
+    e.record.repository === subject.repository && e.record.pullNumber === subject.pullNumber && e.record.verificationRunId !== subject.verificationRunId),
+  'This merged pull request already has a delivery receipt');
+  return { type: 'delivery', eventId, at: now, findingId: event.findingId, record };
 }
 
-function prepareStandaloneClosure(project, ledger, event, finding, now) {
+// Handoffs of this finding whose destination Portable cannot follow to a merge.
+function unprovenDestinations(project, ledger, findingId) {
+  return [...new Set(localRuns(project).filter(r => r.graphId === GROOMING_WORKFLOW).flatMap(run =>
+    (run.artifacts?.grooming_handoffs?.value?.units ?? []).filter(u => ['handed-off', 'pending'].includes(u.status) &&
+      u.handoff?.origin?.projectId === ledger.projectId && u.handoff.origin.repository === ledger.repository &&
+      u.handoff.origin.subjectIds?.includes(findingId) && !provableDestinations.includes(u.destination)).map(u => u.destination)))];
+}
+
+function prepareClosure(project, ledger, event, finding, now) {
   const { closure, findingId } = event;
-  requireThat(closure?.kind === standaloneClosureKind && closure.version === 1 && closure.findingId === findingId &&
+  requireThat(closureKinds.includes(closure?.kind) && closure.version === 1 && closure.findingId === findingId &&
     closure.projectId === ledger.projectId && closure.repository === ledger.repository,
-  'Standalone closure needs signed closure evidence for this project and finding');
-  const prior = ledger.events.find(e => e.type === 'delivery' && e.record?.kind === standaloneMergeKind && e.findingId === findingId &&
-    groomingDigest(e.record) === closure.mergeReceiptDigest);
-  requireThat(prior, 'Standalone closure needs the recorded merge receipt for this finding');
-  const { record } = prior;
-  const verified = verifyStandaloneDelivery(project, ledger, record, now);
+  'Closure needs signed closure evidence for this project and finding');
+  const eventId = closureEventId(closure);
+  // A replay of a recorded closure is a no-op, even after the finding moved on.
+  if (ledger.events.some(e => e.eventId === eventId)) return { type: 'finding-status', eventId, at: now, findingId, status: 'closed', closure };
+  let receipts;
+  try { receipts = receiptsOfClosure(ledger, closure, findingId); }
+  catch (error) {
+    const held = unprovenDestinations(project, ledger, findingId);
+    if (!held.length) throw error;
+    throw new GroomingBlocked('grooming_delivery_route_unproven', error.message + '. ' + unprovenRoute(held.join(', ')).blocker.message, { destinations: held, remedy: 'hold' });
+  }
+  const verified = receipts.map(record => verifyDelivery(project, ledger, record, now));
+  const { handoff } = verified[0];
+  requireThat(verified.every(v => v.subject.handoffId === handoff.id && v.findingIds.includes(findingId)),
+    'Closure needs the recorded merge receipt for this finding');
   const reviewer = closure.verifiedBy;
+  const authors = sortedUnique(verified.flatMap(v => v.authors));
+  const executions = sortedUnique(verified.flatMap(v => v.executions));
   const key = trustConfig(project)?.keys.find(k => k.id === reviewer?.id && k.kind === reviewer.kind &&
-    (k.kind === 'human' || (!verified.humanPeRequired && k.kind === 'agent')) && k.roles?.includes('principal-engineer'));
+    (k.kind === 'human' || (!verified[0].humanPeRequired && k.kind === 'agent')) && k.roles?.includes('principal-engineer'));
   requireThat(key && reviewer.roles?.length === 1 && reviewer.roles[0] === 'principal-engineer' && present(closure.executionId) &&
-    !verified.authors.includes(key.id) && !verified.executions.includes(closure.executionId) &&
-    verifiesSignature(key, standaloneClosureSigningMessage(project, closure), closure.signature),
-  'Standalone closure must be signed by an independent authorized principal-engineer');
-  checkClosure(closure, finding);
-  const reviewedAt = time(closure.reviewedAt, 'reviewedAt');
-  const window = closure.observationWindow;
-  requireThat(closure.deliveredRevision === record.mergeCommitSha && closure.verificationRef === record.verificationRunId &&
-    time(record.observedAt, 'observedAt') <= reviewedAt && reviewedAt <= time(now, 'now') &&
-    ['originalCheckRef', 'regressionsRef', 'compatibilityRef'].every(field => present(closure[field])) &&
-    closure.compatibility === 'pass' && closure.workaroundStillPrimary === false && closure.observationWindowElapsed === true &&
-    present(window?.evidenceRef) && (window.status === 'not-required' || (window.status === 'elapsed' &&
-      time(record.mergedAt, 'mergedAt') <= time(window.endedAt, 'observation window endedAt') && time(window.endedAt, 'observation window endedAt') <= reviewedAt)),
-  'Standalone closure must identify the delivered revision and include passing recheck, regression, compatibility and observation evidence');
-  const reopened = ledger.events.findLast(e => e.type === 'finding-status' && e.findingId === findingId && e.status === 'reopened');
-  requireThat(!reopened || time(record.mergedAt, 'mergedAt') > time(reopened.at, 'reopened at'),
-    'A reopened finding needs a new verified delivery');
-  return { type: 'finding-status', eventId: 'standalone-closure:' + groomingDigest(closure), at: now, findingId, status: 'closed', closure };
+    !authors.includes(key.id) && !executions.includes(closure.executionId) &&
+    verifiesSignature(key, closureSigningMessage(project, closure), closure.signature),
+  'Closure must be signed by an independent authorized principal-engineer');
+  if (closure.kind === CLOSURE_KIND) checkGroupReceipts(receipts, handoff, closure);
+  checkClosureAgainstReceipts(closure, receipts, { finding, now });
+  checkClosure(closure, finding, { ledger, findingId, now });
+  return { type: 'finding-status', eventId, at: now, findingId, status: 'closed', closure };
+}
+
+function prepareFindingStatus(project, ledger, event, now) {
+  requireThat(recordableFindingStatuses.includes(event.status),
+    'Use a recorded closure or a recognized hold or reopening status (' + recordableFindingStatuses.join(', ') + ')');
+  const finding = foldLedger(ledger).findings[event.findingId];
+  if (event.status === 'closed') return prepareClosure(project, ledger, event, finding, now);
+  requireThat(event.status !== 'reopened' || finding?.status === 'closed', 'Only a closed finding can be reopened');
+  requireThat(present(event.reason), 'Record why the finding is ' + event.status + ' (reason)');
+  // A caller can supply a stable eventId to make a retry a no-op; otherwise the write is bound to the revision it was based on.
+  return { type: 'finding-status', eventId: event.eventId ?? 'finding-status:' + event.findingId + ':' + event.status + ':' + ledger.revision, at: now,
+    findingId: event.findingId, status: event.status, reason: event.reason };
 }
 
 export function recordLedgerEvents(project, data) {
+  requirePortableGroomingCapability(project, 'grooming-audit');
   const { projectId, repository, expectedRevision, events } = data ?? {};
   if (!Array.isArray(events) || !events.length) throw new Error('Pass events to record');
   const ledger = readLedger(project, { projectId, repository });
@@ -1009,30 +1198,26 @@ export function recordLedgerEvents(project, data) {
   const state = foldLedger(ledger);
   const settings = state.settings.at(-1)?.to;
   const now = new Date().toISOString();
-  const guarded = events.some(e => ['delivery', 'finding-status'].includes(e.type)) ? standaloneFindingIds(project, ledger, state) : new Set();
   let staged = ledger;
   const prepared = events.map(event => {
     if (!recordableTypes.includes(event.type)) throw new Error(event.type + ' events are written only by their workflow transition');
+    if (['delivery', 'finding-status', 'handoff-receipt', 'prevention-status', 'exemption'].includes(event.type))
+      requirePortableGroomingCapability(project, 'grooming-remediation');
     if (['delivery', 'finding-status'].includes(event.type)) requireThat(present(event.findingId), 'Ledger event needs a findingId');
-    if (event.type === 'delivery' && event.record?.kind === standaloneMergeKind) {
-      event = prepareStandaloneDelivery(project, staged, event, now);
-      guarded.add(event.findingId);
-    } else if (event.type === 'delivery' && guarded.has(event.findingId)) {
-      throw new Error('Standalone maintenance delivery needs the signed merge receipt');
-    }
-    if (event.type === 'finding-status' && (guarded.has(event.findingId) || event.closure?.kind === standaloneClosureKind)) {
-      const current = foldLedger(staged).findings[event.findingId];
-      if (event.status === 'closed') event = prepareStandaloneClosure(project, staged, event, current, now);
-      else {
-        requireThat(['deferred', 'rejected', 'returned', 'unresolved'].includes(event.status) ||
-          (event.status === 'reopened' && current?.status === 'closed'), 'Use a recorded standalone closure or a recognized hold or reopening status');
-        event = { ...event, at: now };
-      }
-    }
+    if (event.type === 'prevention-status') event = preparePreventionEvent(project, staged, event, now);
+    // Delivery and closure never rest on a status or a claim. Each needs signed evidence of the
+    // actual merge and an independent PE closure, whatever route delivered the work.
+    else if (event.type === 'delivery') event = prepareDelivery(project, staged, event, now);
+    else if (event.type === 'finding-status') event = prepareFindingStatus(project, staged, event, now);
     if (event.type === 'exemption') {
       const x = event.record ?? {};
       if (!event.exemptionId) throw new Error('Exemption needs exemptionId');
       for (const key of ['ruleId', 'fingerprint', 'owner', 'grantedAt', 'expiresAt']) if (!x[key]) throw new Error('Exemption needs ' + key);
+      const prior = foldLedger(staged).exemptions[event.exemptionId];
+      if (prior) requireThat(prior.ruleId === x.ruleId && prior.fingerprint === x.fingerprint,
+        'An exemption cannot be transferred to another rule or occurrence');
+      if (x.status !== 'removed') checkPreventionExemption(staged, x);
+      else requireThat(prior, 'Only a recorded exemption can be removed');
       event = { ...event, record: { ...x, noticeAt: exemptionNoticeAt(x, settings), noticeSent: false } };
     }
     staged = appendLedgerEvent(staged, event).ledger;
@@ -1046,7 +1231,7 @@ export function recordLedgerEvents(project, data) {
 export const evaluations = {
   removal: data => assessRemovalCandidate(data.candidate, { settings: data.settings, now: data.now ?? new Date().toISOString(), previous: data.previous }),
   lint: data => (data.observations ?? []).map(o => ({ fingerprint: o.fingerprint, ...classifyLintObservation({ ...o, now: o.now ?? data.now ?? new Date().toISOString() }) })),
-  merge: data => groomingMergePath({ ...data, now: data.now ?? new Date().toISOString(), host: { ...data.host, delegation: portableGroomingCapabilities['grooming-merge-delegation'].enabled } }),
+  merge: data => groomingMergePath({ ...data, now: data.now ?? new Date().toISOString(), host: { ...data.host, delegation: portableGroomingSupport['grooming-merge-delegation'].enabled } }),
   // The next step of an ordered delivery group from an observed plan, receipts and failures.
   group: data => nextGroupStep(data.plan, data.receipts ?? [], data),
   settings: data => settingsChangeAuthority(data.from, data.to),
@@ -1055,10 +1240,16 @@ export const evaluations = {
 /** Values a recording actor needs for the active grooming gates. Read-only. */
 export function inspectRun(project, runId) {
   const state = readLocalRun(project, runId);
-  if (state.graphId === 'verification' && state.inputs?.standalone_maintenance_admission) {
+  if (state.graphId === 'verification' && state.inputs?.grooming_handoff) {
+    // The subject the evidence attestor signs once the provider has merged the exact PR head. Only a
+    // run that really reached its merge request has one; a run on an unprovable route has none.
     const status = { runId, active: state.active, ends: state.ends };
     if (!state.ends?.some(e => e.nodeId === 'implementation-merge-requested')) return status;
-    return { ...status, standalone_merge_receipt_subject: standaloneDeliverySubject(project, state).subject };
+    try {
+      const delivery = deliverySubject(project, state);
+      return { ...status, delivery_route: delivery.route, delivery_receipt_subject: delivery.subject,
+        ...(delivery.route === 'maintenance-standalone' && { standalone_merge_receipt_subject: delivery.subject }) };
+    } catch (error) { return { ...status, delivery_unavailable: error.message }; }
   }
   if (state.graphId === MAINTENANCE_WORKFLOW) {
     const status = { runId, active: state.active, ends: state.ends };
@@ -1078,11 +1269,24 @@ export function inspectRun(project, runId) {
     approvalSubjects: safe(() => Object.fromEntries(pendingApprovalBatches(run).map(id => [id, approvalSubjectDigest(run, id)]))),
     // Unobserved facts. Add only observations a project evidence attestor signs for the decision.
     revalidationFacts: safe(() => portableRevalidationFacts(state)),
+    // How each handed-off unit can reach a closed finding. A destination without a provable chain holds.
+    deliveryRoutes: safe(() => (state.artifacts?.grooming_handoffs?.value?.units ?? []).filter(u => ['handed-off', 'pending'].includes(u.status)).map(u => ({
+      batchId: u.batchId, destination: u.destination, findingIds: u.handoff?.origin?.subjectIds,
+      ...(provableDestinations.includes(u.destination) ? { provable: true } : { provable: false, hold: unprovenRoute(u.destination).blocker.message }) }))),
     reportDigest: state.artifacts?.reviewed_grooming_report ? groomingDigest(state.artifacts.reviewed_grooming_report.value) : undefined };
 }
 
-export function capabilities() {
-  return { portable: portableGroomingCapabilities, matrix: groomingCapabilityMatrix };
+/**
+ * What is active for this project and why the rest is not. `portable` holds the resolved entries the
+ * gates use; `summary` is the same in short form. Read-only: it activates nothing.
+ */
+export function capabilities(project = process.cwd()) {
+  const resolved = resolvePortableGroomingCapabilities(project);
+  return { portable: resolved, summary: describeGroomingCapabilities(resolved), support: portableGroomingSupport,
+    host: portableGroomingHost(project), pack: portableGroomingPack(),
+    activation: { env: GROOMING_ACTIVATION_ENV, configured: Boolean(process.env[GROOMING_ACTIVATION_ENV]), guide: 'docs/grooming-activation.md',
+      experiment: 'Save portableExperimentalActivation(project, { acknowledgedBy }) as JSON at an absolute path outside the repository and set ' + GROOMING_ACTIVATION_ENV + ' to it.' },
+    matrix: groomingCapabilityMatrix };
 }
 
 /** Owner confirmation claims for a grooming start whose settings need human authority. */

@@ -13,7 +13,7 @@ import { openLocalHost } from './scheduler-local-host.mjs';
 import { createOpenCodeDispatcher } from './opencode-dispatch.mjs';
 import { dispatchAndStart } from './scheduler-dispatch.mjs';
 import { previewSchedule, requestSchedule, checkpointSchedule, resumeSchedule } from './scheduler-host.mjs';
-import { answerOffer, capabilities as groomingCapabilities, evaluations as groomingEvaluations, listOffers,
+import { answerOffer, capabilities as groomingCapabilities, evaluations as groomingEvaluations, listOffers, portableExperimentalActivation,
   recordLedgerEvents, resyncRun, inspectRun, recordPeReviewReceipt } from './grooming-host.mjs';
 import { dispatchGroomingDue, ledgerView, lintCi } from './grooming-automation.mjs';
 import {
@@ -69,9 +69,10 @@ const usage = `PolyForge portable runtime
   schedule dispatch --run ID --data FILE [--project DIR]   (data: entryId, prompt, opencodeUrl; password in POLYFORGE_OPENCODE_PASSWORD)
   schedule enable|plan|confirm-start|confirm-exit|confirm-never-started|reconcile --run ID --data FILE [--project DIR]
   grooming offers [--project DIR]   (pending codebase-grooming offers after architecture-improvement)
+  grooming activation-template --by NAME [--capabilities ID,ID] [--expires ISO] [--project DIR]   (prints experimental JSON, defaults to audit only)
   grooming offer-answer --offer ID --data FILE [--project DIR]   (data: answerId, choice start-full|start-affected|continue|later|skip, scope, runId, mode, baselineSha)
   grooming ledger|due --project-id ID --repository REPO [--project DIR]
-  grooming dispatch-due --project-id ID --repository REPO [--project DIR]   (requires POLYFORGE_GROOMING_DISPATCH)
+  grooming dispatch-due --project-id ID --repository REPO [--project DIR]   (set POLYFORGE_GROOMING_DISPATCH or POLYFORGE_GROOMING_OUTBOX)
   grooming lint-ci --data FILE [--project DIR]   (CI diagnostics, nonzero exit on violations)
   grooming record --data FILE [--project DIR]   (data: projectId, repository, expectedRevision, events)
   grooming pe-receipt --data FILE [--project DIR]   (signed grooming_pe_review_receipt for one exact PR head)
@@ -149,7 +150,13 @@ try {
     const project = opts.project ?? process.cwd();
     const data = () => { if (!opts.data) throw new Error('--data is required'); return JSON.parse(readFileSync(opts.data, 'utf8')); };
     if (scheduleCommand === 'offers') { allow(); result = { offers: listOffers(project) }; }
-    else if (scheduleCommand === 'offer-answer') {
+    else if (scheduleCommand === 'activation-template') {
+      allow('by', 'capabilities', 'expires');
+      if (typeof opts.by !== 'string' || !opts.by.trim()) throw new Error('Name the operator with --by');
+      if (opts.expires !== undefined && !(Date.parse(opts.expires) > Date.now())) throw new Error('--expires must be a future timestamp');
+      const capabilities = (opts.capabilities ?? 'grooming-audit').split(',').map(id => id.trim());
+      result = portableExperimentalActivation(project, { acknowledgedBy: opts.by.trim(), capabilities, expiresAt: opts.expires });
+    } else if (scheduleCommand === 'offer-answer') {
       allow('offer', 'data');
       if (!opts.offer) throw new Error('--offer is required');
       result = answerOffer({ project, offerId: opts.offer, answer: data(), start });
@@ -160,7 +167,8 @@ try {
     } else if (scheduleCommand === 'dispatch-due') {
       allow('project-id', 'repository');
       if (!opts['project-id'] || !opts.repository) throw new Error('--project-id and --repository are required');
-      result = dispatchGroomingDue(project, { projectId: opts['project-id'], repository: opts.repository }, process.env.POLYFORGE_GROOMING_DISPATCH);
+      result = dispatchGroomingDue(project, { projectId: opts['project-id'], repository: opts.repository },
+        process.env.POLYFORGE_GROOMING_DISPATCH, process.env.POLYFORGE_GROOMING_OUTBOX);
     } else if (['ledger', 'due'].includes(scheduleCommand)) {
       allow('project-id', 'repository');
       if (!opts['project-id'] || !opts.repository) throw new Error('--project-id and --repository are required');
@@ -174,7 +182,7 @@ try {
       allow('kind', 'data');
       if (!Object.hasOwn(groomingEvaluations, opts.kind ?? '')) throw new Error('--kind must be removal, lint, merge, group or settings');
       result = groomingEvaluations[opts.kind](data());
-    } else if (scheduleCommand === 'capabilities') { allow(); result = groomingCapabilities(); }
+    } else if (scheduleCommand === 'capabilities') { allow(); result = groomingCapabilities(project); }
     else throw new Error('Unsupported grooming command');
   } else if (command === 'generate-locks') {
     if (!opts.commit || Object.keys(opts).some(option => !['commit', 'contract', 'root', 'project'].includes(option)))

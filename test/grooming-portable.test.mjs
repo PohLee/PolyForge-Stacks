@@ -479,7 +479,8 @@ test('both architecture outcomes offer grooming once per completed run; answers 
 
 import { execFileSync } from 'node:child_process';
 import { lintCi, ledgerView } from '../runtime/grooming-automation.mjs';
-import { recordLedgerEvents } from '../runtime/grooming-host.mjs';
+import { appendLedger } from '../runtime/grooming-host.mjs';
+import { exemptionNoticeAt } from '../shared/adlc/runtime/grooming.mjs';
 
 test('lint CI blocks new and touched expired violations, warns unrelated work and records one cleanup item', t => {
   const env = f.groomingProject(t);
@@ -488,10 +489,12 @@ test('lint CI blocks new and touched expired violations, warns unrelated work an
   const head = git('rev-parse', 'HEAD');
   const day = 86_400_000;
   const at = offset => new Date(Date.now() + offset).toISOString();
-  recordLedgerEvents(env.project, { ...key, expectedRevision: 0, events: [
+  // Historical grants still affect CI after an upgrade. New grants need a verified installation.
+  const grants = [
     { type: 'exemption', eventId: 'x-old', exemptionId: 'X-old', at: at(0), record: { ruleId: 'no-legacy', fingerprint: 'fp-old', owner: 'le', grantedAt: at(-20 * day), expiresAt: at(-day) } },
     { type: 'exemption', eventId: 'x-soon', exemptionId: 'X-soon', at: at(0), record: { ruleId: 'no-legacy', fingerprint: 'fp-soon', owner: 'le', grantedAt: at(-day), expiresAt: at(6 * day) } },
-  ] });
+  ];
+  appendLedger(env.project, key, grants.map(e => ({ ...e, record: { ...e.record, noticeAt: exemptionNoticeAt(e.record) } })), 0);
   // The owner is warned seven days before expiry under the default settings.
   assert.deepEqual(ledgerView(env.project, key).due.filter(d => d.kind === 'exemption-notice').map(d => d.recordId), ['X-soon']);
   const digest = s => groomingDigest(s);
@@ -520,7 +523,7 @@ test('the removal clock holds new methods, flags inside the window and gaps even
   const now = '2026-12-18T00:00:00Z';
   const day = d => new Date(Date.parse(now) - d * 86_400_000).toISOString();
   const base = { symbolId: 'upload.formatLegacy', introducedAt: day(200), integrationStatus: 'documented', lastKnownUseAt: day(37), firstNonUseObservedAt: day(37), historicalRecordRef: 'usage-log',
-    requiredCoverage: [{ environment: 'prod', consumer: 'api' }], continuity: [{ environment: 'prod', consumer: 'api', from: day(40), to: now }],
+    requiredCoverage: [{ environment: 'prod', consumer: 'api' }], continuity: [{ environment: 'prod', consumer: 'api', from: day(40), to: now, sourceRef: 'usage-log' }],
     reachabilityReviewRef: 'r', isolatedRemovalRef: 'i', recoveryRehearsalRef: 'h' };
   assert.equal(assessRemovalCandidate(base, { now }).status, 'eligible');
   assert.equal(assessRemovalCandidate({ ...base, lastKnownUseAt: day(18) }, { now }).status, 'observing');

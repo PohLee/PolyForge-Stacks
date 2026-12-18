@@ -40,7 +40,7 @@ import {
   unrecordedLedgerEvents, verifyHandoffSource, checkDownstreamStarter, downstreamReceiptEvents, prBindingEvent, checkPrBinding,
   groomingDestinations, groomingMergePath, highestRisk, maintenanceAdmissionReceipt, checkMaintenanceAdmissionReceipt, validateGroomingRequest,
   STANDALONE_MAINTENANCE, isStandaloneMaintenance,
-  approvalSubjectDigest, selectedBatchIds,
+  approvalSubjectDigest, selectedBatchIds, resolveGroomingCapabilities, groomingCapabilityActive,
 } from './grooming.mjs';
 
 const validators=Object.freeze({
@@ -634,6 +634,14 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     }
     // Recovery of a run carrying grooming work re-verifies the handoff, so a resumed run
     // cannot continue on a stale, superseded or revoked approval.
+    if (isGroomingGraph(run.graph?.id) || (run.input?.grooming_handoff !== undefined && typeof services?.groomingCapabilities === 'function')) {
+      // A resumed run needs its grooming capabilities active now, not only when it started.
+      try {
+        const capabilities = await groomingCapabilities();
+        if (isGroomingGraph(run.graph.id)) requireGroomingGraphCapabilities(capabilities, run.graph.id, run.input?.grooming_request);
+        else { requireGroomingCapability(capabilities, 'grooming-remediation'); requireGroomingCapability(capabilities, 'downstream-grooming-enforcement'); }
+      } catch (error) { addIssue('grooming-capability-inactive','input',String(error.message ?? error),'Activate the grooming capabilities for this host as documented in docs/grooming-activation.md, or stop this run.'); }
+    }
     if (run.input?.grooming_handoff !== undefined && run.graph?.id !== GROOMING_WORKFLOW) {
       try { await verifyDownstreamSource(run.input, run.graph.id, run.id); }
       catch (error) { addIssue('grooming-handoff-invalid','input.grooming_handoff',String(error.message ?? error),'Renew the grooming approval through a linked grooming run and start a new run with the current handoff.'); }
@@ -752,10 +760,29 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     if (!service) throw new GroomingBlocked('grooming_host_service_missing', 'services.' + name + ' is required for codebase grooming. See docs/codebase-grooming.md#graph-host-interface.');
     return service;
   }
+  // Support (what the host implements) and activation (what the operator turned on, at which level) are
+  // separate. Only capabilities that pass the activation policy come back enabled, so every gate that
+  // reads this map enforces the policy, the prerequisites and the host and pack versions with it.
+  //   services.groomingCapabilities() -> { [capability]: { enabled, version, ... } }   what the host implements
+  //   services.groomingActivation()   -> { host: { id, version, scopeId }, activation }  trusted build identity and the operator document
   async function groomingCapabilities() {
     const declared = await groomingService('groomingCapabilities')();
     if (!declared || typeof declared !== 'object') throw new Error('services.groomingCapabilities must return a capability map');
-    return { ...declared, [STANDALONE_MAINTENANCE.capability]: { enabled: false } };
+    const hasActivation = typeof services?.groomingActivation === 'function';
+    const configured = hasActivation ? await services.groomingActivation() : undefined;
+    return resolveGroomingCapabilities({
+      declared: { ...declared, [STANDALONE_MAINTENANCE.capability]: { enabled: false, reason: 'createAdlcHostApi does not implement the standalone observations' } },
+      activation: configured?.activation,
+      activationProblem: hasActivation ? undefined : { code: 'grooming_activation_missing', message: 'services.groomingActivation() is required: it returns { host: { id, version, scopeId }, activation } so the operator can opt into codebase grooming. See docs/grooming-activation.md.' },
+      host: configured?.host, pack: { id: pack.id, version: pack.version },
+      services: Object.keys(services ?? {}).filter(name => services[name] != null),
+    });
+  }
+  // The graph-level capabilities every grooming transition needs, at admission, resume and recovery.
+  function requireGroomingGraphCapabilities(capabilities, graphId, request) {
+    requireGroomingCapability(capabilities, 'grooming-audit');
+    if (graphId === MAINTENANCE_WORKFLOW || request?.auditIntent === 'audit-and-remediate') requireGroomingCapability(capabilities, 'grooming-remediation');
+    if (graphId === MAINTENANCE_WORKFLOW) requireGroomingCapability(capabilities, 'maintenance-admission');
   }
   // Core deduplicates startRun by key even if the process stops before run-link is appended.
   const offerStartKey = offer => 'grooming-offer:' + offer.offerId;
@@ -828,7 +855,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
   const runPullRequest = run => run.input?.pr_head && { repository: run.input.pr_head.repository, pullNumber: run.input.pr_head.pullNumber, headSha: run.input.pr_head.headSha };
   async function checkGroomingStart(args, actor) {
     const capabilities = await groomingCapabilities();
-    requireGroomingCapability(capabilities, 'grooming-audit');
+    requireGroomingGraphCapabilities(capabilities, args.graphId, args.input?.grooming_request);
     const adapter = groomingRunAdapter({ graphId: args.graphId, runId: args.runId, mode: args.mode, now: new Date().toISOString(), input: args.input,
       artifacts: () => undefined, authors: () => undefined, decisions: [] });
     let ledger;
@@ -982,6 +1009,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       return undefined;
     }
     const capabilities = await groomingCapabilities();
+    requireGroomingCapability(capabilities, 'grooming-remediation');
     requireGroomingCapability(capabilities, 'downstream-grooming-enforcement');
     const verified = await verifyDownstreamSource(run.input, run.graph.id, run.id);
     const bound = Object.values(payloads).filter(p => p && typeof p.repository === 'string' && Number.isSafeInteger(p.pullNumber));
@@ -1002,6 +1030,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
   }
   async function checkGroomingNode(run, nodeId, { action, outcome, artifacts = {}, actor, grooming }) {
     const capabilities = await groomingCapabilities();
+    requireGroomingGraphCapabilities(capabilities, run.graph.id, run.input?.grooming_request);
     let adapter = await groomingRun(run, artifacts);
     const ledger = action === 'submit' && ['confirm', 'prevent-recurrence', 'load-linked-report'].includes(nodeId)
       ? await groomingService('groomingLedger').read(groomingLedgerKey(run.input)) : undefined;
@@ -1037,6 +1066,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     async reconcileGroomingRevalidation({ runId, decisionId }) {
       const run = await engine.getRun(runId);
       const nodeId = 'revalidate-approval';
+      requireGroomingCapability(await groomingCapabilities(), 'grooming-remediation');
       if (!decisionId || run?.graph.id !== GROOMING_WORKFLOW ||
           run.nodeStates[nodeId]?.attempts?.at(-1)?.decisionId !== decisionId)
         throw new Error('The grooming revalidation attempt is no longer current');
@@ -1046,6 +1076,8 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     async recordArchitectureCompletion({ runId }) {
       const run = await engine.getRun(runId);
       if (!run || run.packId !== 'adlc' || run.graph.id !== 'architecture-improvement' || run.status !== 'completed') return null;
+      // An inactive offer capability leaves the architecture run as it was: no offer and no ledger write.
+      if (typeof services?.groomingCapabilities !== 'function' || !groomingCapabilityActive(await groomingCapabilities(), 'architecture-grooming-offer')) return null;
       const ledger = groomingService('groomingLedger');
       const document = await ledger.read({ projectId: run.input.projectId, repository: run.input.repository });
       const key = { projectId: document.projectId, repository: document.repository };
@@ -1069,6 +1101,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     async answerGroomingOffer({ projectId, repository, offerId, answer, actor: claimedActor, start }) {
       const actor = await trustedActor(claimedActor, { operation: 'answerGroomingOffer', offerId });
       if (actor.kind !== 'human') throw new Error('Only the human operator can answer a grooming offer');
+      requireGroomingCapability(await groomingCapabilities(), 'architecture-grooming-offer');
       if (!answer || typeof answer.answerId !== 'string' || !answer.answerId.trim()) throw new Error('Offer answer needs answerId');
       const key = { projectId, repository };
       const ledger = groomingService('groomingLedger');
@@ -1163,6 +1196,8 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       const run = await engine.getRun(runId);
       if (!run || run.packId !== 'adlc' || !carriesGrooming(run)) return { path: 'not-grooming', reasons: ['The run carries no grooming handoff'] };
       const capabilities = await groomingCapabilities();
+      requireGroomingCapability(capabilities, 'grooming-remediation');
+      requireGroomingCapability(capabilities, 'downstream-grooming-enforcement');
       const delegation = capabilities['grooming-merge-delegation'] ?? {};
       if (!grant || !delegation.enabled) return groomingMergeAssessment(run);
       const pr = runPullRequest(run);
@@ -1362,6 +1397,8 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       const run=await engine.getRun(runId);
       if(!run||run.packId!=='adlc') throw new Error('ADLC run not found');
       actor=await trustedActor(actor,{operation:'recordSelfReview',run,nodeId});
+      if (isGroomingGraph(run.graph.id)) requireGroomingGraphCapabilities(await groomingCapabilities(), run.graph.id, run.input?.grooming_request);
+      else if (carriesGrooming(run)) await checkDownstreamTransition(run, nodeId, { action: 'self-review', actor });
       const nodeState=run.nodeStates[nodeId], attempt=nodeState?.attempts?.at(-1);
       if(!attempt||attempt.actor.id!==actor.id||attempt.actor.executionId!==actor.executionId) throw new Error('Self review must use the authenticated producing actor and execution');
       let revisedOutput;

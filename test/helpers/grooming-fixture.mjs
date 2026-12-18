@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as engine from '../../runtime/engine.mjs';
 import { selfReviewRounds } from '../review-evidence-fixture.mjs';
-import { inspectRun, readLedger } from '../../runtime/grooming-host.mjs';
+import { inspectRun, readLedger, portableExperimentalActivation } from '../../runtime/grooming-host.mjs';
+import { GROOMING_ACTIVATION_ENV } from '../../shared/adlc/runtime/grooming.mjs';
 import { groomingDigest, protectedInputDigest } from '../../shared/adlc/runtime/grooming.mjs';
 
 export const BASE = 'a'.repeat(40);
@@ -31,21 +32,41 @@ export const people = {
   cpo: { kind: 'agent', roles: ['cpo'] },
 };
 
-export function groomingProject(t, { starterRoles = ['human-owner', 'lead-engineer', 'principal-engineer'] } = {}) {
+/**
+ * A project for grooming tests. Grooming is unvalidated in this release, so the fixture opts in the
+ * way an operator would: it writes an experimental activation document for this project and points
+ * POLYFORGE_GROOMING_ACTIVATION at it. Nothing is enabled by the environment or by detecting a test run.
+ *   activation  'experimental' (default) opts into every capability the release supports;
+ *               an array names the capabilities to turn on; `false` writes no document, leaving grooming off;
+ *               a function receives the project and returns the exact document to write.
+ */
+export function groomingProject(t, { starterRoles = ['human-owner', 'lead-engineer', 'principal-engineer'], activation = 'experimental', assurance = 'experimental' } = {}) {
   const project = realpathSync.native(mkdtempSync(join(tmpdir(), 'pf-grooming-')));
   const keys = {};
   const trust = { project, starter: { id: 'operator', roles: starterRoles, modes: ['manual', 'assisted', 'autonomous'] }, keys: [] };
+  if (assurance === 'experimental') trust.groomingAssurance = 'experimental';
   for (const [id, who] of Object.entries(people)) {
     const pair = generateKeyPairSync('ed25519');
     keys[id] = pair.privateKey;
     trust.keys.push({ id, kind: who.kind, roles: who.roles, publicKey: pem(pair.publicKey) });
   }
   const previous = process.env.POLYFORGE_AUTHORITY;
+  const previousActivation = process.env[GROOMING_ACTIVATION_ENV];
   process.env.POLYFORGE_AUTHORITY = join(project, 'trust.json');
   writeFileSync(process.env.POLYFORGE_AUTHORITY, JSON.stringify(trust));
+  const activationFile = join(project, 'grooming-activation.json');
+  if (activation === false) delete process.env[GROOMING_ACTIVATION_ENV];
+  else {
+    const document = typeof activation === 'function' ? activation(project)
+      : portableExperimentalActivation(project, { acknowledgedBy: 'grooming-test-fixture', capabilities: Array.isArray(activation) ? activation : undefined });
+    writeFileSync(activationFile, JSON.stringify(document));
+    process.env[GROOMING_ACTIVATION_ENV] = activationFile;
+  }
   t.after(() => {
     if (previous === undefined) delete process.env.POLYFORGE_AUTHORITY;
     else process.env.POLYFORGE_AUTHORITY = previous;
+    if (previousActivation === undefined) delete process.env[GROOMING_ACTIVATION_ENV];
+    else process.env[GROOMING_ACTIVATION_ENV] = previousActivation;
     rmSync(project, { recursive: true, force: true });
   });
   const runner = runId => {
@@ -77,7 +98,7 @@ export function groomingProject(t, { starterRoles = ['human-owner', 'lead-engine
       status: () => engine.status(opts),
     };
   };
-  return { project, keys, runner };
+  return { project, keys, runner, activationFile };
 }
 
 // A failed ledger write leaves the transition applied and reports a repair command. Tests

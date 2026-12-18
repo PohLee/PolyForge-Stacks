@@ -3,7 +3,7 @@
   "workflowContracts": "f3b9f6ff428408d99df0ff75716d37cd42acfbd08d395cae8f26cb512929f3ce",
   "runtime": {
     "approval-brief.mjs": "abe32bf2f08760850586951618cd44bdcc15667a4c9870d2bb7f1f0a54a57d23",
-    "cli.mjs": "4ba4f9a4ce6785055cc2ae86a1cea8ecea876c3ccf417872215e2c99c618ec04",
+    "cli.mjs": "42c3b810ff9a07795a1c1045a2389a4d481ee60983ed7ca2bcea928e9929dc99",
     "code-council.mjs": "ec1de585b6bbed16497ee0b35615cbec0bf1f3639d3838a1e72e1d13a15a9f3c",
     "composition.mjs": "9733808856e70b587cecc70738956eae6bf25cc668e765967963dc038a382a2e",
     "continuity-store.mjs": "ef58cec368e6f8b88914b1fb221e8c0a57051fcf986fddea1eb391ddb94f8ad0",
@@ -15,8 +15,12 @@
     "frozen-red-tests.mjs": "ccf559c31484106bea885e0812c78565af0a1c732f9731a0ab97d05786b5245e",
     "generate-locks.mjs": "278731d4987e0460c2f21ffc84339a1af40a0bd966ee1206c3ee822612b1d478",
     "git-facts.mjs": "d04bb49fb4b3bf1c1e07b973f56b8ea3c6e4692d9bd6c0fdd73d8c441770d36d",
-    "grooming-automation.mjs": "007730a596782a300ce79d2e95c199205fa0241a7c34370811b021a5fdcafe32",
-    "grooming-host.mjs": "89c4898833fac62081e84b6cb08e588befc5b085f6be29fdc5fdca76c5dd5daf",
+    "grooming-assurance.mjs": "247d1000908afbf3688a93f6ff880df2cb10009d5736d7d81dcd97c28bc21c3d",
+    "grooming-automation.mjs": "0b53fc5d1e1a301f05de1bbd6938d15893ea1d526d6924a1d211ffe712ee8f6e",
+    "grooming-closure.mjs": "464a1fadf6dddc651fe53ded4aa3f1ab62a4b46b6391157f2b4073d9c030401e",
+    "grooming-external-evidence.mjs": "8c936332287bbfa6bfb5be8ec9cc07177db05893279cd4f4f51e9ca80edfd0d6",
+    "grooming-host.mjs": "39b0b43d7b9bd707983fb872e1c94ca3127db5595c9b2c86014666bf2de55d40",
+    "grooming-prevention.mjs": "8e0c24c76aef6833a14ce4434d3d03b0babb3b098e16cdb286a28d0738879979",
     "handoff.mjs": "61a2ee49b49273592ddd3771525f4f6121413e565ce1aed6e29a95ea38b5b3ba",
     "harness-confirmation.mjs": "5cbc237f56286e7aec5b905bc3351ba638f6d900b14386cec4284679416c4098",
     "harness-context.mjs": "37686785bde4be7a4ba08cbfc33709454d9edd9fdf8e63f796ad1df592b399e4",
@@ -50,12 +54,12 @@
     "status-drift.mjs": "94f7b882c57be9616e2e31a6ec5f0de18b853b446b981fc570ca257cb00e2238",
     "sync-authorization.mjs": "556131c9a79ee3efc667196c94f588159cd7742b5bd13ef57242d79dedbd82ed"
   },
-  "differences": "253aff6f429647332bbda231aa85d6119bee2ce4a99f5b0562458a2a21da0099",
+  "differences": "8299afb8ea6c0ea39b26bc4eabcaeb7c04cbf744c82ab083088390c167074b7b",
   "stacks": {
     "adlc": {
       "pack": "adlc",
       "version": "1.1.0",
-      "release": "sha256:b45bfc27f2ff8a97f6c25479edb8884de9adc93e9661bf686526fd48ad2072f8",
+      "release": "sha256:4005c033682f39fecc624cb44d7106879eeff0e353462e65b2d73e3642a2b5d5",
       "policy": "f4314484188bbd9fda3978656c2689dd97d7387b8813bfbefd3a70435b344337",
       "documents": {
         "operatingPolicies": "98065805840c09e78a393aa0c0dce457274b2c8c3997969dc1c0b4e9c5538f98",
@@ -114,7 +118,7 @@
         "systematic-debugging": "7207c2ddf6607d2214aba71bb8ffccc44b5eb21bf9ef6871c9f7fa5a40197867",
         "correction-guardrails": "ad03bd0fccf5b0c34319af8af43eae0331155dbc4d1869d4f24aba3c7ff0d565",
         "delivery-scheduling": "4e04aa6812c86394189005d792d2d5e4799fae3eecbf9f0696dbf5e3518e0b6a",
-        "codebase-grooming": "83e50534f430f7988b38fa46cd57cd42f5b35c9d2a89a33ac60654b8b327d55b",
+        "codebase-grooming": "5ddaaf5d6a403184a4af5e5fcbd0295c5677edfb430b808dbe564e2f84c26bbd",
         "application-verification": "850bfabf4965d473e78a32a2374a72d0ca2d4fe100b83342c46ed7a3db0a70f4"
       },
       "resources": {
@@ -138,13 +142,14 @@
         "review-summaries.mjs": "822316d3d16180acab75042ef6581eb230b3a0c16da843d4e3132f79e6cdb76a",
         "runtime/code-council.mjs": "a347b2278be64bc8ac83de15581f45a5a3ef3d105cf00c4589abcb83aeb14829",
         "runtime/engineering-principles.mjs": "dcb094ae81a2be079adefb947541e45d635a21c12e91dafa501c44e5ecce2abd",
+        "runtime/grooming-capabilities.mjs": "d19f3572b503f3b8aa9fea3013c929c922f9c003c7fecabba64a6d703f9f089a",
         "runtime/grooming-contracts.mjs": "da0d13e10174e823da60d7c868ee693bd609e88ccd1f1ca162c6a940927f3992",
-        "runtime/grooming-delivery.mjs": "97b50b057cd8ff2b9aac3bc3987a5f4ab73d753fc45bbfcd0d5108586820f8e0",
-        "runtime/grooming-ledger.mjs": "6349249f613056a5a69a0986857821dded36da012ffc9fe6d257c9a3dc945eed",
+        "runtime/grooming-delivery.mjs": "a1321d2da089f571d3b47e86c1cd3f21e4c12294170201e2fe250b5b7a006379",
+        "runtime/grooming-ledger.mjs": "90763d353320bd039a6b6b71d705c1f060aabc718bd25fc197ccaa542e543b1d",
         "runtime/grooming-policy.mjs": "beb73181fe0ac40140f7a6f9f1a60b0cae1c5be4db2b4777c826b419f0ad99f4",
-        "runtime/grooming-transitions.mjs": "557a9b82ef7508773244b4fcbee7824794e4cf15dd91f3fdcbe05f712b2451b8",
+        "runtime/grooming-transitions.mjs": "d009dc6e1e4b14196a27186436fe6b975f3b30f834e9516919db6c40a9afb8b5",
         "runtime/grooming.mjs": "f568190d7718dd702e90aa62f39df07775703ec06b4a44085fd8c8ed6e9c59c6",
-        "runtime/host-api.mjs": "51f33f76db317b40ee5a06620b27d37675b95cf7b1a073600fc65f0e0a937c4e",
+        "runtime/host-api.mjs": "820e2789385044b9f6d5aba796d04cb286e694d40329b063d522f24160783dad",
         "runtime/project-readiness.mjs": "bc63ca906803903d9bc4b914e46460a692042adb145d6843b7dbacd9b4f0f2d3",
         "runtime/small-change.mjs": "d4635b3dc6206921699e491cca58d56e1040dc0b76db50b90c0ab6b0c0674d26",
         "runtime/technical-workflow.mjs": "e8b09ab1d0b9583d76d3abd8cc856a1b26470a05a2502bd6a4dce9edf381382d",
@@ -218,7 +223,7 @@
         "maintenance-change@0.1.0": "d6e7b68dd4d3dbd05df9cfb9fdd82aa193378a93381fe46a546dda52d5488a34"
       },
       "portable": {
-        "definition.json": "61f66613205b52d036b0a9f2268696d68b7391fa05b9c5bc37937384a8cfbfe1",
+        "definition.json": "f4e965b2c7cc9f9f854b0c1b64664e8293429fe9bfe334278e314aa6139c1632",
         "workflows/request-triage@0.2.2.md": "d3a1a56f74d42139660a81d9b6ff3b3b93c5fdd7ed47da30044cbc0855c91344",
         "workflows/product-discovery@0.2.3.md": "c8562fd43d728b587fed5db08657b1a813eca5f96619b7af8a2b197d6fa09dc2",
         "workflows/implementation@0.1.7.md": "7820f65a044f33deb3eaf63a8cb372e7615bbec5856a407913489f3ce2b29f80",
@@ -314,7 +319,7 @@
         "skills/systematic-debugging.md": "ea57299c8d8497d73c64ceac470249b4ea07a6ffe72ce2a30b1d4aa2784abd5b",
         "skills/correction-guardrails.md": "a8d35d51abbdbe4179ba6f57f646467479eed9920197ab93a7cf239a87fb8108",
         "skills/delivery-scheduling.md": "6108723fa3b5e7e56ed467a8eb114569000797b4a923850e062f79dce64210ee",
-        "skills/codebase-grooming.md": "e4b67d5167b8eca8fc1f8a855c9a41aab54854ff6bea177bc094e8e04faad5a4",
+        "skills/codebase-grooming.md": "b3b6fd3bd1b6cbc27f59015df760186720be498fba188e6025dc7fb06f97fac5",
         "skills/application-verification.md": "252189da0606a8f590760edae02fe8592468351d4247234e2049c325ffec474b",
         "roles/cpo/soul.md": "396ec342b72801f05be79d7dea9ac9d9068db1230dc36e58fc17afe6a435158f",
         "roles/cpo/role.md": "94b9d5b3b9c6f97e1862fb8eb182f250c0d0e34f35fd767e4cbb3e70ecf526d9",
@@ -368,7 +373,7 @@
         "roles/security-engineer/decision_model.md": "1cd460e4b3f8b25efd7e4c730254a99f971a50478e9b3ed475b6eecff347b2a7",
         "policies/operatingPolicies.md": "58f8de00c9ad747475cc402376b5f00ee0a62739ee06abfe77ff929e4cc81373",
         "policies/evidenceContracts.md": "e26c7fc226e24b8b09e431ba5b1286a8aed22627a520e0ee66419786ee7dca91",
-        "policy.md": "b53be5f2e3c99c2133c53fe75d78f460df6041d86cbb229335ecf720178846c0",
+        "policy.md": "2cb234dd75d583ef07f3be0b19b0a47a7e12cd8f9fb99ba413a96ba020574dd4",
         "tools/admission.mjs": "276c1282e6b57815f5123123f4a2c1909e255a829d195f4bdb63e8581a8bff2a",
         "tools/review-diversity.mjs": "c276af54fd41a56031d0db5b4430657a5e86676381257e76d2a4c32fb3549eab",
         "templates/contracts/2026/11/26112607_feat-orders_PRC-687256771405/contract.lock.json": "a9f9d6cb1041e0e2386923a83ec226d6b1df5f17824183704b504b7d54b805c3",
@@ -685,7 +690,7 @@
         "roles/brand-voice-content/decision_model.md": "5b61bfcd554bbec20f8c5ec7a33fb2ae0908fa22972464ac68b474255b891054",
         "policies/authority.md": "5066a09ea10395e07dfb87b7feeba17b9af5ee24499f88e8dd0ab2c8b8fa8a14",
         "policies/runtime-capabilities.md": "1551dbe0cc66caa9c7f29cb7d9b85e5fc120b5ab175ffcc95da4a8b29735bad6",
-        "policy.md": "ae082633e38c86d0da22e1743878eae85679f1357567c4d2837282df5b4f1996",
+        "policy.md": "00cc9cb0f1dec03f2b6ace0a5c07e995018af938785a63b8ce0e2ee65813d6bc",
         "templates/interview/questionnaire.json": "2498e6e92d8223bf6869f86e33e8d86b0e093e63154e8b0c853d0a7e5fe52ac1",
         "README.md": "5a4345050e854501090b632239bf0852a9fa76c82cf384af52f8dbf93ef6cf6f"
       }
