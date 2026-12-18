@@ -100,6 +100,20 @@ test('Graph host API: recovery of a grooming run reports an inactive capability 
   assert.equal((await on.api.validateRun({ run, decisions: [] })).issues.some(issue => issue.code === 'grooming-capability-inactive'), false);
 });
 
+test('Graph host API: empty pins require both the standalone admission and its authenticated handoff', async () => {
+  const { api, calls } = harness({ document: activation() });
+  const input = { projectId: 'shop', contract_pins: [], pr_head: { repository: 'org/shop', pullNumber: 7, headSha: 'd'.repeat(40) },
+    verification_scope: { id: 'scope', version: '1', dimensions: [], expectedScenarios: ['AC-1'] } };
+  const start = extra => api.startRun({ packId: 'adlc', graphId: 'verification', graphVersion: '0.1.12', mode: 'manual',
+    actor: { id: 'owner', kind: 'human', roles: ['human-owner'], executionId: null }, input: { ...input, ...extra } });
+  await assert.rejects(start({}), /pin/i);
+  const admission = { standalone_maintenance_admission: { kind: 'standalone-maintenance-admission', version: 1 } };
+  await assert.rejects(start(admission), /needs the grooming_handoff/);
+  for (const key of ['contract_merge_receipt', 'initial_contract_baseline', 'local_contract_revision'])
+    await assert.rejects(start({ ...admission, [key]: {} }), new RegExp(key));
+  assert.equal(calls.startRun.length, 0);
+});
+
 test('Graph host API: hosts that offer no grooming services behave exactly as before', async () => {
   const calls = [];
   const api = createAdlcHostApi({ engine: { startRun: async args => { calls.push(args); return { id: 'r' }; }, getRun: async () => null, listDecisions: async () => [], getAudit: async () => [] },

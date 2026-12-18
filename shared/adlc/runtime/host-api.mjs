@@ -24,7 +24,7 @@ import { productCouncilRoles } from '../target-workflow-graphs.mjs';
 
 import {
   assertCurrentPull, assessImplementationRisk, reviewPasses, samePins,
-  technicalValidators, technicalVersions, validateTechnicalInputs, checkModernizeBasis, checkCompatibilityProof,
+  technicalValidators, technicalVersions, validateTechnicalInputs, validateStandaloneVerificationInputs, checkModernizeBasis, checkCompatibilityProof,
   checkDesignBasis, checkDesignReadback, checkLeadHandoff, checkSpikeRoute, checkSpikeReadinessRoute, checkPreparedSpike, checkSpikeReturn
 } from './technical-workflow.mjs';
 import { checkQaApprovalSubjects, checkQaRoute, checkReviewAuthors, checkVerificationEvidence, compatibilityReview, independentReview } from './verification-evidence.mjs';
@@ -39,7 +39,8 @@ import {
   revalidationBatches, assessRevalidation, planArchitectureOffer, answerArchitectureOffer, foldLedger, settingsChangeAuthority,
   unrecordedLedgerEvents, verifyHandoffSource, checkDownstreamStarter, downstreamReceiptEvents, prBindingEvent, checkPrBinding,
   groomingDestinations, groomingMergePath, highestRisk, maintenanceAdmissionReceipt, checkMaintenanceAdmissionReceipt, validateGroomingRequest,
-  STANDALONE_MAINTENANCE, isStandaloneMaintenance,
+  STANDALONE_MAINTENANCE, isStandaloneMaintenance, checkContractInventory, checkStandaloneChangeEvidence,
+  standaloneMaintenanceAdmission, checkStandaloneMaintenanceAdmission, present, isObject,
   approvalSubjectDigest, selectedBatchIds, resolveGroomingCapabilities, groomingCapabilityActive,
 } from './grooming.mjs';
 
@@ -231,7 +232,8 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
   async function inspectPull(run) {
     await engine.assertCurrentContractPins?.(run.id);
     const snapshot = await services?.inspectImplementationPull?.({ run, ...run.input.pr_head });
-    assertCurrentPull(run, snapshot);
+    // A standalone run (verified at start and on every transition) has no pins on either side.
+    assertCurrentPull(run, snapshot, { standalone: run.input.standalone_maintenance_admission !== undefined });
     return snapshot;
   }
   function checkGuardrailRoute(run, nodeId, outcome) {
@@ -379,6 +381,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     if (payloads.review_handoff_receipt) checkReviewHandoff(run, nodeId, payloads.review_handoff_receipt, actor.id);
     if (!technicalRun(run)) return;
     const { contract_pins: pins, pr_head: pr } = run.input;
+    const standalone = run.input.standalone_maintenance_admission !== undefined;
     const read = (node, kind) => latestPayload(run, node, kind);
     if (leadImplementation(run)) {
       if (nodeId === 'assess-spike-readiness' && run.input.projectReadiness !== undefined) {
@@ -467,10 +470,10 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       }
     }
     for (const kind of ['implementation_pr', 'technical_publication_request', 'implementation_merge_request', 'defect_fix_proof']) {
-      if (payloads[kind] && !samePins(payloads[kind].contract_pins, pins)) throw new Error('Record must cite run contract_pins');
+      if (payloads[kind] && !samePins(payloads[kind].contract_pins, pins, { standalone })) throw new Error('Record must cite run contract_pins');
     }
     for (const ticket of payloads.technical_tickets?.tickets ?? []) {
-      if (!samePins(ticket.contract_pins, pins)) throw new Error('Ticket must cite run contract_pins');
+      if (!samePins(ticket.contract_pins, pins, { standalone })) throw new Error('Ticket must cite run contract_pins');
     }
     if (payloads.return_request) {
       const expected = nodeId === 'amendment-request' ? 'spec-amendment-request' : 'clarification-request';
@@ -643,7 +646,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       } catch (error) { addIssue('grooming-capability-inactive','input',String(error.message ?? error),'Activate the grooming capabilities for this host as documented in docs/grooming-activation.md, or stop this run.'); }
     }
     if (run.input?.grooming_handoff !== undefined && run.graph?.id !== GROOMING_WORKFLOW) {
-      try { await verifyDownstreamSource(run.input, run.graph.id, run.id); }
+      try { await verifyDownstreamSource(run.input, run.graph.id, run.id, run.graph.version); }
       catch (error) { addIssue('grooming-handoff-invalid','input.grooming_handoff',String(error.message ?? error),'Renew the grooming approval through a linked grooming run and start a new run with the current handoff.'); }
     }
     try { ticketAcceptanceEnabled(run.graph, run.input?.ticketAcceptance); }
@@ -770,13 +773,95 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     if (!declared || typeof declared !== 'object') throw new Error('services.groomingCapabilities must return a capability map');
     const hasActivation = typeof services?.groomingActivation === 'function';
     const configured = hasActivation ? await services.groomingActivation() : undefined;
+    // Standalone admission needs the host's trusted observations. Without services.groomingStandalone the
+    // capability stays disabled whatever the host declares, so a host cannot gain it by a flag alone.
+    const standalone = standaloneService()
+      ? declared[STANDALONE_MAINTENANCE.capability] ?? { enabled: false, reason: 'The host did not declare ' + STANDALONE_MAINTENANCE.capability }
+      : { enabled: false, reason: 'services.groomingStandalone (trusted contract-inventory and change observations) is not provided' };
     return resolveGroomingCapabilities({
-      declared: { ...declared, [STANDALONE_MAINTENANCE.capability]: { enabled: false, reason: 'createAdlcHostApi does not implement the standalone observations' } },
+      declared: { ...declared, [STANDALONE_MAINTENANCE.capability]: standalone },
       activation: configured?.activation,
       activationProblem: hasActivation ? undefined : { code: 'grooming_activation_missing', message: 'services.groomingActivation() is required: it returns { host: { id, version, scopeId }, activation } so the operator can opt into codebase grooming. See docs/grooming-activation.md.' },
       host: configured?.host, pack: { id: pack.id, version: pack.version },
       services: Object.keys(services ?? {}).filter(name => services[name] != null),
     });
+  }
+  // ---- Standalone maintenance observations ------------------------------------------------------
+  // services.groomingStandalone is the host's trusted observer of the project's contracts and of the
+  // candidate. A caller never supplies its answers; a missing or failing observer holds the work.
+  //   observeContractInventory({ run, projectId, repository, commitSha, purpose }) -> contract-inventory observed now
+  //   recallContractInventory({ run, commitSha, digest }) -> an inventory the host observed earlier with that digest, or null
+  //   observeChange({ run, pr: { repository, pullNumber, headSha }, baselineSha, purpose }) -> maintenance-change-observation observed now
+  function standaloneService() {
+    const service = services?.groomingStandalone;
+    return ['observeContractInventory', 'recallContractInventory', 'observeChange'].every(name => typeof service?.[name] === 'function') ? service : null;
+  }
+  async function standaloneObserved(what, call) {
+    const service = standaloneService();
+    if (!service) throw new GroomingBlocked('standalone_maintenance_evidence_missing', 'services.groomingStandalone is required to observe ' + what + '. The standalone path holds.');
+    try { return await call(service); }
+    catch (error) {
+      if (error instanceof GroomingBlocked) throw error;
+      throw new GroomingBlocked('standalone_maintenance_evidence_missing', 'The trusted observer could not provide ' + what + ': ' + String(error?.message ?? error) + ' The standalone path holds until it can.');
+    }
+  }
+  // The evidence age limit is the one the source grooming run froze.
+  async function standaloneScope(handoff) {
+    const source = await engine.getRun(handoff.origin.sourceRunId);
+    if (!source?.input?.grooming_request) throw new GroomingBlocked('grooming_maintenance_unverified', 'The grooming source run is unavailable, so the evidence age limit cannot be read');
+    return { projectId: handoff.origin.projectId, repository: handoff.origin.repository, now: new Date().toISOString(),
+      maxAgeHours: sourceSettings(source).externalEvidenceMaxAgeHours };
+  }
+  // The identity of an inventory without its observation time, to compare two observations of one contract set.
+  const inventoryCore = inventory => stableJson({ projectId: inventory?.projectId, repository: inventory?.repository, commitSha: inventory?.commitSha,
+    complete: inventory?.complete, sections: [...(inventory?.sections ?? [])].sort(), product: inventory?.product, technical: inventory?.technical });
+  /**
+   * Observe the baseline inventory and the candidate again, now, and check both. Used at verification
+   * start and whenever merge authority is assessed (G5, request-merge and immediately before the write).
+   * `run` is the stored run, or { input, graph } at start.
+   */
+  async function checkCurrentStandalone(run, { handoff, contract, candidate }, purpose) {
+    const scope = await standaloneScope(handoff);
+    const inventory = await standaloneObserved('the contract inventory of the baseline', service =>
+      service.observeContractInventory({ run, projectId: scope.projectId, repository: scope.repository, commitSha: contract.baselineSha, purpose }));
+    checkContractInventory(inventory, { ...scope, commitSha: contract.baselineSha, purpose: 'the current target' });
+    const change = await standaloneObserved('the change observation', service => service.observeChange({ run,
+      pr: { repository: candidate.repository, pullNumber: candidate.pullNumber, headSha: candidate.headSha }, baselineSha: contract.baselineSha, purpose }));
+    checkStandaloneChangeEvidence(change, { ...scope, contract, candidate });
+  }
+  /**
+   * Trusted evidence for a standalone maintenance transition. The admission re-observes the inventory the
+   * PE reviewed and binds it; implementation records the observed diff. Both are kept on the run.
+   */
+  async function maintenanceStandaloneEvidence(run, adapter, capabilities, { action, nodeId, outcome, artifacts, grooming, record }) {
+    const admitting = action === 'decide' && nodeId === 'admit-maintenance' && outcome === 'admit';
+    const implementing = action === 'submit' && nodeId === 'implement-maintenance';
+    if (!(admitting || implementing)) return {};
+    const contract = adapter.artifact('maintenance_contract');
+    if (!isStandaloneMaintenance(contract)) return {};
+    requireGroomingCapability(capabilities, STANDALONE_MAINTENANCE.capability);
+    const handoff = validateGroomingHandoff(run.input.grooming_handoff);
+    const scope = await standaloneScope(handoff);
+    if (admitting) {
+      const digest = grooming?.standalone?.applicabilityDigest;
+      const recalled = typeof digest === 'string'
+        ? await standaloneObserved('the inventory the PE reviewed', service => service.recallContractInventory({ run, commitSha: contract.baselineSha, digest })) : null;
+      if (!recalled || groomingDigest(recalled) !== digest)
+        throw new GroomingBlocked('standalone_maintenance_evidence_missing', 'The PE must approve a contract inventory the host observed: ask the host to observe the baseline ' + contract.baselineSha +
+          ' and cite the digest of the returned inventory in grooming.standalone.applicabilityDigest.');
+      const live = await standaloneObserved('the contract inventory of the baseline', service =>
+        service.observeContractInventory({ run, projectId: scope.projectId, repository: scope.repository, commitSha: contract.baselineSha, purpose: 'standalone-admission' }));
+      if (inventoryCore(live) !== inventoryCore(recalled))
+        throw new GroomingBlocked('standalone_maintenance_evidence_mismatch', 'The contracts governing ' + scope.repository + ' changed since the PE reviewed the inventory. Observe and review it again.');
+      record.grooming = { hostObserved: { contractInventory: recalled } };
+      return { standalone: { maxAgeHours: scope.maxAgeHours, applicability: recalled } };
+    }
+    const candidate = artifacts.maintenance_candidate;
+    if (!isObject(candidate) || !present(candidate.headSha) || !present(candidate.repository) || !Number.isSafeInteger(candidate.pullNumber)) return {};
+    const change = await standaloneObserved('the change observation', service => service.observeChange({ run,
+      pr: { repository: candidate.repository, pullNumber: candidate.pullNumber, headSha: candidate.headSha }, baselineSha: contract.baselineSha, purpose: 'maintenance-implementation' }));
+    record.output = { groomingStandalone: { change } };
+    return { standalone: { maxAgeHours: scope.maxAgeHours, change } };
   }
   // The graph-level capabilities every grooming transition needs, at admission, resume and recovery.
   function requireGroomingGraphCapabilities(capabilities, graphId, request) {
@@ -920,30 +1005,50 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     const capabilities = await groomingCapabilities();
     requireGroomingCapability(capabilities, 'grooming-remediation');
     requireGroomingCapability(capabilities, 'downstream-grooming-enforcement');
-    const verified = await verifyDownstreamSource(input, args.graphId);
+    const verified = await verifyDownstreamSource(input, args.graphId, undefined, args.graphVersion);
     checkDownstreamStarter(verified.handoff, actor, args.graphId);
     const { assessment } = await observeHandoffBatch(verified.source, verified.handoff, 'downstream-admission');
     if (assessment.outcome !== 'retain') throw new GroomingBlocked('grooming_revalidation_failed', 'Revalidation of ' + verified.handoff.delivery.batchId + ' recorded ' + assessment.outcome + ': ' + assessment.reasons.join('; '));
+    // The standalone path starts only on a fresh observation of the contracts and of the candidate.
+    if (verified.standalone) await checkCurrentStandalone({ graph: { id: args.graphId, version: args.graphVersion }, input }, verified, 'verification-start');
     if (pr) checkPrBinding(await groomingBindingsFor(pr), { ...pr, handoff: verified.handoff });
     return verified;
   }
   // A maintenance handoff names the first receiver. Its verification successor
   // must also prove the intervening admission against the exact candidate.
-  async function verifyDownstreamSource(input, destination, runId) {
+  async function verifyDownstreamSource(input, destination, runId, graphVersion) {
     const receipt = input.maintenance_admission_receipt;
-    if (input.standalone_maintenance_admission !== undefined)
+    const carried = input.standalone_maintenance_admission;
+    if (carried !== undefined) {
       requireGroomingCapability(await groomingCapabilities(), STANDALONE_MAINTENANCE.capability);
+      if (receipt === undefined) throw new Error('standalone_maintenance_admission needs its maintenance_admission_receipt');
+    }
     if (receipt === undefined) return verifyCarriedHandoff(input.grooming_handoff, destination);
     if (destination !== 'verification') throw new Error('Only verification accepts a maintenance_admission_receipt');
     requireGroomingCapability(await groomingCapabilities(), 'maintenance-admission');
     const verified = await verifyCarriedHandoff(input.grooming_handoff, MAINTENANCE_WORKFLOW);
-    const expected = await expectedMaintenanceReceipt(receipt?.maintenanceRunId, runId);
+    const { receipt: expected, standalone, contract, candidate } = await expectedMaintenance(receipt?.maintenanceRunId, runId);
     if (expected.handoffDigest !== groomingDigest(verified.handoff)) throw new Error('The maintenance run was admitted under another grooming handoff');
     checkMaintenanceAdmissionReceipt(receipt, expected, input.pr_head);
-    return verified;
+    if (!standalone) {
+      if (carried !== undefined) throw new Error('Only a standalone maintenance contract can supply standalone_maintenance_admission');
+      return verified;
+    }
+    // The standalone path is a rare exception to the contract pins of verification: it exists only
+    // for verification@0.1.12 with exactly the admission this host rebuilt, empty pins and nothing else.
+    requireGroomingCapability(await groomingCapabilities(), STANDALONE_MAINTENANCE.capability);
+    if (destination !== 'verification' || graphVersion !== '0.1.12') throw new Error('Standalone maintenance requires verification@0.1.12');
+    checkStandaloneMaintenanceAdmission(carried, standalone);
+    validateStandaloneVerificationInputs(input);
+    const scenarios = input.verification_scope?.expectedScenarios ?? [];
+    const missing = [...expected.acceptanceIds, ...expected.regressionChecks].filter(id => !scenarios.includes(id));
+    if (missing.length) throw new Error('The verification scope must verify every admitted acceptance ID and regression check: ' + missing.join(', '));
+    return { ...verified, standalone, contract, candidate };
   }
   // Build the admission receipt from the maintenance-change run's own records.
-  async function expectedMaintenanceReceipt(maintenanceRunId, verificationRunId) {
+  // For a standalone contract this also rebuilds the standalone admission from what the host recorded:
+  // the inventory the PE's admission was bound to and the change observed at implementation.
+  async function expectedMaintenance(maintenanceRunId, verificationRunId) {
     const maintenance = typeof maintenanceRunId === 'string' && await engine.getRun(maintenanceRunId);
     if (!maintenance || maintenance.packId !== 'adlc' || maintenance.graph.id !== MAINTENANCE_WORKFLOW)
       throw new Error('maintenance_admission_receipt must cite a maintenance-change run on this host');
@@ -955,9 +1060,13 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
         (maintenance.nodeStates['verify-maintenance']?.status === 'completed' &&
           (!verificationRunId || route?.outcome !== 'verification-requested' || route.grooming?.verificationRunRef !== verificationRunId)))
       throw new Error('Maintenance is inactive or was routed to a different verification run');
-    return maintenanceAdmissionReceipt({ maintenanceRun: { graphId: maintenance.graph.id, runId: maintenance.id },
-      handoff: maintenance.input.grooming_handoff, contract: adapter.artifact('maintenance_contract'),
-      admission: adapter.decision('admit-maintenance'), candidate: adapter.artifact('maintenance_candidate') });
+    const contract = adapter.artifact('maintenance_contract'), admission = adapter.decision('admit-maintenance'), candidate = adapter.artifact('maintenance_candidate');
+    const receipt = maintenanceAdmissionReceipt({ maintenanceRun: { graphId: maintenance.graph.id, runId: maintenance.id },
+      handoff: maintenance.input.grooming_handoff, contract, admission, candidate });
+    if (!isStandaloneMaintenance(contract)) return { receipt };
+    const applicability = admission.grooming?.hostObserved?.contractInventory;
+    const change = maintenance.nodeStates['implement-maintenance']?.attempts?.at(-1)?.output?.groomingStandalone?.change;
+    return { receipt, contract, candidate, standalone: standaloneMaintenanceAdmission({ receipt, contract, admission, applicability, change }) };
   }
   async function recordDownstreamStart(started, args, actor, verified) {
     const runId = started?.id ?? started?.runId;
@@ -978,7 +1087,13 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
   async function groomingMergeAssessment(run, { grant, syncs, host } = {}) {
     const pr = runPullRequest(run);
     if (!pr) throw new Error('Grooming merge checks need the run pull request head');
-    const { source, handoff } = await verifyDownstreamSource(run.input, run.graph.id, run.id);
+    const verified = await verifyDownstreamSource(run.input, run.graph.id, run.id, run.graph.version);
+    const { source, handoff } = verified;
+    // Standalone work needs its own fresh observation each time: G5, request-merge and the final write.
+    if (verified.standalone) {
+      try { await checkCurrentStandalone(run, verified, 'merge'); }
+      catch (error) { return { path: 'blocked', reasons: [error.message] }; }
+    }
     let row, assessment;
     try { ({ row, assessment } = await observeHandoffBatch(source, handoff, 'merge', { pr })); }
     catch (error) { return { path: 'blocked', reasons: [error.message] }; }
@@ -1011,7 +1126,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     const capabilities = await groomingCapabilities();
     requireGroomingCapability(capabilities, 'grooming-remediation');
     requireGroomingCapability(capabilities, 'downstream-grooming-enforcement');
-    const verified = await verifyDownstreamSource(run.input, run.graph.id, run.id);
+    const verified = await verifyDownstreamSource(run.input, run.graph.id, run.id, run.graph.version);
     const bound = Object.values(payloads).filter(p => p && typeof p.repository === 'string' && Number.isSafeInteger(p.pullNumber));
     for (const item of bound) checkPrBinding(await groomingBindingsFor(item), { repository: item.repository, pullNumber: item.pullNumber, handoff: verified.handoff });
     if (!mergeStep) return { verified, bound };
@@ -1028,7 +1143,14 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     await appendGroomingLedger(groomingLedgerKey(run.input), checked.bound.map(pr =>
       prBindingEvent({ handoff: checked.verified.handoff, workRef: checked.verified.workRef, runId: run.id, at, pr })));
   }
-  async function checkGroomingNode(run, nodeId, { action, outcome, artifacts = {}, actor, grooming }) {
+  // `record` collects what the host itself observed and must persist with the transition:
+  // record.grooming joins the decision, record.output joins the node output.
+  async function checkGroomingNode(run, nodeId, { action, outcome, artifacts = {}, actor, grooming, record = {} }) {
+    // Observations the host recorded are never taken from a caller.
+    if (action === 'decide' && isObject(grooming) && Object.hasOwn(grooming, 'hostObserved')) {
+      const { hostObserved: _caller, ...rest } = grooming;
+      grooming = rest;
+    }
     const capabilities = await groomingCapabilities();
     requireGroomingGraphCapabilities(capabilities, run.graph.id, run.input?.grooming_request);
     let adapter = await groomingRun(run, artifacts);
@@ -1046,18 +1168,21 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       await verifyCarriedHandoff(run.input.grooming_handoff, MAINTENANCE_WORKFLOW);
       if (action === 'decide' && nodeId === 'verify-maintenance' && outcome === 'verification-requested') {
         requireGroomingCapability(capabilities, 'maintenance-admission');
-        const expected = await expectedMaintenanceReceipt(run.id);
+        const { receipt: expected, standalone } = await expectedMaintenance(run.id);
         const verification = await engine.getRun(grooming?.verificationRunRef);
         if (!verification || verification.graph.id !== 'verification' ||
             stableJson(verification.input?.maintenance_admission_receipt) !== stableJson(expected) ||
+            stableJson(verification.input?.standalone_maintenance_admission ?? null) !== stableJson(standalone ?? null) ||
             groomingDigest(verification.input?.grooming_handoff) !== expected.handoffDigest)
           throw new Error('verificationRunRef must name a verification run started with this maintenance admission receipt');
       }
     }
-    checkGroomingTransition(adapter, { action, nodeId, outcome, artifacts, ledger, capabilities,
+    const evidence = run.graph.id === MAINTENANCE_WORKFLOW
+      ? await maintenanceStandaloneEvidence(run, adapter, capabilities, { action, nodeId, outcome, artifacts, grooming, record }) : {};
+    checkGroomingTransition(adapter, { action, nodeId, outcome, artifacts, ledger, capabilities, evidence,
       actor: actor && { id: actor.id, session: actor.executionId },
       decision: action === 'decide' ? { actor: { id: actor.id, session: actor.executionId, kind: actor.kind, roles: actor.roles }, grooming } : undefined });
-    return grooming;
+    return record.grooming ? { ...grooming, ...record.grooming } : grooming;
   }
   return Object.freeze({
     schedulingKernel,
@@ -1230,7 +1355,11 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       const target = { graph };
       if (automatedMerge(target)) request.mode = automationMode(args.mode, await projectConfig(args));
       if (pinnedTechnicalRun(target)) {
-        validateTechnicalInputs(args.graphId, args.input);
+        // A standalone maintenance admission stands in for the pins of verification@0.1.12 only. It is proven
+        // against the maintenance run and the trusted observations before the run starts (checkDownstreamStart).
+        if (args.input?.standalone_maintenance_admission !== undefined && args.graphId === 'verification' && graph.version === '0.1.12')
+          validateStandaloneVerificationInputs(args.input);
+        else validateTechnicalInputs(args.graphId, args.input);
         if (args.graphId === 'implementation') {
           const receipt = args.input.contract_merge_receipt;
           const committed = (await engine.getAudit()).some(event => event.kind === 'contract.merged' &&
@@ -1332,8 +1461,11 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       await checkProductSubmission(run, nodeId, productMethods, actor);
       await validateTechnicalSubmission(run, nodeId, productMethods, actor);
       if (isGroomingGraph(run.graph.id)) {
-        await checkGroomingNode(run, nodeId, { action: 'submit', artifacts: productMethods, actor });
-        const submitted = await engine.submitNode({runId,nodeId,actor,output:{...output,adlcProductMethods:productMethods},artifacts,...rest,expectedRunDigest});
+        // What the host observed (standalone change evidence) is written by the host only.
+        const record = {};
+        await checkGroomingNode(run, nodeId, { action: 'submit', artifacts: productMethods, actor, record });
+        const { groomingStandalone: _caller, ...callerOutput } = output;
+        const submitted = await engine.submitNode({runId,nodeId,actor,output:{...callerOutput,adlcProductMethods:productMethods,...record.output},artifacts,...rest,expectedRunDigest});
         await appendGroomingEvents(runId, { action: 'submit', nodeId });
         return submitted;
       }

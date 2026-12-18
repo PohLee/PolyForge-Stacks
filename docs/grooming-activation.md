@@ -42,7 +42,7 @@ Each capability, resolved in dependency order, must pass every one of these. The
 | `grooming-remediation` | `grooming-audit` | `groomingLedger`, `groomingObservations` |
 | `downstream-grooming-enforcement` | `grooming-remediation` | `groomingLedger`, `groomingObservations`, `groomingPrBindings`, `resolveGroomingPeReviewReceipt` |
 | `maintenance-admission` | `downstream-grooming-enforcement` | none |
-| `standalone-maintenance-admission` | `maintenance-admission` | none; the shared host API keeps it disabled |
+| `standalone-maintenance-admission` | `maintenance-admission` | `groomingStandalone` with `observeContractInventory`, `recallContractInventory` and `observeChange` |
 | `grooming-merge-delegation` | `downstream-grooming-enforcement` | `observeProtectedInputs`, `resolveGroomingPeReviewReceipt`, `groomingObservations`; Portable does not support it |
 | `architecture-grooming-offer` | `grooming-audit` | `groomingLedger`, `activeGroomingReviews` |
 
@@ -94,7 +94,7 @@ The host version comes from the package's `package.json` and the pack version fr
 
 ### Graph host and the shared host API
 
-`createAdlcHostApi` resolves capabilities from two services, and keeps `standalone-maintenance-admission` disabled until it can verify its observations.
+`createAdlcHostApi` resolves capabilities from two services. Standalone maintenance also needs a complete trusted observation service. Without it the adapter disables the capability even if both support and activation are declared.
 
 | Service | Returns |
 | --- | --- |

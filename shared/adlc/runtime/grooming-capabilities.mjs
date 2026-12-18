@@ -68,11 +68,15 @@ export const groomingCapabilityMatrix = Object.freeze({
     requires: ['downstream-grooming-enforcement', 'verification start that accepts a host-verified maintenance_admission_receipt', 'verify-maintenance cites that verification run'],
     dependsOn: { 'downstream-grooming-enforcement': capabilityVersion } }),
   // Separate from maintenance-admission so a host that supports the contracted path does not
-  // silently gain the standalone one. createAdlcHostApi does not implement it yet.
+  // silently gain the standalone one. createAdlcHostApi implements it only for a Graph host that
+  // supplies services.groomingStandalone (trusted, live observations); without it the capability stays disabled.
   'standalone-maintenance-admission': row({ portableEvidence: [portableVerificationTest, 'test/grooming-closure.test.mjs'], pack: 'adlc@1.1.0', graphs: ['maintenance-change@0.1.0', 'verification@0.1.12'],
-    portable: '@polyforge/stacks@1.2.1 (attestor-signed contract inventory and change observation; verification@0.1.12 without contract pins)', graph: 'disabled until the host implements it', tested: false,
+    portable: '@polyforge/stacks@1.2.1 (attestor-signed contract inventory and change observation; verification@0.1.12 without contract pins)',
+    graph: 'Paperclip-PolyForge-Graph (unreleased; needs services.groomingStandalone and its own company opt-in)', tested: false,
     requires: ['maintenance-admission', 'a trusted contract-inventory observation of the baseline and the candidate head, refreshed at verification start, G5 and the merge request',
-      'a trusted maintenance-change-observation of the actual diff and contract impact', 'verification@0.1.12 start that accepts standalone_maintenance_admission with empty contract_pins'],
+      'a trusted maintenance-change-observation of the actual diff and contract impact', 'verification@0.1.12 start that accepts standalone_maintenance_admission with empty contract_pins',
+      'services.groomingStandalone on a Graph host'],
+    // createAdlcHostApi checks services.groomingStandalone itself, so the matrix keeps one service list for every host.
     dependsOn: { 'maintenance-admission': capabilityVersion } }),
   'grooming-merge-delegation': row({ portableEvidence: [], pack: 'adlc@1.1.0', graphs: ['verification'], portable: 'unsupported', graph: 'requires migration 041, branch sync and delegation opt-in', tested: false,
     requires: ['downstream-grooming-enforcement', 'assessGroomingMerge on the delegated path', 'services.resolveGroomingPeReviewReceipt', 'services.observeProtectedInputs', 'services.groomingObservations'],
