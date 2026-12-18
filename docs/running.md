@@ -474,6 +474,108 @@ Every eligible step must be a proven clean two-parent merge of main. Automatic d
 
 To avoid owner attestations for independent review, the evidence service signs the existing `sign-attestation` message for the exact checkpoint, actor, session, evidence and artifacts. It supplies `reviewIndependence` and, for an agent G5, `currentRisk`, `executionId` and `pullSnapshot.authorAgentId`. Provide its public key as an attestor with role `evidence-attestor` in the protected project authority file. Set `POLYFORGE_AUTHORITY` for verification of those signatures on the existing personal run. Setting it at initial start selects signed mode. The observer still verifies the PR and pins independently. Without the service the delegated path stops for evidence. Automatic successor creation is limited to personal runs. Signed starts require their own authority.
 
+## Codebase grooming
+
+Start with `polyforge grooming capabilities --project <directory>`. This release is off by default and allows [explicit experimental activation](grooming-activation.md) only. To preview a project-specific audit-only document, run `polyforge grooming activation-template --by "Operator name" --project <directory>`. The command prints JSON and makes no changes. Use `--capabilities grooming-audit,architecture-grooming-offer` to include the post-architecture prompt. The operator should review the scope, versions and acknowledgement before saving the UTF-8 JSON outside the repository and setting `POLYFORGE_GROOMING_ACTIVATION` to its absolute path. No environment name enables grooming automatically.
+
+Choose audit-only access unless you need delivery. Read the [admission evidence protocol](grooming-observations.md) before starting downstream work. Experimental activation alone retains strict evidence checks. Follow the [rule lifecycle](grooming-prevention.md) for prevention and [signed delivery and closure](grooming-closure.md) for findings. The [release checklist](grooming-release.md) includes suspension and rollback.
+
+`codebase-grooming@0.1.0` audits a pinned revision. The Lead Engineer submits and an independent Principal Engineer reviews. A run defaults to `audit-only` and ends with a reviewed report. See [Codebase grooming](codebase-grooming.md#implementation-status) for what is enforced.
+
+```json
+{ "grooming_request": { "kind": "grooming-request", "version": 1, "projectId": "orders", "repository": "github.com/acme/orders",
+  "baselineSha": "<full SHA>", "scope": { "kind": "full", "paths": [], "exclusions": [] } } }
+```
+
+```sh
+polyforge start --stack adlc --graph codebase-grooming --mode manual --run groom-1 --inputs inputs.json
+polyforge grooming inspect --run groom-1        # expected host routes, selectable batches, pending approvals
+polyforge grooming offers                       # follow-up offers after architecture-improvement
+polyforge grooming offer-answer --offer ID --data answer.json   # answerId and choice: start-full, start-affected, continue, later or skip
+polyforge grooming ledger --project-id orders --repository github.com/acme/orders
+polyforge grooming due --project-id orders --repository github.com/acme/orders
+polyforge grooming record --data events.json    # observations, exemptions, receipts, delivery and closure
+polyforge grooming pe-receipt --data receipt.json  # a signed PE review of one exact pull request head
+polyforge grooming sync --run groom-1           # re-append ledger events after an interrupted write
+polyforge grooming check --kind removal|lint|merge|group|settings --data FILE
+polyforge grooming lint-ci --data scan.json
+polyforge grooming dispatch-due --project-id orders --repository github.com/acme/orders
+```
+
+Host routes such as `entry-route` and `revalidate-approval` accept only the outcome the evidence produces. Put per-batch selections, approvals, owner decisions and revalidations in the decision's `grooming` field. They are part of the confirmed or signed decision. Settings that differ from the defaults need a `settingsChange` record citing an independent PE decision. The local owner confirms the start. To deliver work from a completed report, start a new run with `auditIntent: "audit-and-remediate"` and `linkedReport`.
+
+PE approvals bind the exact subject: the reviewed report, the batch with its grouping and delivery plan, the pinned remedy revision and each member's finding or prevention proposal. `grooming inspect` lists the digest for each batch awaiting approval as `approvalSubjects`. Any revision produces a new digest, so an earlier approval never covers it.
+
+`revalidate-approval` records only facts the host derives. `grooming inspect` shows them as `revalidationFacts`: the run's own decisions with their issue times and an unobserved target. Current target, external evidence and comparisons count only when a project evidence attestor key (kind `attestor`, role `evidence-attestor`) signs them as `groomingObservations` keyed by batch ID in the decision's attestation. Without that signature the batch must be recorded as `hold`. A personal harness run has no such attestor, so its batches hold.
+
+Grooming work merges on Portable only through an exact G5 decision by the human owner. The G5 decision and the merge request each carry their own attestor-signed `groomingRevalidation` observation including `verificationRisk` for the head. The merge request never reuses the observation signed for G5. A Principal Engineer key from the trust file signs one `grooming_pe_review_receipt` per pull request head. The reviewer signs the bytes returned by `peReceiptSigningMessage` in [grooming-host.mjs](../runtime/grooming-host.mjs) and puts the base64 signature in the receipt's `signature` field. A manual grooming origin needs a `human` key. Receipts for other heads, other handoffs or unsigned receipts do not count.
+
+For an ordered multi-PR group, assign each member's `pullNumber` in the handoff. Each observation must also include a signed `group` with the fields listed under [Graph host interface](codebase-grooming.md#graph-host-interface). The head must be the next stage, and every earlier stage needs a merged receipt with verified intermediate state. Each stage needs a compatibility check and a rehearsed rollback. A failure in a signed observation is recorded in the ledger and blocks that group revision permanently. To resume, recover, record the restored state and obtain a new group review through a linked grooming run. `grooming check --kind group` computes the next step from an observed plan, receipts and failures.
+
+At `verify-maintenance`, run `polyforge grooming inspect --run <maintenance-run>`. Start `verification@0.1.12` with the maintenance `grooming_handoff`, the displayed `maintenance_admission_receipt`, a signed start attestation and the admitted candidate's `pr_head`. Include all acceptance IDs and regression checks in `verification_scope.expectedScenarios`.
+
+* For contracted maintenance, supply the usual product and technical `contract_pins` and publication evidence.
+* For [standalone maintenance](codebase-grooming.md#maintenance-change) on Portable, first obtain independent PE approval of the versioned applicability record and signed evidence of a private, behavior-preserving change. Supply the additional `standalone_maintenance_admission` returned by inspection and `contract_pins: []`. The evidence attestor must check the contract inventory and actual diff again at verification start, G5 and the merge request. Missing contracts alone never qualify. Graph holds standalone work.
+
+The host rebuilds the records from the admitted contract, PE decision and candidate. Each admission feeds one verification run. Record `verify-maintenance` as `verification-requested` with `{ "verificationRunRef": "<verification run ID>" }`. G5 and the merge request wait for that record.
+
+For subsequent runs, copy the current `settings` from `grooming ledger` into both `previousSettings` and `settings` in the request. To change policy, supply the proposed values in `settings` and bind the approval record to those exact values. The host compares the previous values with the project ledger. Only reviewed findings contribute to the recurrence count. Use `grooming record` with the latest `expectedRevision` for external observations.
+
+### Close a standalone maintenance finding
+
+On Portable, `implementation-merge-requested` leaves the finding open. The delivery provider must merge the approved PR and report the actual merge commit. Ordinary `code-delivery` still requires its contract pins.
+
+1. Run `polyforge grooming inspect --run <verification-run>`. Copy `standalone_merge_receipt_subject` unchanged. It binds the finding, handoff, admission, PR head, G5 decision, verification manifest and merge request.
+2. Have the project evidence attestor confirm the merge with the provider. Add `keyId`, `merged: true`, `mergeCommitSha`, `mergedAt`, `observedAt` and `evidenceRef` to the subject. Sign the bytes returned by `standaloneMergeSigningMessage(project, receipt)` and set `signature` to the base64 signature. Submit a `delivery` event with the same `findingId` and the signed receipt as `record`.
+3. An independent PE verifies the delivered revision. For a manual audit, use a human PE key. The PE signs `standaloneClosureSigningMessage(project, closure)` and adds the base64 `signature`. Submit a `finding-status` event with the same `findingId`, `status: "closed"` and the signed `closure`. Use these [signing helpers](../runtime/grooming-host.mjs) and the [tested event format](../test/grooming-closure.test.mjs).
+
+The closure uses `kind: "standalone-maintenance-closure"`, `version: 1`, the same `projectId`, `repository` and `findingId`, and `mergeReceiptDigest: groomingDigest(receipt)` over the signed receipt. Set `deliveredRevision` to the merge commit and `verificationRef` to the verification run ID. Include `verifiedBy` with the PE key's ID, kind and `roles: ["principal-engineer"]`, a distinct `executionId`, and `reviewedAt`. Record `"pass"` for `originalCheck`, `regressions` and `compatibility`, with supporting `originalCheckRef`, `regressionsRef` and `compatibilityRef`. Require `workaroundStillPrimary: false`, `observationWindowElapsed: true` and an `observationWindow` with `evidenceRef` and either `status: "elapsed"` plus `endedAt`, or `status: "not-required"` with evidence of that decision.
+
+Use `polyforge grooming record --data events.json` with `projectId`, `repository`, the current ledger's `expectedRevision` and an `events` array. Send delivery before closure, together or in separate writes. Refresh the revision between writes. If a rollout fails, reopen the finding. A reopened finding requires new delivery evidence.
+
+### CI checks and scheduled follow-up
+
+Run `polyforge grooming lint-ci --data scan.json` after the approved project linter. Use a trusted runner with the persistent project ledger. Obtain `expectedRevision` from `grooming ledger`. Keep the scanner, rule list, base revision and ledger under host control. Check out the exact head and produce the scan on that runner. Never accept a report or ledger supplied by the PR author.
+
+```json
+{
+  "projectId": "orders", "repository": "github.com/acme/orders", "expectedRevision": 12,
+  "scan": "pr", "ruleIds": ["enum-wire-name"],
+  "headSha": "<checked-out SHA>", "baseSha": "<base SHA>",
+  "baseViolations": [],
+  "violations": [
+    {
+      "ruleId": "enum-wire-name", "fingerprint": "<occurrence fingerprint>",
+      "constructDigest": "sha256:<64 lower-case hex digits>", "renameDisputed": false
+    }
+  ]
+}
+```
+
+Scan the same rules at both revisions. Use the [occurrence fingerprint](../shared/adlc/runtime/grooming-ledger.mjs) for stable identity and hash the normalized source construct separately for detecting edits. Ignore changes in line position. A PR scan must cover every occurrence of each listed rule. Use `partial` for narrower coverage. Missing matches then stay pending. Both modes reject new violations, unresolved renames and edits that still violate an expired exemption. A complete PR scan also rejects stale exemptions. An untouched expired occurrence produces a warning. A nonzero exit fails the CI step.
+
+For a scheduled repository scan use `full` and omit the two base fields. Run it against a trusted checkout with write access to the ledger. It queues cleanup for unused or expired exemptions. Both `full` and `pr` require all active ledger rules in `ruleIds`. Never use a partial scan as a complete CI check. No scan installs rules or edits source files.
+
+Have the host scheduler run `polyforge grooming dispatch-due --project-id orders --repository github.com/acme/orders` regularly. Set `POLYFORGE_GROOMING_DISPATCH` in the trusted host environment to an absolute executable path. It receives one JSON request on stdin containing `projectId`, `repository`, `requestId` and `task`. The adapter handles the following kinds.
+
+* `observation-review` requests an authorized scoped audit for the symbol in `recordId`.
+* `exemption-notice` notifies the named owner before expiry.
+* `exemption-cleanup` opens or updates a cleanup item for the Lead Engineer.
+
+Return JSON on stdout with the same `requestId` and a durable `ref` only after acceptance. Deduplicate deliveries by `requestId` across retries, including a crash before the local receipt is saved. Failed requests stay pending in `grooming due`. The scheduler leaves architecture offers for a human and cannot approve remediation or mark findings fixed.
+
+#### Local scheduled queue
+
+For a file-based handoff, leave `POLYFORGE_GROOMING_DISPATCH` unset. Create an owner-only directory outside the repository on a persistent filesystem that supports hard links. Set `POLYFORGE_GROOMING_OUTBOX` to its absolute path. Run the CLI as the trusted project operator with the same authority and activation settings as the audit. For example, this crontab entry runs every 15 minutes after the operator has configured the host environment.
+
+```cron
+*/15 * * * * POLYFORGE_GROOMING_OUTBOX=/var/lib/polyforge/orders-queue /usr/local/bin/polyforge grooming dispatch-due --project /srv/orders --project-id orders --repository github.com/acme/orders
+```
+
+On Windows, set the same variable for the scheduled account and use Task Scheduler to run the installed CLI with those arguments and absolute Windows paths on the same interval. Keep the ledger and queue on persistent storage across jobs. Do not schedule from an untrusted PR checkout.
+
+Each `<request digest>.json` contains the same request sent to an executable adapter. The queue receipt acknowledges file publication only. The LE or a trusted consumer must still pick up the request, notify the owner or initiate an authorized scoped review. Deduplicate by `requestId` and retain published files until the ledger shows the dispatch receipt. A retry verifies the original content before acknowledging it. A conflicting file or failed publication leaves work pending. To pause, disable the scheduled job and preserve the queue and ledger. Run `grooming due` to inspect outstanding work before restarting.
+
 ## Risk decisions
 
 Before asking for a risk downgrade, verification waiver, exception or deferral of technical debt, explain the failure scenario, who could be affected and how. Show the evidence and remaining uncertainty. State which checks would change and why this reviewer has authority. A scheduled engineering review belongs to the assigned engineer. Escalate to the project owner only under an applicable decision rule.

@@ -42,7 +42,8 @@ export function explainProposal(state, message, { code, revision = state.revisio
   const base = { graph: { id: state.graphId, version: state.graphVersion }, node: { id: msg.nodeId, type: node?.type, role: node?.type === 'task' ? node.review?.supervisorRole : node?.role },
     locale, copy, ownerBrief: supporting.owner_brief };
   const details = { proposalCode: code, runId: state.runId, revision, checkpoint: msg.checkpoint, outcome: msg.outcome,
-    actor: msg.actor, session: msg.session, subjects: msg.subjects, evidence: msg.evidence, graphVersion: state.graphVersion, mode: state.mode };
+    actor: msg.actor, session: msg.session, subjects: msg.subjects, evidence: msg.evidence, graphVersion: state.graphVersion, mode: state.mode,
+    ...(msg.grooming && { grooming: msg.grooming }) };
   if (msg.purpose === 'polyforge-refresh-resume-v1') {
     const label = copy.text('Resume branch updates', '\u6062\u590d\u5206\u652f\u66f4\u65b0');
     return buildDecisionBrief({ ...base, copy: { ...copy, title: () => label },

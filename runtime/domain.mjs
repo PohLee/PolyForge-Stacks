@@ -25,6 +25,7 @@ import {
   samePins,
   technicalValidators,
   validateTechnicalInputs,
+  validateVerificationInputs,
   assertVerificationRoute,
   checkCompatibilityProof,
   checkModernizeBasis,
@@ -58,6 +59,8 @@ import { requiresVisualContractPins, validateContractPins } from '../shared/adlc
 import { isGitObjectId } from '../shared/adlc-creative-team/contracts/git-object-id.mjs';
 import { sameProjectPath } from './project-path.mjs';
 import { observedRequirement } from './host-observation.mjs';
+import { validatePortableGrooming, validatePortableDownstream } from './grooming-host.mjs';
+import { isGroomingGraph } from '../shared/adlc/runtime/grooming-transitions.mjs';
 
 const productValidators = {
   product_spec_basis: validateProductSpecBasis,
@@ -135,7 +138,7 @@ function approvedSubject(state, gate, outcome, name) {
   );
   return { decision, subject };
 }
-function validMergeRequest(r) {
+function validMergeRequest(r, { standalone = false } = {}) {
   requireThat(
     present(r?.runId) &&
       present(r.decisionId) &&
@@ -149,7 +152,8 @@ function validMergeRequest(r) {
       Array.isArray(r.neverAutoMerge),
     'Merge request requires exact run, decision, PR, manifest and risk',
   );
-  validateContractPins(r.contract_pins);
+  if (standalone) requireThat(isDeepStrictEqual(r.contract_pins, []), 'Standalone merge request requires empty contract_pins');
+  else validateContractPins(r.contract_pins);
 }
 function council(state) {
   const rows = state.artifactHistory ?? [];
@@ -298,7 +302,7 @@ export function validateDomain({
     warnings = [];
   const run = (fn) => {
     try {
-      fn();
+      return fn();
     } catch (error) {
       errors.push(error.message);
     }
@@ -312,6 +316,9 @@ export function validateDomain({
       observedRequirement(graph, node.id, action) && payload.hostObserved !== true)
     errors.push('This step requires facts observed by the host, not attested claims');
   if (councilGraph(graph) || graph.id === prJuries) run(() => validatePortableCouncil(state, node, action, payload));
+  if (definition.id === 'adlc' && isGroomingGraph(graph.id)) run(() => validatePortableGrooming({ state, graph, node, action, payload }));
+  const standalone = definition.id === 'adlc' && !isGroomingGraph(graph.id) &&
+    run(() => validatePortableDownstream({ state, graph, node, action, payload }))?.standalone;
   if (state.inputs?.projectReadiness !== undefined || state.inputs?.implementationPrerequisites !== undefined) run(() => {
     const index = readinessIndex(graph, state.inputs);
     if (action === 'start' || action === 'recover') verifyReadinessInventory(state.project, state.inputs.projectReadiness);
@@ -561,7 +568,7 @@ export function validateDomain({
     if (node.id === 'request-merge' && graph.id === 'verification')
       run(() => {
         const r = value(state, payload, 'implementation_merge_request');
-        validMergeRequest(r);
+        validMergeRequest(r, { standalone });
         const { decision, subject } = approvedSubject(state, 'g5', 'accept', 'verification_manifest');
         const pr = state.inputs?.pr_head,
           context = value(state, {}, 'merge_context');
@@ -576,7 +583,7 @@ export function validateDomain({
           'Merge request must bind current G5, PR head and verification',
         );
         requireThat(
-          samePins(r.contract_pins, state.inputs?.contract_pins) &&
+          (standalone || samePins(r.contract_pins, state.inputs?.contract_pins)) &&
             context &&
             r.riskLevel === context.riskLevel &&
             JSON.stringify(r.neverAutoMerge) === JSON.stringify(context.neverAutoMerge),
@@ -588,9 +595,9 @@ export function validateDomain({
             'Merge request must preserve current author and evidence completeness',
           );
         requireThat(
-          attested(payload, 'currentContracts', 'currentPull') &&
+          (standalone ? attested(payload, 'currentPull') : attested(payload, 'currentContracts', 'currentPull')) &&
             payload.verifiedClaims.headSha === pr.headSha,
-          'Merge request requires freshly attested current PR and contracts',
+          standalone ? 'Merge request requires a freshly attested current PR' : 'Merge request requires freshly attested current PR and contracts',
         );
       });
     if (node.id === 'collect-delivery-evidence' && graph.id === 'code-delivery' && graph.version !== '0.1.0')
@@ -684,6 +691,10 @@ export function validateDomain({
     (!graph.version || graph.requiredRunInputs?.includes('contract_pins'))
   )
     run(() => {
+      if (standalone) {
+        validateVerificationInputs(state.inputs);
+        return;
+      }
       validateContractPins(value(state, payload, 'contract_pins'));
       requireThat(
         value(state, payload, 'contract_pins').some((p) => p.section === 'product'),
@@ -860,8 +871,8 @@ export function validateDomain({
         !(graph.id === 'verification' && graph.version === '0.1.7' && node.id === 'acceptance-gate')
       ) {
         requireThat(
-          attested(payload, 'currentContracts', 'reviewIndependence'),
-          node.id + ' requires locally attested current contracts and independent reviews',
+          standalone ? attested(payload, 'reviewIndependence') : attested(payload, 'currentContracts', 'reviewIndependence'),
+          node.id + (standalone ? ' requires attested independent reviews' : ' requires locally attested current contracts and independent reviews'),
         );
         if (node.id === 'g5' || node.id === 'acceptance-gate' || node.id === 'verification-exception') {
           const head = value(state, payload, 'pr_head')?.headSha;
@@ -940,6 +951,7 @@ export function validateDomain({
                 },
               },
               payload.verifiedClaims.pullSnapshot,
+              { standalone },
             );
           }
         }

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'polyforge-archive-')));
 const npm = process.env.npm_execpath;
+let activation = '';
 assert(npm, 'Use npm run test:archive');
 const run = (args, cwd) =>
   execFileSync(process.execPath, [npm, ...args], {
@@ -20,6 +21,7 @@ const run = (args, cwd) =>
       npm_config_audit: 'false',
       npm_config_fund: 'false',
       POLYFORGE_AUTHORITY: join(tmp, 'trust.json'),
+      POLYFORGE_GROOMING_ACTIVATION: activation,
     },
   });
 try {
@@ -67,6 +69,22 @@ try {
     );
     writeFileSync(join(project, 'knowledge', 'intents', 'overview.md'), 'Project context for the smoke run');
     const creative = stacks === 'adlc-creative';
+    if (!creative) {
+      const caps = JSON.parse(cli('grooming', 'capabilities'));
+      assert.ok(caps.matrix['grooming-audit']);
+      assert.ok(caps.matrix['standalone-maintenance-admission']);
+      assert.equal(caps.portable['grooming-audit'].enabled, false,
+        'An unconfigured project must not inherit grooming activation from the build host');
+      assert.equal(caps.portable['grooming-merge-delegation'].enabled, false);
+      const doc = JSON.parse(cli('grooming', 'activation-template', '--by', 'archive-fixture'));
+      assert.deepEqual(Object.keys(doc.capabilities), ['grooming-audit']);
+      activation = join(tmp, 'archive-activation.json');
+      writeFileSync(activation, JSON.stringify(doc));
+      const experimental = JSON.parse(cli('grooming', 'capabilities'));
+      assert.equal(experimental.portable['grooming-audit'].level, 'experimental');
+      assert.equal(experimental.portable['grooming-remediation'].enabled, false);
+      activation = '';
+    }
     cli(
       'start',
       '--run',

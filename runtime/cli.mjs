@@ -13,6 +13,9 @@ import { openLocalHost } from './scheduler-local-host.mjs';
 import { createOpenCodeDispatcher } from './opencode-dispatch.mjs';
 import { dispatchAndStart } from './scheduler-dispatch.mjs';
 import { previewSchedule, requestSchedule, checkpointSchedule, resumeSchedule } from './scheduler-host.mjs';
+import { answerOffer, capabilities as groomingCapabilities, evaluations as groomingEvaluations, listOffers, portableExperimentalActivation,
+  recordLedgerEvents, resyncRun, inspectRun, recordPeReviewReceipt } from './grooming-host.mjs';
+import { dispatchGroomingDue, ledgerView, lintCi } from './grooming-automation.mjs';
 import {
   start,
   hook,
@@ -65,6 +68,18 @@ const usage = `PolyForge portable runtime
   schedule propose --run ID --data FILE [--project DIR]   (data: policy, pools, projectConfig, deliveryLimits)
   schedule dispatch --run ID --data FILE [--project DIR]   (data: entryId, prompt, opencodeUrl; password in POLYFORGE_OPENCODE_PASSWORD)
   schedule enable|plan|confirm-start|confirm-exit|confirm-never-started|reconcile --run ID --data FILE [--project DIR]
+  grooming offers [--project DIR]   (pending codebase-grooming offers after architecture-improvement)
+  grooming activation-template --by NAME [--capabilities ID,ID] [--expires ISO] [--project DIR]   (prints experimental JSON, defaults to audit only)
+  grooming offer-answer --offer ID --data FILE [--project DIR]   (data: answerId, choice start-full|start-affected|continue|later|skip, scope, runId, mode, baselineSha)
+  grooming ledger|due --project-id ID --repository REPO [--project DIR]
+  grooming dispatch-due --project-id ID --repository REPO [--project DIR]   (set POLYFORGE_GROOMING_DISPATCH or POLYFORGE_GROOMING_OUTBOX)
+  grooming lint-ci --data FILE [--project DIR]   (CI diagnostics, nonzero exit on violations)
+  grooming record --data FILE [--project DIR]   (data: projectId, repository, expectedRevision, events)
+  grooming pe-receipt --data FILE [--project DIR]   (signed grooming_pe_review_receipt for one exact PR head)
+  grooming inspect --run ID [--project DIR]   (expected host routes, selectable batches and pending approvals)
+  grooming sync --run ID [--project DIR]   (idempotently re-append ledger events of a grooming run or a run carrying grooming work)
+  grooming check --kind removal|lint|merge|group|settings --data FILE   (read-only evaluation; group: plan, receipts, groupRevalidated, failures)
+  grooming capabilities
 
 Inputs and data are JSON files. Personal manual reviews and decisions return a chat confirmation request.
 See docs/running.md for harness replies and signed operator setup.`;
@@ -74,7 +89,7 @@ try {
     console.log(usage);
     process.exit(0);
   }
-  const scheduleCommand = command === 'schedule' ? args.shift() : undefined;
+  const scheduleCommand = ['schedule', 'grooming'].includes(command) ? args.shift() : undefined;
   const opts = {};
   for (let i = 0; i < args.length; i += 2) {
     const key = args[i];
@@ -130,6 +145,45 @@ try {
     result = previewSchedule({ project: opts.project, deliveryKey: opts.run,
       policy: opts.policy ? JSON.parse(readFileSync(opts.policy, 'utf8')) : undefined });
     } else throw new Error('Unsupported schedule command');
+  } else if (command === 'grooming') {
+    const allow = (...names) => { if (Object.keys(opts).some(option => ![...names, 'project'].includes(option))) throw new Error('grooming ' + scheduleCommand + ' accepts ' + names.map(n => '--' + n).join(', ') + ' and --project'); };
+    const project = opts.project ?? process.cwd();
+    const data = () => { if (!opts.data) throw new Error('--data is required'); return JSON.parse(readFileSync(opts.data, 'utf8')); };
+    if (scheduleCommand === 'offers') { allow(); result = { offers: listOffers(project) }; }
+    else if (scheduleCommand === 'activation-template') {
+      allow('by', 'capabilities', 'expires');
+      if (typeof opts.by !== 'string' || !opts.by.trim()) throw new Error('Name the operator with --by');
+      if (opts.expires !== undefined && !(Date.parse(opts.expires) > Date.now())) throw new Error('--expires must be a future timestamp');
+      const capabilities = (opts.capabilities ?? 'grooming-audit').split(',').map(id => id.trim());
+      result = portableExperimentalActivation(project, { acknowledgedBy: opts.by.trim(), capabilities, expiresAt: opts.expires });
+    } else if (scheduleCommand === 'offer-answer') {
+      allow('offer', 'data');
+      if (!opts.offer) throw new Error('--offer is required');
+      result = answerOffer({ project, offerId: opts.offer, answer: data(), start });
+    } else if (scheduleCommand === 'lint-ci') {
+      allow('data');
+      result = lintCi(project, data());
+      if (result.blocked) process.exitCode = 1;
+    } else if (scheduleCommand === 'dispatch-due') {
+      allow('project-id', 'repository');
+      if (!opts['project-id'] || !opts.repository) throw new Error('--project-id and --repository are required');
+      result = dispatchGroomingDue(project, { projectId: opts['project-id'], repository: opts.repository },
+        process.env.POLYFORGE_GROOMING_DISPATCH, process.env.POLYFORGE_GROOMING_OUTBOX);
+    } else if (['ledger', 'due'].includes(scheduleCommand)) {
+      allow('project-id', 'repository');
+      if (!opts['project-id'] || !opts.repository) throw new Error('--project-id and --repository are required');
+      const view = ledgerView(project, { projectId: opts['project-id'], repository: opts.repository });
+      result = scheduleCommand === 'due' ? { revision: view.revision, due: view.due } : view;
+    } else if (scheduleCommand === 'record') { allow('data'); result = recordLedgerEvents(project, data()); }
+    else if (scheduleCommand === 'pe-receipt') { allow('data'); result = recordPeReviewReceipt(project, data()); }
+    else if (scheduleCommand === 'inspect') { allow('run'); if (!opts.run) throw new Error('--run is required'); result = inspectRun(project, opts.run); }
+    else if (scheduleCommand === 'sync') { allow('run'); if (!opts.run) throw new Error('--run is required'); result = { synced: resyncRun(project, opts.run) }; }
+    else if (scheduleCommand === 'check') {
+      allow('kind', 'data');
+      if (!Object.hasOwn(groomingEvaluations, opts.kind ?? '')) throw new Error('--kind must be removal, lint, merge, group or settings');
+      result = groomingEvaluations[opts.kind](data());
+    } else if (scheduleCommand === 'capabilities') { allow(); result = groomingCapabilities(project); }
+    else throw new Error('Unsupported grooming command');
   } else if (command === 'generate-locks') {
     if (!opts.commit || Object.keys(opts).some(option => !['commit', 'contract', 'root', 'project'].includes(option)))
       throw new Error('generate-locks requires --commit and accepts --contract, --root and --project');
@@ -258,6 +312,14 @@ try {
   } else throw new Error(`Unknown command: ${command}`);
   const response = await result;
   const view = ['submit', 'review', 'decide'].includes(command) ? { ...response, ...portableReviewSummary(response) } : response;
+  // Pending grooming offers stay visible at every operator interaction until answered.
+  if (['hook', 'status-brief', 'status', 'next', 'decide'].includes(command) && view && typeof view === 'object' && !view.groomingOffer && view.action !== 'host') {
+    try {
+      const offers = listOffers(opts.project ?? process.cwd());
+      if (offers.length) view.groomingOffers = offers.map(({ offerId, prompt, choices, status, activeReviews, holdBinding }) =>
+        ({ offerId, prompt, choices, status, activeReviews, holdBinding, answer: 'polyforge grooming offer-answer --offer ' + offerId + ' --data FILE' }));
+    } catch (error) { view.groomingOfferError = error.message; }
+  }
   console.log(JSON.stringify(view, null, 2));
 } catch (error) {
   console.error(`PolyForge: ${error.message}`);

@@ -22,7 +22,7 @@ function exact(actual, expected, where) {
 
 export function validate(packs, map = mapping) {
   exact(packs.map(p => p.id), Object.keys(map), 'stack');
-  exact(differences.map(row => row.concern), ['execution','roles','approval','review','validation','state','scheduling','capacity state','quota observation','efficiency policy storage','efficiency identity','efficiency trigger','efficiency facts','efficiency export','efficiency authority'], 'target difference');
+  exact(differences.map(row => row.concern), ['execution','roles','approval','review','validation','state','scheduling','capacity state','quota observation','efficiency policy storage','efficiency identity','efficiency trigger','efficiency facts','efficiency export','efficiency authority','codebase grooming'], 'target difference');
   for (const p of packs) {
     const { workflows } = map[p.id];
     const contracts = checks[p.id].core;
