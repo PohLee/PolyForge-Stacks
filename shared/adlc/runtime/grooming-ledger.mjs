@@ -99,7 +99,24 @@ export function foldLedger(ledger) {
       }
       case 'decision-recorded': state.decisions[e.decision.id] = e.decision; break;
       case 'revalidation': state.revalidations.push(e.record); break;
-      case 'observation': state.observations[e.symbolId] = { ...(state.observations[e.symbolId] ?? {}), ...e.record, symbolId: e.symbolId }; break;
+      case 'observation': {
+        const prior = state.observations[e.symbolId];
+        // Derive clock resets from the event history. A subsequent scan may carry
+        // an old observedFrom or omit an earlier migration or experiment.
+        const { cancelledAt: _cancelledAt, protectionHistory: _history, ...record } = e.record;
+        const row = { ...prior, ...record, symbolId: e.symbolId };
+        if (e.record.status === 'cancelled' && (!row.cancelledAt || time(e.at, 'at') > time(row.cancelledAt, 'cancelledAt')))
+          row.cancelledAt = e.at;
+        if (e.record.status === 'protected') {
+          const condition = e.record.releaseCondition;
+          const history = row.protectionHistory ?? [];
+          const existing = history.find(p => p.condition === condition);
+          if (!existing || time(e.at, 'at') > time(existing.at, 'protectedAt'))
+            row.protectionHistory = [...history.filter(p => p.condition !== condition), { condition, at: e.at }];
+        }
+        state.observations[e.symbolId] = row;
+        break;
+      }
       case 'occurrence': {
         // A later return or unresolved review does not erase a verified PE-confirmed occurrence;
         // only an explicit disposition (false positive, overturn, exclusion) changes it.
@@ -226,7 +243,9 @@ export function assessRemovalCandidate(candidate, { settings, now, previous } = 
   const reasons = [];
   const activeProtection = (candidate.protections ?? []).find(p => !p.releasedAt);
   if (candidate.newUseAt && (!previous?.observedFrom || time(candidate.newUseAt, 'newUseAt') >= time(previous.observedFrom, 'observedFrom')))
-    return { symbolId: candidate.symbolId, status: 'cancelled', reasons: ['New use cancels the candidate'] };
+    return { symbolId: candidate.symbolId, status: 'cancelled', cancelledAt: candidate.newUseAt, reasons: ['New use cancels the candidate'] };
+  if (previous?.cancelledAt && time(previous.cancelledAt, 'cancelledAt') >= at)
+    return { symbolId: candidate.symbolId, status: 'cancelled', cancelledAt: previous.cancelledAt, reasons: ['A fresh observation after the last use is required'] };
   if (activeProtection) {
     requireThat(present(activeProtection.owner) && present(activeProtection.purposeRef) && present(activeProtection.reviewAt) && present(activeProtection.releaseCondition),
       'Protection needs owner, proof of purpose, review date and release condition');
@@ -235,6 +254,11 @@ export function assessRemovalCandidate(candidate, { settings, now, previous } = 
   if (!present(candidate.introducedAt)) return { symbolId: candidate.symbolId, status: 'unresolved', reasons: ['Unknown introduction date'] };
   if ((candidate.protections ?? []).some(p => !present(p.releaseEvidenceRef) || time(p.releasedAt, 'releasedAt') > at))
     return { symbolId: candidate.symbolId, status: 'hold', reasons: ['Protection release needs dated evidence of completion'] };
+  for (const protection of previous?.protectionHistory ?? []) {
+    if (!present(protection.condition) || !candidate.protections?.some(p => p.releaseCondition === protection.condition &&
+        time(p.releasedAt, 'releasedAt') >= time(protection.at, 'protectedAt')))
+      return { symbolId: candidate.symbolId, status: 'hold', reasons: ['Recorded protection requires evidence of a subsequent release'] };
+  }
   if ((candidate.possibleConsumers ?? []).some(c => c.status !== 'excluded'))
     return { symbolId: candidate.symbolId, status: 'unresolved', reasons: ['Possible consumers need investigation'] };
   if (at - time(candidate.introducedAt, 'introducedAt') < s.newSymbolReviewDays * DAY && candidate.integrationStatus !== 'documented')
@@ -244,7 +268,9 @@ export function assessRemovalCandidate(candidate, { settings, now, previous } = 
   // Rescanning an unchanged candidate preserves its start. Otherwise accept a historical
   // observation only with a dated, verifiable record, or start at the current scan.
   const historical = candidate.firstNonUseObservedAt && present(candidate.historicalRecordRef) ? candidate.firstNonUseObservedAt : undefined;
-  const initial = previous?.observedFrom && !reasons.length ? previous.observedFrom : historical ?? iso(at);
+  const afterUse = value => value && (!previous?.cancelledAt || time(value, 'observation') > time(previous.cancelledAt, 'cancelledAt'));
+  const initial = afterUse(previous?.observedFrom) && !reasons.length ? previous.observedFrom :
+    afterUse(historical) ? historical : iso(at);
   const observedFrom = Math.max(...[initial, candidate.introducedAt, candidate.materialChangeAt, candidate.lastKnownUseAt,
     ...(candidate.protections ?? []).map(p => p.releasedAt)].filter(Boolean).map(v => time(v, 'observation start')));
   let eligibleAt = observedFrom + s.deadCodeGraceDays * DAY;

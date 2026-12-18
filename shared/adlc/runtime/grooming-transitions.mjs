@@ -7,7 +7,10 @@ import {
   humanPeReviewRequired, handoffSourceEventId, selectedBatchIds,
 } from './grooming-contracts.mjs';
 import { foldLedger, preventionCandidates, countPatternOccurrences, occurrenceFingerprint } from './grooming-ledger.mjs';
-import { validateGroomingHandoff, validateMaintenanceContract, checkMaintenanceCandidate } from './grooming-delivery.mjs';
+import {
+  validateGroomingHandoff, validateMaintenanceContract, checkMaintenanceCandidate, requireGroomingCapability, isStandaloneMaintenance,
+  validateStandaloneMaintenanceContract, checkContractInventory, checkStandaloneChangeEvidence, checkStandaloneAdmissionDecision, STANDALONE_MAINTENANCE,
+} from './grooming-delivery.mjs';
 
 // Host-neutral transition checks. Portable and the Graph Host API both build a run adapter
 // with groomingRunAdapter and call checkGroomingTransition before applying a transition and
@@ -45,7 +48,7 @@ function maintenanceHandoff(run) {
 }
 
 /** Validate one transition. `capabilities` lists the host capabilities that are enabled. */
-export function checkGroomingTransition(run, { action, nodeId, outcome, artifacts = {}, actor, decision, ledger, capabilities = {} }) {
+export function checkGroomingTransition(run, { action, nodeId, outcome, artifacts = {}, actor, decision, ledger, capabilities = {}, evidence = {} }) {
   if (run.graphId === GROOMING_WORKFLOW) {
     if (action === 'start') {
       const request = run.request();
@@ -81,28 +84,54 @@ export function checkGroomingTransition(run, { action, nodeId, outcome, artifact
       return handoff;
     }
     const authors = ['prepare-maintenance', 'implement-maintenance'].map(id => run.author(id));
-    if (action === 'submit' && nodeId === 'prepare-maintenance') return validateMaintenanceContract(artifacts.maintenance_contract, handoff);
+    // Standalone admission is selected by the contract itself and needs its own capability and
+    // trusted evidence. `evidence.standalone` carries only host-verified observations.
+    const standalone = isStandaloneMaintenance(action === 'submit' && nodeId === 'prepare-maintenance' ? artifacts.maintenance_contract : run.artifact('maintenance_contract'));
+    const observed = evidence.standalone ?? {};
+    const scope = { projectId: handoff.origin.projectId, repository: handoff.origin.repository, now: run.now, maxAgeHours: observed.maxAgeHours };
+    if (standalone && (action !== 'decide' || (nodeId === 'admit-maintenance' && outcome === 'admit')))
+      requireGroomingCapability(capabilities, STANDALONE_MAINTENANCE.capability);
+    if (action === 'submit' && nodeId === 'prepare-maintenance')
+      return standalone ? validateStandaloneMaintenanceContract(artifacts.maintenance_contract, handoff) : validateMaintenanceContract(artifacts.maintenance_contract, handoff);
     if (action === 'submit' && nodeId === 'implement-maintenance') {
       const contract = run.artifact('maintenance_contract');
       const admission = run.decision('admit-maintenance');
       requireThat(admission?.outcome === 'admit' && artifacts.maintenance_candidate.admissionReceipt === admission.id, 'Implementation must cite the admission receipt');
       requireThat(artifacts.maintenance_candidate.contractDigest === groomingDigest(contract), 'Implementation must bind the exact admitted contract digest');
-      return checkMaintenanceCandidate(artifacts.maintenance_candidate, contract);
+      const candidate = checkMaintenanceCandidate(artifacts.maintenance_candidate, contract);
+      if (standalone) {
+        // Implementation enforces the PE's standalone admission and the observed actual diff.
+        validateStandaloneMaintenanceContract(contract, handoff);
+        requireThat(admission.grooming?.standalone?.kind === STANDALONE_MAINTENANCE.kind, 'The PE did not admit this contract on the standalone path');
+        checkIndependent({ id: admission.actor, session: admission.session }, [actor], 'Maintenance admission');
+        const member = handoff.delivery.deliveryGroupMembers[0];
+        requireThat(candidate.repository === member.repository && Number.isSafeInteger(candidate.pullNumber) && candidate.pullNumber > 0 &&
+          (member.pullNumber === undefined || candidate.pullNumber === member.pullNumber), 'The maintenance candidate must name the approved delivery member pull request');
+        checkStandaloneChangeEvidence(observed.change, { ...scope, candidate, contract });
+      }
+      return candidate;
     }
     if (action === 'decide' && nodeId === 'admit-maintenance') {
       checkIndependent(decision.actor, authors, 'Maintenance admission');
       if (handoff.origin.humanPeReviewRequired) requireThat(decision.actor.kind === 'human', 'Manual grooming origin requires a human PE admission');
       if (outcome === 'admit') {
         checkHandoffCurrent(handoff, run.now);
-        const contract = validateMaintenanceContract(run.artifact('maintenance_contract'), handoff);
+        const contract = standalone ? validateStandaloneMaintenanceContract(run.artifact('maintenance_contract'), handoff)
+          : validateMaintenanceContract(run.artifact('maintenance_contract'), handoff);
         requireThat(decision.grooming?.contractDigest === groomingDigest(contract), 'Admission binds the exact contract digest');
+        if (standalone) {
+          requireThat((decision.actor.roles ?? []).includes('principal-engineer'), 'Standalone maintenance needs a principal engineer admission');
+          const inventory = checkContractInventory(observed.applicability, { ...scope, commitSha: contract.baselineSha, purpose: 'standalone admission' });
+          checkStandaloneAdmissionDecision(decision, inventory);
+        } else requireThat(decision.grooming?.standalone === undefined, 'Only a standalone maintenance contract can be admitted on the standalone path');
       }
       return true;
     }
     if (action === 'decide' && nodeId === 'verify-maintenance') {
-      const supported = capabilities['maintenance-admission']?.enabled === true;
+      const supported = capabilities['maintenance-admission']?.enabled === true && (!standalone || capabilities[STANDALONE_MAINTENANCE.capability]?.enabled === true);
       requireThat(outcome === (supported ? 'verification-requested' : 'held'),
-        supported ? 'Request verification for the admitted candidate' : 'maintenance_admission_unsupported: this host does not declare maintenance-admission, so verification cannot accept a host-verified maintenance receipt. Hold the item.');
+        supported ? 'Request verification for the admitted candidate' : 'maintenance_admission_unsupported: this host does not declare ' +
+          (standalone ? 'standalone-maintenance-admission' : 'maintenance-admission') + ', so verification cannot accept a host-verified maintenance receipt. Hold the item.');
       if (supported) requireThat(present(decision.grooming?.verificationRunRef), 'Record the receiving verification run');
       return true;
     }

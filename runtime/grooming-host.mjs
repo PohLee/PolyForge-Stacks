@@ -15,7 +15,10 @@ import {
   prBindingEvent, checkPrBinding, groomingDestinations, assessRevalidation, checkPeReviewReceipt, highestRisk, ownerPendingBatches,
   approvalSubjectDigest, resolveGroomingSettings, expired, time, prBindingKey,
   maintenanceAdmissionReceipt, checkMaintenanceAdmissionReceipt, requireGroomingCapability, nextGroupStep, requireThat,
+  STANDALONE_MAINTENANCE, isStandaloneMaintenance, checkContractInventory, checkStandaloneChangeEvidence,
+  standaloneMaintenanceAdmission, checkStandaloneMaintenanceAdmission,
 } from '../shared/adlc/runtime/grooming.mjs';
+import { defaultContractsRoot } from './host-observation.mjs';
 
 // Portable host for codebase grooming: the project ledger, architecture follow-up offers and
 // the domain hook. Local records are owner-only files; they are never Paperclip decisions.
@@ -39,6 +42,12 @@ export const portableGroomingCapabilities = Object.freeze({
     'only verification accepts maintenance_admission_receipt; implementation is produced by implement-maintenance',
     'verification still needs current product and technical contract pins with a signed start attestation',
     'the verification scope must list every admitted acceptance ID and regression check'] },
+  // Maintenance for a project with no product or technical contracts. Every fact that makes the
+  // path applicable comes from a signed evidence attestor; local records can only refuse it.
+  'standalone-maintenance-admission': { enabled: true, version: '0.1.0', limits: [
+    'the contract inventory and the actual diff are signed by a project evidence attestor; Portable cannot observe contracts held outside this repository itself',
+    'local runs that pin product or technical contracts, and a committed ' + defaultContractsRoot + '/INDEX.json at the baseline or head, refuse the path',
+    'one delivery member, private change kinds only, no consumers or compatibility obligations; code-delivery is not extended'] },
   'grooming-merge-delegation': { enabled: false, reason: 'the Portable sync-grant path cannot run the grooming checks; grooming work uses exact G5' },
 });
 
@@ -151,6 +160,8 @@ const ledgerKey = state => {
 /** Domain hook called from runtime/domain.mjs before a transition is applied. */
 export function validatePortableGrooming({ state, graph, node, action, payload }) {
   if (!isGroomingGraph(graph.id)) return;
+  if (state.inputs?.standalone_maintenance_admission !== undefined)
+    throw new Error('Only verification@0.1.12 accepts standalone_maintenance_admission');
   if (action === 'recover') {
     if (graph.id === MAINTENANCE_WORKFLOW) verifyLocalHandoff(state.project, validateGroomingHandoff(state.inputs.grooming_handoff), MAINTENANCE_WORKFLOW);
     return;
@@ -180,6 +191,7 @@ export function validatePortableGrooming({ state, graph, node, action, payload }
     checkLinkedSelection(state.project, validateGroomingRequest(state.inputs.grooming_request), artifacts.linked_selection);
   if (graph.id === GROOMING_WORKFLOW && action === 'submit' && node?.id === 'handoff')
     checkLinkedInventory(state.project, validateGroomingRequest(state.inputs.grooming_request), artifacts.grooming_handoffs);
+  const evidence = graph.id === MAINTENANCE_WORKFLOW ? standaloneEvidence(state, run, node, action, payload, artifacts) : {};
   const key = ledgerKey(state);
   const needsLedger = (action === 'start' && graph.id === GROOMING_WORKFLOW) ||
     (action === 'submit' && ['confirm', 'prevent-recurrence', 'load-linked-report'].includes(node?.id));
@@ -188,7 +200,57 @@ export function validatePortableGrooming({ state, graph, node, action, payload }
     action, nodeId: node?.id, outcome: payload.outcome, artifacts, ledger, capabilities: portableGroomingCapabilities,
     actor: action === 'submit' ? { id: payload.actor, session: payload.session } : state.startedBy,
     decision: action === 'decide' ? { id: undefined, actor: { id: payload.actor, session: payload.session, kind: payload.kind, roles: payload.roles }, grooming: payload.grooming } : undefined,
+    evidence,
   });
+}
+
+/**
+ * Trusted standalone evidence for a maintenance transition: the attestor-signed contract
+ * inventory at admission and the signed change observation at implementation. Local records
+ * that show contracts refuse the path first.
+ */
+function standaloneEvidence(state, run, node, action, payload, artifacts) {
+  const preparing = action === 'submit' && node?.id === 'prepare-maintenance';
+  const admitting = action === 'decide' && node?.id === 'admit-maintenance' && payload.outcome === 'admit';
+  const implementing = action === 'submit' && node?.id === 'implement-maintenance';
+  if (!(preparing || admitting || implementing)) return {};
+  const contract = preparing ? artifacts.maintenance_contract : run.artifact('maintenance_contract');
+  if (!isStandaloneMaintenance(contract)) return {};
+  const handoff = validateGroomingHandoff(state.inputs.grooming_handoff);
+  const candidate = implementing ? artifacts.maintenance_candidate : undefined;
+  checkNoLocalContracts(state.project, handoff.origin.repository, [contract.baselineSha, candidate?.headSha]);
+  const pr = pullOf(candidate);
+  if (pr) checkPrBinding(localPrBindings(state.project), { ...pr, handoff });
+  const claims = attestedClaims(state, payload)?.standaloneMaintenance;
+  return { standalone: { maxAgeHours: evidenceMaxAge(state.project, handoff),
+    applicability: claims?.contractInventory, change: claims?.change } };
+}
+
+const evidenceMaxAge = (project, handoff) => resolveGroomingSettings(
+  validateGroomingRequest(readLocalRun(project, handoff.origin.sourceRunId).inputs.grooming_request).settings).externalEvidenceMaxAgeHours;
+
+/**
+ * Local facts can only refuse the standalone path, never prove it. A local run that pins a
+ * product or technical contract, or reads a reviewed baseline, shows the project has contracts.
+ * So does a committed contract index at the baseline or head when Git can read it.
+ */
+function checkNoLocalContracts(project, repository, commits) {
+  const refuse = detail => { throw new GroomingBlocked('standalone_maintenance_not_applicable', 'This project has contracts: ' + detail +
+    '. Use the contracted maintenance path with contract pins and the technical merge receipt.'); };
+  for (const run of localRuns(project)) {
+    const inputs = run.inputs ?? {};
+    const pins = Array.isArray(inputs.contract_pins) ? inputs.contract_pins.filter(p => ['product', 'technical'].includes(p?.section)) : [];
+    if (pins.length) refuse('run ' + run.runId + ' pins ' + pins.map(p => p.contractId + '/' + p.section).join(', '));
+    if (inputs.initial_contract_baseline !== undefined || inputs.local_contract_revision !== undefined) refuse('run ' + run.runId + ' uses a reviewed contract baseline');
+  }
+  for (const commit of commits.filter(value => typeof value === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(value))) {
+    let listed = '';
+    try {
+      listed = execFileSync('git', ['--no-replace-objects', 'ls-tree', '--name-only', commit, '--', defaultContractsRoot + '/INDEX.json'],
+        { cwd: project, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 10_000 }).trim();
+    } catch { listed = ''; }
+    if (listed) refuse(defaultContractsRoot + '/INDEX.json is committed at ' + commit + ' in ' + repository);
+  }
 }
 
 function checkLinkedSource(project, request) {
@@ -424,9 +486,18 @@ function localMaintenanceReceipt(maintenance, verificationRunId, { routed = fals
     throw new GroomingBlocked('grooming_maintenance_inactive', 'Maintenance run ' + maintenance.runId + ' routed verification to ' + (route.grooming?.verificationRunRef ?? route.outcome));
   if (routed && !route)
     throw new GroomingBlocked('grooming_maintenance_unrouted', 'Record verify-maintenance with verificationRunRef ' + verificationRunId + ' on ' + maintenance.runId + ' before G5 or the merge request');
-  return maintenanceAdmissionReceipt({ maintenanceRun: { graphId: maintenance.graphId, runId: maintenance.runId },
-    handoff: maintenance.inputs.grooming_handoff, contract: adapter.artifact('maintenance_contract'),
-    admission: adapter.decision('admit-maintenance'), candidate: adapter.artifact('maintenance_candidate') });
+  const contract = adapter.artifact('maintenance_contract');
+  const candidate = adapter.artifact('maintenance_candidate');
+  const admission = adapter.decision('admit-maintenance');
+  const handoff = maintenance.inputs.grooming_handoff;
+  const receipt = maintenanceAdmissionReceipt({ maintenanceRun: { graphId: maintenance.graphId, runId: maintenance.runId }, handoff, contract, admission, candidate });
+  if (!isStandaloneMaintenance(contract)) return { receipt };
+  const applicability = maintenance.decisions.find(d => d.id === admission.id)?.attestation?.claims?.standaloneMaintenance?.contractInventory;
+  const attempt = maintenance.artifacts.maintenance_candidate.attempt;
+  const implementation = maintenance.submissionAttestations?.findLast(r => r.nodeId === 'implement-maintenance' && r.attempt === attempt);
+  const change = implementation?.attestation?.claims?.standaloneMaintenance?.change;
+  const standalone = standaloneMaintenanceAdmission({ receipt, contract, admission, applicability, change });
+  return { receipt, standalone, contract, candidate };
 }
 
 function readMaintenanceRun(project, runId) {
@@ -437,12 +508,13 @@ function readMaintenanceRun(project, runId) {
 // verify-maintenance may request verification only for a local verification run that carries
 // exactly the receipt rebuilt from this maintenance run and is still open.
 function checkVerificationRef(state, ref) {
-  const expected = localMaintenanceReceipt(state);
+  const { receipt, standalone } = localMaintenanceReceipt(state);
   let verification;
   try { verification = typeof ref === 'string' && readLocalRun(state.project, ref); } catch { verification = undefined; }
   if (!verification || verification.graphId !== 'verification' || verification.ends?.length ||
-      stableJson(verification.inputs?.maintenance_admission_receipt ?? null) !== stableJson(expected) ||
-      groomingDigest(verification.inputs?.grooming_handoff ?? null) !== expected.handoffDigest)
+      stableJson(verification.inputs?.maintenance_admission_receipt ?? null) !== stableJson(receipt) ||
+      stableJson(verification.inputs?.standalone_maintenance_admission ?? null) !== stableJson(standalone ?? null) ||
+      groomingDigest(verification.inputs?.grooming_handoff ?? null) !== receipt.handoffDigest)
     throw new GroomingBlocked('grooming_maintenance_unverified', 'verificationRunRef must name an open verification run started with this maintenance admission receipt');
 }
 
@@ -454,21 +526,34 @@ function checkVerificationRef(state, ref) {
 function verifyDownstreamHandoff(state, graphId, { mergeStep = false } = {}) {
   const handoff = state.inputs.grooming_handoff;
   const receipt = state.inputs.maintenance_admission_receipt;
+  const carried = state.inputs.standalone_maintenance_admission;
+  if (carried !== undefined && (graphId !== 'verification' || state.graphVersion !== '0.1.12' || receipt === undefined))
+    throw new Error('standalone_maintenance_admission requires verification@0.1.12 and its maintenance_admission_receipt');
   if (receipt === undefined) return verifyLocalHandoff(state.project, handoff, graphId);
   if (graphId !== 'verification') throw new Error('Only verification accepts a maintenance_admission_receipt');
   requireGroomingCapability(portableGroomingCapabilities, 'maintenance-admission');
   const verified = verifyLocalHandoff(state.project, handoff, MAINTENANCE_WORKFLOW);
   const maintenance = readMaintenanceRun(state.project, receipt?.maintenanceRunId);
-  const expected = localMaintenanceReceipt(maintenance, state.runId, { routed: mergeStep });
+  const { receipt: expected, standalone, contract, candidate } = localMaintenanceReceipt(maintenance, state.runId, { routed: mergeStep });
   requireThat(expected.handoffDigest === groomingDigest(verified.handoff), 'The maintenance run was admitted under another grooming handoff');
   checkMaintenanceAdmissionReceipt(receipt, expected, state.inputs.pr_head);
+  if (standalone) {
+    requireGroomingCapability(portableGroomingCapabilities, STANDALONE_MAINTENANCE.capability);
+    requireThat(graphId === 'verification' && state.graphVersion === '0.1.12', 'Standalone maintenance requires verification@0.1.12');
+    checkStandaloneMaintenanceAdmission(carried, standalone);
+    const pins = state.inputs.contract_pins;
+    requireThat(Array.isArray(pins) && pins.length === 0 && state.inputs.contract_merge_receipt === undefined &&
+      state.inputs.initial_contract_baseline === undefined && state.inputs.local_contract_revision === undefined,
+    'Standalone verification requires empty contract_pins and no product or technical publication inputs');
+    checkNoLocalContracts(state.project, verified.handoff.origin.repository, [contract.baselineSha, candidate.headSha]);
+  } else requireThat(carried === undefined, 'Only a standalone maintenance contract can supply standalone_maintenance_admission');
   const scenarios = state.inputs.verification_scope?.expectedScenarios ?? [];
   const missing = [...expected.acceptanceIds, ...expected.regressionChecks].filter(id => !scenarios.includes(id));
   requireThat(!missing.length, 'The verification scope must verify every admitted acceptance ID and regression check: ' + missing.join(', '));
   const prior = verified.state.admissions[expected.receiptId];
   if (prior && prior.verificationRunId !== state.runId)
     throw new GroomingBlocked('grooming_maintenance_admitted', 'Admission ' + expected.receiptId + ' already went to verification run ' + prior.verificationRunId);
-  return { ...verified, maintenance: expected };
+  return { ...verified, maintenance: expected, standalone, contract, candidate };
 }
 
 /**
@@ -485,6 +570,7 @@ export function validatePortableDownstream({ state, graph, node, action, payload
   const needsBindings = action === 'start' || mergeStep || submitted.length > 0;
   if (handoff === undefined) {
     if (state.inputs?.maintenance_admission_receipt !== undefined) throw new Error('maintenance_admission_receipt needs its grooming_handoff');
+    if (state.inputs?.standalone_maintenance_admission !== undefined) throw new Error('standalone_maintenance_admission needs its grooming_handoff');
     const prs = [pullOf(prHead), ...submitted].filter(Boolean);
     if (!needsBindings || !prs.length) return;
     const bindings = localPrBindings(state.project);
@@ -497,11 +583,21 @@ export function validatePortableDownstream({ state, graph, node, action, payload
     checkDownstreamStarter(verified.handoff, payload.starter ?? localStarter(state), graph.id);
     checkAdmissionEvidence(verified);
   }
+  if (verified.standalone && (action === 'start' || mergeStep)) checkCurrentStandaloneEvidence(state, verified, payload);
   if (needsBindings) {
     const bindings = localPrBindings(state.project);
     for (const pr of [pullOf(prHead), ...submitted].filter(Boolean)) checkPrBinding(bindings, { ...pr, handoff: verified.handoff });
   }
   if (mergeStep) checkPortableGroomingMerge(state, verified, node, payload);
+  if (verified.standalone) return { standalone: true };
+}
+
+function checkCurrentStandaloneEvidence(state, { handoff, contract, candidate }, payload) {
+  const claims = attestedClaims(state, payload)?.standaloneMaintenance;
+  const scope = { projectId: handoff.origin.projectId, repository: handoff.origin.repository,
+    now: new Date().toISOString(), maxAgeHours: evidenceMaxAge(state.project, handoff) };
+  checkContractInventory(claims?.contractInventory, { ...scope, commitSha: contract.baselineSha, purpose: 'the current target' });
+  checkStandaloneChangeEvidence(claims?.change, { ...scope, contract, candidate });
 }
 
 /**
@@ -783,13 +879,20 @@ export const evaluations = {
   lint: data => (data.observations ?? []).map(o => ({ fingerprint: o.fingerprint, ...classifyLintObservation({ ...o, now: o.now ?? data.now ?? new Date().toISOString() }) })),
   merge: data => groomingMergePath({ ...data, now: data.now ?? new Date().toISOString(), host: { ...data.host, delegation: portableGroomingCapabilities['grooming-merge-delegation'].enabled } }),
   // The next step of an ordered delivery group from an observed plan, receipts and failures.
-  group: data => nextGroupStep(data.plan, data.receipts ?? [], { groupRevalidated: data.groupRevalidated, failures: data.failures ?? [] }),
+  group: data => nextGroupStep(data.plan, data.receipts ?? [], data),
   settings: data => settingsChangeAuthority(data.from, data.to),
 };
 
 /** Values a recording actor needs for the active grooming gates. Read-only. */
 export function inspectRun(project, runId) {
   const state = readLocalRun(project, runId);
+  if (state.graphId === MAINTENANCE_WORKFLOW) {
+    const status = { runId, active: state.active, ends: state.ends };
+    if (!state.active.includes('verify-maintenance')) return status;
+    verifyLocalHandoff(project, state.inputs.grooming_handoff, MAINTENANCE_WORKFLOW);
+    const { receipt, standalone } = localMaintenanceReceipt(state);
+    return { ...status, maintenance_admission_receipt: receipt, ...(standalone && { standalone_maintenance_admission: standalone }) };
+  }
   if (state.graphId !== GROOMING_WORKFLOW) throw new Error('Not a codebase-grooming run');
   const run = portableRun(state);
   const safe = fn => { try { return fn(); } catch (error) { return { unavailable: error.message }; } };

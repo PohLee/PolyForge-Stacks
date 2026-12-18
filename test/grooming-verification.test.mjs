@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import * as f from './helpers/grooming-fixture.mjs';
 import * as d from './helpers/grooming-delivery-fixture.mjs';
 import { foldLedger } from '../shared/adlc/runtime/grooming.mjs';
-import { recordPeReviewReceipt, resyncRun } from '../runtime/grooming-host.mjs';
+import { evaluations, recordPeReviewReceipt, resyncRun } from '../runtime/grooming-host.mjs';
 
 const pull = { repository: 'org/shop', pullNumber: 7, headSha: f.HEAD };
 const ended = result => result.ends.map(e => e.nodeId);
@@ -100,6 +100,88 @@ test('a held maintenance run admits no verification', t => {
   assert.throws(() => d.verificationRun(env, 'verify-held', { pull, receipt, scenarios: ['AC-1', 'replay'] }).start(), /grooming_maintenance_inactive/);
 });
 
+test('standalone maintenance uses signed inventories, independent PE admission and observed scope through exact G5 and the merge request', t => {
+  const env = d.deliver(t, { destination: 'maintenance-change' });
+  const m = env.runner('standalone');
+  m.start('maintenance-change', { grooming_handoff: env.handoff });
+  const applicability = { kind: 'standalone-maintenance', version: 1, productContracts: 'none', technicalContracts: 'none',
+    visibility: 'private', behaviorChange: 'none', rationale: 'Unused private format helper' };
+  const contract = d.maintenanceContract(env.handoff, { applicability });
+  assert.throws(() => m.submit('prepare-maintenance', 'le', { maintenance_contract: f.art({ ...contract, changeKind: 'compatible-api-replacement' }) }),
+    /standalone_maintenance_not_applicable/);
+  m.submit('prepare-maintenance', 'le', { maintenance_contract: f.art(contract) });
+
+  const inventory = (commitSha, extra = {}) => ({ kind: 'contract-inventory', version: 1, projectId: 'shop',
+    repository: pull.repository, commitSha, observedAt: d.issued(), complete: true, sections: ['product', 'technical'],
+    sources: ['project contract registry', 'repository contract index'], product: [], technical: [], ...extra });
+  const baseline = inventory(f.BASE);
+  const approval = observed => ({ contractDigest: f.groomingDigest(contract), standalone: {
+    kind: 'standalone-maintenance-admission', version: 1, applicabilityDigest: f.groomingDigest(observed) } });
+  const admit = (observed, reviewed = observed) => m.decide('admit-maintenance', 'pe', 'admit', ['maintenance_contract'],
+    approval(reviewed), observed && { claims: { standaloneMaintenance: { contractInventory: observed } } });
+  assert.throws(() => admit(undefined, baseline), /standalone_maintenance_evidence_missing/);
+  assert.throws(() => admit({ ...baseline, complete: false }), /standalone_maintenance_evidence_incomplete/);
+  assert.throws(() => admit({ ...baseline, product: [{ contractId: 'checkout' }] }), /standalone_maintenance_not_applicable.*checkout/);
+  assert.throws(() => admit(baseline, { ...baseline, sources: ['other registry'] }), /approve the standalone path for the observed contract inventory/);
+  admit(baseline);
+
+  const admission = f.lastDecision(env.project, 'standalone', 'admit-maintenance');
+  const candidate = { ...pull, admissionReceipt: admission.id, contractDigest: f.groomingDigest(contract),
+    changedPaths: ['src/upload/format.mjs'], checks: [{ id: 'replay', result: 'pass' }] };
+  const change = extra => ({ kind: 'maintenance-change-observation', version: 1, ...pull, mergeBaseSha: f.BASE, targetSha: f.BASE,
+    changedPaths: candidate.changedPaths, visibility: 'private', behaviorChange: 'none', contractImpact: { product: 'none', technical: 'none' },
+    inventory: inventory(pull.headSha), evidenceRefs: ['committed diff', 'dependency and behavior review'], observedAt: d.issued(), ...extra });
+  const claims = (extra, target) => ({ standaloneMaintenance: { contractInventory: inventory(f.BASE, target), change: change(extra) } });
+  const implement = (observed, recorded = candidate) =>
+    m.submit('implement-maintenance', 'le', { maintenance_candidate: f.art(recorded) }, undefined, observed);
+  assert.throws(() => m.submit('implement-maintenance', 'le', { maintenance_candidate: f.art(candidate) }, 'session-pe-admit-maintenance', claims()),
+    /Maintenance admission must be independent/);
+  assert.throws(() => implement(undefined), /standalone_maintenance_evidence_missing/);
+  assert.throws(() => implement(claims({ changedPaths: ['src/upload/other.mjs'] })), /recorded diff differs from the observed diff/);
+  assert.throws(() => implement(claims(), { ...candidate, changedPaths: ['src/upload/public/api.mjs'] }), /Scope expansion/);
+  assert.throws(() => implement(claims({ behaviorChange: 'changed' })), /standalone_maintenance_not_applicable.*behavior change/);
+  assert.throws(() => implement(claims({ visibility: 'public' })), /standalone_maintenance_not_applicable.*private/);
+  assert.throws(() => implement(claims({ contractImpact: { product: 'none', technical: 'changed' } })), /standalone_maintenance_not_applicable.*contract impact/);
+  implement(claims());
+
+  const { maintenance_admission_receipt: receipt, standalone_maintenance_admission: standalone } = m.inspect();
+  assert.equal(standalone.admissionDecisionId, admission.id);
+  assert.equal(standalone.contractDigest, candidate.contractDigest);
+  const verification = (id, options = {}) => d.verificationRun(env, id, { pull, receipt, scenarios: ['AC-1', 'replay'], startClaims: claims(),
+    extraInputs: { contract_pins: [], standalone_maintenance_admission: standalone }, ...options });
+  assert.throws(() => verification('missing-marker', { extraInputs: { contract_pins: [] } }).start(), /standalone_maintenance_admission must be a versioned/);
+  assert.throws(() => verification('forged-marker', { extraInputs: { contract_pins: [],
+    standalone_maintenance_admission: { ...standalone, changedPaths: [] } } }).start(), /does not match the admitted maintenance run/);
+  assert.throws(() => verification('with-pins', { extraInputs: { standalone_maintenance_admission: standalone } }).start(), /requires empty contract_pins/);
+  assert.throws(() => verification('missing-start-inventory', { startClaims: {} }).start(), /standalone_maintenance_evidence_missing/);
+  assert.throws(() => verification('contract-appeared', { startClaims: claims({ inventory: inventory(pull.headSha, { technical: ['shop'] }) }) }).start(),
+    /standalone_maintenance_not_applicable/);
+
+  const v = verification('verify-standalone');
+  v.start();
+  d.verifyToG5(v, pull);
+  m.decide('verify-maintenance', 'le', 'verification-requested', ['maintenance_contract'], { verificationRunRef: v.opts.runId });
+  recordPeReviewReceipt(env.project, d.peReceipt(env, 'pe2', pull));
+  const live = { ...d.live(v, pull), ...d.groomingObservation(pull.headSha) };
+  assert.throws(() => d.g5(v, pull, live), /standalone_maintenance_evidence_missing/);
+  assert.throws(() => d.g5(v, pull, { ...live, ...claims({ targetSha: 'e'.repeat(40) }) }), /current target and candidate merge base/);
+  assert.throws(() => d.g5(v, pull, { ...live, ...claims({ observedAt: d.issued(25 * 60) }) }), /standalone_maintenance_evidence_stale/);
+  assert.equal(d.g5(v, pull, { ...live, ...claims() }).active[0], 'request-merge');
+  assert.throws(() => d.mergeRequest(v, pull, live), /standalone_maintenance_evidence_missing/);
+  assert.throws(() => d.mergeRequest(v, pull, { ...live, ...claims({}, { product: ['shop'] }) }), /standalone_maintenance_not_applicable/);
+  assert.deepEqual(ended(d.mergeRequest(v, pull, { ...live, ...claims() })), ['implementation-merge-requested']);
+  assert.deepEqual(v.state().artifacts.implementation_merge_request.value.contract_pins, []);
+});
+
+test('ordinary verification still needs contract pins when no standalone maintenance run admitted it', t => {
+  const env = f.groomingProject(t);
+  assert.throws(() => d.verificationRun(env, 'no-pins', { pull, handoff: null, extraInputs: { contract_pins: [] } }).start(),
+    /Expected contract_pins with contract IDs/);
+  assert.throws(() => d.verificationRun(env, 'standalone-without-handoff', { pull, handoff: null,
+    extraInputs: { contract_pins: [], standalone_maintenance_admission: { kind: 'standalone-maintenance-admission', version: 1 } } }).start(),
+    /standalone_maintenance_admission needs its grooming_handoff/);
+});
+
 test('an approval that expires after G5 blocks the merge request; stale or changed evidence blocks G5', t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-18T09:00:00Z') });
   const env = d.deliver(t, { destination: 'verification' });
@@ -137,6 +219,21 @@ const groupObservation = (overrides = {}) => ({ groupId: 'G-1', groupRevision: '
   priorMergeUnknown: false, failures: [], receipts: [], stages: [stage('H-10', 1, pull), stage('H-11', 2, second)], ...overrides });
 const merged = { memberId: 'H-10', repository: pull.repository, pullNumber: pull.pullNumber, groupRevision: '1', status: 'merged', mergeSha: '1'.repeat(40),
   intermediateVerified: true, verificationRef: 'intermediate:H-10' };
+
+test('group inspection gives recovery in reverse stage order regardless of the plan array order', () => {
+  const { stages } = groupObservation();
+  const result = evaluations.group({ plan: { groupId: 'G-1', stages: [...stages].reverse() }, failures: [{ memberId: 'H-11' }] });
+  assert.equal(result.action, 'recover');
+  assert.deepEqual(result.recoveryOrder, ['H-11', 'H-10']);
+});
+
+test('group inspection holds for skipped stages and unknown merge results', () => {
+  const plan = groupObservation();
+  for (const receipts of [[{ ...merged, memberId: 'H-11' }], [{ ...merged, status: 'unknown' }]]) {
+    assert.equal(evaluations.group({ plan, receipts, groupRevalidated: true }).action, 'hold-reconcile');
+  }
+  assert.equal(evaluations.group({ plan, priorMergeUnknown: true, groupRevalidated: true }).action, 'hold-reconcile');
+});
 
 test('an ordered group merges stage by stage on signed group observations and stops for good on an attested failure', t => {
   const env = d.deliver(t, { destination: 'verification', group: true, pulls: [7, 8] });

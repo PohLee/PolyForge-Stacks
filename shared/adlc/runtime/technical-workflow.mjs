@@ -53,13 +53,15 @@ export function validateTechnicalInputs(graphId, input, { initialBaseline = fals
       pins.some(pin => pin.section === receipt.section && pin.contractId === receipt.contractId &&
         pin.commit === receipt.mergeCommitSha), 'Implementation requires a matching technical contract merge receipt');
   }
-  if (graphId === 'verification') {
-    const { repository, pullNumber, headSha } = input.pr_head ?? {};
-    assert(/^[^/\s]+\/[^/\s]+$/.test(repository) && Number.isSafeInteger(pullNumber) &&
-      pullNumber > 0 && sha(headSha), 'Verification requires an exact PR head');
-    const scope = validateVerificationManifest({ ...input.verification_scope, checkoutSha: headSha, results: [] });
-    assert(scope.expectedScenarios.length, 'Verification scope must enumerate approved acceptance IDs');
-  }
+  if (graphId === 'verification') validateVerificationInputs(input);
+}
+
+export function validateVerificationInputs(input) {
+  const { repository, pullNumber, headSha } = input.pr_head ?? {};
+  assert(/^[^/\s]+\/[^/\s]+$/.test(repository) && Number.isSafeInteger(pullNumber) &&
+    pullNumber > 0 && sha(headSha), 'Verification requires an exact PR head');
+  const scope = validateVerificationManifest({ ...input.verification_scope, checkoutSha: headSha, results: [] });
+  assert(scope.expectedScenarios.length, 'Verification scope must enumerate approved acceptance IDs');
 }
 
 export function assessImplementationRisk(modelRisk, snapshot) {
@@ -383,12 +385,17 @@ export function assertVerificationRoute(manifest, outcome, exception = false, ch
   }
 }
 
-export function assertCurrentPull(run, snapshot) {
+export function assertCurrentPull(run, snapshot, { standalone = false } = {}) {
   const { headSha } = run.input.pr_head;
   assert(snapshot?.headSha === headSha, 'PR head changed; rerun modernize, review and verification');
   assert(snapshot.upToDate === true && snapshot.checksPassed === true, 'PR must be current against main and checks must pass');
-  assert(samePins(snapshot.currentPins, run.input.contract_pins) && samePins(snapshot.prPins, run.input.contract_pins),
-    'PR contract pins must match current contracts');
+  if (standalone) {
+    assert([snapshot.currentPins, snapshot.prPins, run.input.contract_pins].every(pins => Array.isArray(pins) && pins.length === 0),
+      'Standalone verification requires empty current and PR contract pins');
+  } else {
+    assert(samePins(snapshot.currentPins, run.input.contract_pins) && samePins(snapshot.prPins, run.input.contract_pins),
+      'PR contract pins must match current contracts');
+  }
 }
 
 export function assessW4ImplementationRisk(modelRisk, snapshot, project = {}) {

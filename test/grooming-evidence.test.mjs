@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assessRemovalCandidate, checkFindingProof, checkGroomingSubmission } from '../shared/adlc/runtime/grooming.mjs';
+import { assessRemovalCandidate, checkFindingProof, checkGroomingSubmission, foldLedger, emptyLedger, appendLedgerEvent } from '../shared/adlc/runtime/grooming.mjs';
 import { finding, groomingRequest, candidates } from './helpers/grooming-fixture.mjs';
 
 test('confirmation must reproduce the finding at the frozen audit revision', () => {
@@ -66,4 +66,39 @@ test('a release date without evidence cannot lift a rollback or experiment prote
   assert.equal(review(protection).status, 'hold');
   assert.equal(review({ ...protection, releaseEvidenceRef: 'experiment:retired' }).status, 'eligible');
   assert.notEqual(review({ ...protection, releaseEvidenceRef: 'plan', releasedAt: '2027-01-01T00:00:00Z' }).status, 'eligible');
+});
+
+function observationHistory(...records) {
+  let ledger = emptyLedger({ projectId: 'shop', repository: 'org/shop' });
+  for (const [at, record] of records) {
+    ledger = appendLedgerEvent(ledger, { type: 'observation', at, record,
+      eventId: 'scan-' + ledger.revision, symbolId: candidate.symbolId }).ledger;
+  }
+  return foldLedger(ledger).observations[candidate.symbolId];
+}
+
+test('a new use invalidates pre-cancellation observations even after another scan replays them', () => {
+  const old = { status: 'observing', observedFrom: from, eligibleAt: '2026-10-31T00:00:00Z' };
+  const use = '2026-12-16T00:00:00Z';
+  const scan = '2026-12-17T00:00:00Z';
+  const history = [[from, old], [use, { status: 'cancelled' }]];
+  for (const previous of [observationHistory(...history), observationHistory(...history, [scan, old])]) {
+    const restarted = assessRemovalCandidate(candidate, { now, previous });
+    assert.equal(restarted.status, 'observing');
+    assert.equal(restarted.observedFrom, new Date(now).toISOString());
+    const fresh = assessRemovalCandidate({ ...candidate, firstNonUseObservedAt: scan, historicalRecordRef: 'trace:2' }, { now, previous });
+    assert.equal(fresh.eligibleAt, '2027-01-16T00:00:00.000Z');
+  }
+});
+
+test('a rescan cannot silently remove an active protection or backdate its release', () => {
+  const previous = observationHistory([from, { status: 'observing', observedFrom: from }],
+    ['2026-12-15T00:00:00Z', { status: 'protected', releaseCondition: 'migration retired' }],
+    ['2026-12-16T00:00:00Z', { status: 'observing', observedFrom: from }]);
+  assert.equal(assessRemovalCandidate(candidate, { now, previous }).status, 'hold');
+  const release = releasedAt => assessRemovalCandidate({ ...candidate, protections: [
+    { releaseCondition: 'migration retired', releasedAt, releaseEvidenceRef: 'migration:complete' },
+  ] }, { now, previous });
+  assert.equal(release(from).status, 'hold');
+  assert.equal(release('2026-12-17T00:00:00Z').eligibleAt, '2027-01-16T00:00:00.000Z');
 });

@@ -55,8 +55,15 @@ export function groomingProject(t, { starterRoles = ['human-owner', 'lead-engine
     return {
       opts,
       start: (graphId, inputs, mode = 'assisted', extra = {}) => engine.start({ ...opts, stack: 'adlc', graphId, mode, inputs, ...extra }),
-      submit: (nodeId, who, artifacts, session = 'session-' + who + '-' + nodeId) => noLedgerError(engine.submit(opts, {
-        nodeId, actor: who, session, artifacts, isolationEvidence: 'fresh execution ' + session, selfReviews: selfReviewRounds(opts, nodeId, artifacts) })),
+      submit: (nodeId, who, artifacts, session = 'session-' + who + '-' + nodeId, claims) => {
+        const data = { nodeId, actor: who, session, artifacts, isolationEvidence: 'fresh execution ' + session, selfReviews: selfReviewRounds(opts, nodeId, artifacts) };
+        if (claims) {
+          const attestation = { keyId: 'observer', claims };
+          const message = engine.attestationSigningMessage(opts, { ...data, attestation });
+          data.attestation = { ...attestation, signature: sign(null, Buffer.from(message), keys.observer).toString('base64') };
+        }
+        return noLedgerError(engine.submit(opts, data));
+      },
       decide: (nodeId, who, outcome, evidence, grooming, { session = 'session-' + who + '-' + nodeId, claims } = {}) => {
         const data = { nodeId, outcome, rationale: 'Checked the recorded evidence', evidence, session, ...(grooming && { grooming }) };
         if (claims) {

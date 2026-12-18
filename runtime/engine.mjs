@@ -592,6 +592,7 @@ export function start({
     action: 'start',
     payload: {
       inputs,
+      attestation,
       attestationVerified: !!attestor,
       verifiedClaims: attestor ? attestation.claims : undefined,
       attestorRoles: attestor?.roles || [],

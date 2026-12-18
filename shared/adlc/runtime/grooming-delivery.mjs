@@ -30,6 +30,12 @@ export const groomingCapabilityMatrix = Object.freeze({
   'maintenance-admission': { portableEvidence: [portableVerificationTest], pack: 'adlc@1.1.0', graphs: ['maintenance-change@0.1.0', 'verification'],
     portable: '@polyforge/stacks@1.2.1 (verification@0.1.12 with its ordinary contract pins; implementation does not accept the receipt)', graph: 'Paperclip-PolyForge-Graph (unreleased)', tested: false,
     requires: ['downstream-grooming-enforcement', 'verification start that accepts a host-verified maintenance_admission_receipt', 'verify-maintenance cites that verification run'] },
+  // Separate from maintenance-admission so a host that supports the contracted path does not
+  // silently gain the standalone one. createAdlcHostApi does not implement it yet.
+  'standalone-maintenance-admission': { portableEvidence: [portableVerificationTest], pack: 'adlc@1.1.0', graphs: ['maintenance-change@0.1.0', 'verification@0.1.12'],
+    portable: '@polyforge/stacks@1.2.1 (attestor-signed contract inventory and change observation; verification@0.1.12 without contract pins)', graph: 'disabled until the host implements it', tested: false,
+    requires: ['maintenance-admission', 'a trusted contract-inventory observation of the baseline and the candidate head, refreshed at verification start, G5 and the merge request',
+      'a trusted maintenance-change-observation of the actual diff and contract impact', 'verification@0.1.12 start that accepts standalone_maintenance_admission with empty contract_pins'] },
   'grooming-merge-delegation': { portableEvidence: [], pack: 'adlc@1.1.0', graphs: ['verification'], portable: 'unsupported', graph: 'requires migration 041, branch sync and delegation opt-in', tested: false,
     requires: ['downstream-grooming-enforcement', 'assessGroomingMerge on the delegated path', 'services.resolveGroomingPeReviewReceipt', 'services.observeProtectedInputs', 'services.groomingObservations'] },
   'architecture-grooming-offer': { portableEvidence: [portableTest], pack: 'adlc@1.1.0', graphs: ['architecture-improvement@0.1.0'], portable: '@polyforge/stacks@1.2.1', graph: 'Paperclip-PolyForge-Graph (unreleased)', tested: false,
@@ -219,13 +225,19 @@ export function checkGroupMerge(handoff, pr, group) {
 }
 
 /** Ordered delivery: revalidate the whole group before each merge and stop on failure. */
-export function nextGroupStep(plan, receipts = [], { groupRevalidated, failures = [] } = {}) {
+export function nextGroupStep(plan, receipts = [], { groupRevalidated, priorMergeUnknown, failures = [] } = {}) {
   requireThat(isObject(plan) && present(plan.groupId) && Array.isArray(plan.stages) && plan.stages.length, 'Delivery plan needs a group and stages');
-  if (failures.length) return { action: 'recover', reason: 'Stop remaining work, reconcile uncertain writes and run the approved recovery plan in dependency-safe order', recoveryOrder: [...plan.stages].reverse().map(s => s.memberId) };
-  const merged = new Set(receipts.filter(r => r.status === 'merged' && r.intermediateVerified === true).map(r => r.memberId));
-  const pendingVerification = receipts.find(r => r.status === 'merged' && r.intermediateVerified !== true);
-  if (pendingVerification) return { action: 'verify-intermediate', memberId: pendingVerification.memberId };
-  const next = [...plan.stages].sort((a, b) => a.stage - b.stage).find(s => !merged.has(s.memberId));
+  requireThat(plan.stages.every(s => present(s?.memberId) && Number.isSafeInteger(s.stage)) &&
+    unique(plan.stages.map(s => s.stage)) && unique(plan.stages.map(s => s.memberId)), 'Delivery stages need distinct members and stage numbers');
+  const stages = [...plan.stages].sort((a, b) => a.stage - b.stage);
+  if (failures.length) return { action: 'recover', reason: 'Stop remaining work, reconcile uncertain writes and run the approved recovery plan in dependency-safe order',
+    recoveryOrder: stages.reverse().map(s => s.memberId) };
+  if (priorMergeUnknown === true || !Array.isArray(receipts) || receipts.length > stages.length || receipts.some((r, index) =>
+    r?.memberId !== stages[index].memberId || r?.status !== 'merged' || (index < receipts.length - 1 && r.intermediateVerified !== true)))
+    return { action: 'hold-reconcile', reason: 'Reconcile uncertain or out-of-order delivery receipts before merging' };
+  const last = receipts.at(-1);
+  if (last && last.intermediateVerified !== true) return { action: 'verify-intermediate', memberId: last.memberId };
+  const next = stages[receipts.length];
   if (!next) return { action: 'verify-end-to-end' };
   if (groupRevalidated !== true) return { action: 'revalidate-group', memberId: next.memberId };
   for (const key of ['compatibilityCheck', 'rollbackRehearsal']) requireThat(present(next[key]), 'Stage ' + next.memberId + ' needs ' + key);
@@ -393,5 +405,143 @@ export function checkMaintenanceAdmissionReceipt(carried, expected, prHead) {
   requireThat(stableJson(carried) === stableJson(expected), 'maintenance_admission_receipt does not match the admitted maintenance run');
   requireThat(prHead?.headSha === expected.headSha && prHead.repository === expected.repository && prHead.pullNumber === expected.pullNumber,
     'Verification must target the admitted maintenance candidate head');
+  return expected;
+}
+
+// ---- Standalone maintenance admission ---------------------------------------------------------
+// A project that has no product or technical contracts cannot pin them, so its maintenance
+// work cannot use the ordinary contract inputs of verification. This versioned admission is the
+// only alternative, and it is narrow: the maintenance contract must declare private,
+// behavior-preserving work with no consumers. A trusted observer (a signed evidence attestor
+// on Portable, a host service on Graph) must state the complete contract inventory at the
+// baseline and again at the candidate head, and the actual diff. The PE admission binds that
+// inventory. Missing or incomplete evidence never means "no contract applies": it blocks.
+
+export const STANDALONE_MAINTENANCE = Object.freeze({ kind: 'standalone-maintenance-admission', version: 1, capability: 'standalone-maintenance-admission' });
+/** Change kinds that cannot touch a consumer-facing surface. A compatible API replacement can. */
+export const standaloneChangeKinds = Object.freeze(['proven-private-deletion', 'internal-rename', 'project-lint-rule']);
+
+const notStandalone = message => { throw new GroomingBlocked('standalone_maintenance_not_applicable', message +
+  ' Return to the applicable grooming, product or technical approval workflow.'); };
+const standaloneEvidence = (code, message) => { throw new GroomingBlocked(code, message); };
+
+/** Whether a maintenance contract selects the standalone admission. */
+export const isStandaloneMaintenance = contract => isObject(contract) && contract.applicability !== undefined;
+
+/**
+ * The contract's explicit applicability declaration, the handoff it binds and the change kind.
+ * Anything that could reach a consumer, an existing contract or more than one delivery member
+ * returns the item to the contracted process.
+ */
+export function validateStandaloneMaintenanceContract(contract, handoff) {
+  validateMaintenanceContract(contract, handoff);
+  const a = contract.applicability;
+  requireThat(isObject(a) && a.kind === 'standalone-maintenance' && a.version === 1,
+    'maintenance_contract.applicability must be { kind: "standalone-maintenance", version: 1 }');
+  requireThat(a.productContracts === 'none' && a.technicalContracts === 'none' && a.visibility === 'private' && a.behaviorChange === 'none' && present(a.rationale),
+    'Standalone maintenance declares productContracts "none", technicalContracts "none", visibility "private", behaviorChange "none" and its rationale');
+  if (!standaloneChangeKinds.includes(contract.changeKind)) notStandalone(contract.changeKind + ' can change a consumer-facing surface.');
+  if (contract.consumers.length || contract.compatibilityObligations.length) notStandalone('The contract lists consumers or compatibility obligations, so the change is not private.');
+  if (handoff.delivery.contractRefs.length) notStandalone('The grooming handoff cites contracts ' + handoff.delivery.contractRefs.join(', ') + '.');
+  if (handoff.delivery.deliveryGroupMembers.length !== 1) notStandalone('Standalone admission covers one delivery member only.');
+  if (handoff.delivery.deliveryGroupMembers[0].repository !== handoff.origin.repository)
+    notStandalone('The maintenance candidate must belong to the originating repository.');
+  const bad = [...contract.allowedPaths, ...contract.excludedPaths].filter(p => !canonicalRepoPath(p));
+  requireThat(!bad.length, 'Paths must be canonical repository paths: ' + bad.map(p => JSON.stringify(p)).join(', '));
+  return contract;
+}
+
+const freshWithin = (observedAt, now, maxAgeHours, what) => {
+  requireThat(Number.isFinite(maxAgeHours) && maxAgeHours > 0, 'The host must state the evidence age limit');
+  notFuture(observedAt, now, what + '.observedAt');
+  if (time(now, 'now') - time(observedAt, what + '.observedAt') > maxAgeHours * 3_600_000)
+    standaloneEvidence('standalone_maintenance_evidence_stale', what + ' was observed more than ' + maxAgeHours + ' hours ago. Observe it again.');
+};
+
+/**
+ * A trusted observation of every product and technical contract that governs the repository at
+ * one commit. `complete` must be true and `sections` must name both sections searched. Any listed
+ * contract means the standalone path does not apply.
+ *   { kind: 'contract-inventory', version: 1, projectId, repository, commitSha, observedAt,
+ *     complete: true, sections: ['product', 'technical'], sources: [...], product: [], technical: [] }
+ */
+export function checkContractInventory(inventory, { projectId, repository, commitSha, now, maxAgeHours, purpose = 'contract inventory' }) {
+  if (!isObject(inventory))
+    standaloneEvidence('standalone_maintenance_evidence_missing', 'A trusted observer must record the complete product and technical contract inventory at ' + commitSha +
+      ' for ' + purpose + '. Missing information is not proof that no contract applies.');
+  requireThat(inventory.kind === 'contract-inventory' && inventory.version === 1, 'The contract inventory must be a versioned contract-inventory');
+  if (inventory.projectId !== projectId || inventory.repository !== repository || inventory.commitSha !== commitSha)
+    standaloneEvidence('standalone_maintenance_evidence_mismatch', 'The contract inventory observes ' + inventory.repository + ' at ' + inventory.commitSha + ', not ' + repository + ' at ' + commitSha);
+  const sections = Array.isArray(inventory.sections) ? inventory.sections : [];
+  if (inventory.complete !== true || !['product', 'technical'].every(s => sections.includes(s)) ||
+      !Array.isArray(inventory.sources) || !inventory.sources.length || !inventory.sources.every(present) ||
+      !Array.isArray(inventory.product) || !Array.isArray(inventory.technical))
+    standaloneEvidence('standalone_maintenance_evidence_incomplete', 'The contract inventory must be complete, name its sources and search both the product and technical sections. ' +
+      'An incomplete search cannot show that no contract applies.');
+  if (inventory.product.length || inventory.technical.length)
+    notStandalone('Contracts govern ' + repository + ': ' + [...inventory.product, ...inventory.technical].map(c => c?.contractId ?? JSON.stringify(c)).join(', ') + '.');
+  freshWithin(inventory.observedAt, now, maxAgeHours, 'The contract inventory');
+  return inventory;
+}
+
+/**
+ * The trusted observation of the candidate: the actual diff from the admitted baseline, no
+ * behavior change, no contract impact and the contract inventory at the candidate head.
+ *   { kind: 'maintenance-change-observation', version: 1, repository, pullNumber, headSha, mergeBaseSha, targetSha,
+ *     changedPaths, visibility: 'private', behaviorChange: 'none', contractImpact: { product: 'none', technical: 'none' },
+ *     inventory: <contract-inventory at headSha>, evidenceRefs: [...], observedAt }
+ */
+export function checkStandaloneChangeEvidence(change, { candidate, contract, projectId, repository, now, maxAgeHours }) {
+  if (!isObject(change))
+    standaloneEvidence('standalone_maintenance_evidence_missing', 'A trusted observer must record the actual diff and contract impact of ' + (candidate?.headSha ?? 'the candidate') +
+      '. The implementer\'s own record is not enough.');
+  requireThat(change.kind === 'maintenance-change-observation' && change.version === 1, 'The change observation must be a versioned maintenance-change-observation');
+  if (candidate.repository !== repository || change.repository !== candidate.repository ||
+      change.pullNumber !== candidate.pullNumber || change.headSha !== candidate.headSha)
+    standaloneEvidence('standalone_maintenance_evidence_mismatch', 'The change observation is for another pull request or head');
+  if (change.mergeBaseSha !== contract.baselineSha || change.targetSha !== contract.baselineSha)
+    standaloneEvidence('standalone_maintenance_evidence_mismatch', 'The current target and candidate merge base must equal the admitted baseline ' + contract.baselineSha + '. Return to admission for a new baseline.');
+  const observed = Array.isArray(change.changedPaths) ? [...new Set(change.changedPaths)].sort() : null;
+  requireThat(observed && observed.length && observed.every(canonicalRepoPath), 'The change observation lists the canonical changed paths');
+  if (stableJson(observed) !== stableJson([...new Set(candidate.changedPaths)].sort()))
+    standaloneEvidence('standalone_maintenance_evidence_mismatch', 'The recorded diff differs from the observed diff: observed ' + observed.join(', '));
+  if (change.visibility !== 'private') notStandalone('The observer could not confirm the change is private.');
+  if (change.behaviorChange !== 'none') notStandalone('The observer reports a behavior change.');
+  if (!isObject(change.contractImpact) || change.contractImpact.product !== 'none' || change.contractImpact.technical !== 'none')
+    notStandalone('The observer reports a product or technical contract impact.');
+  requireThat(Array.isArray(change.evidenceRefs) && change.evidenceRefs.length && change.evidenceRefs.every(present),
+    'The change observation must cite evidence of the observed diff and its effects');
+  checkContractInventory(change.inventory, { projectId, repository: candidate.repository, commitSha: candidate.headSha, now, maxAgeHours, purpose: 'the candidate head' });
+  freshWithin(change.observedAt, now, maxAgeHours, 'The change observation');
+  return change;
+}
+
+/** The PE admission must approve the standalone path for exactly this inventory. */
+export function checkStandaloneAdmissionDecision(decision, inventory) {
+  const s = decision?.grooming?.standalone;
+  requireThat(isObject(s) && s.kind === STANDALONE_MAINTENANCE.kind && s.version === STANDALONE_MAINTENANCE.version && s.applicabilityDigest === groomingDigest(inventory),
+    'The PE admission must approve the standalone path for the observed contract inventory: grooming.standalone { kind, version: 1, applicabilityDigest }');
+  return s;
+}
+
+/**
+ * The standalone admission a verification run carries next to maintenance_admission_receipt.
+ * Hosts rebuild it from the maintenance-change run's own records and compare it exactly.
+ */
+export function standaloneMaintenanceAdmission({ receipt, contract, admission, applicability, change }) {
+  requireThat(isObject(receipt) && receipt.kind === 'maintenance-admission-receipt', 'Standalone admission needs the maintenance admission receipt');
+  requireThat(isStandaloneMaintenance(contract), 'The maintenance contract did not select the standalone admission');
+  const decision = checkStandaloneAdmissionDecision(admission, applicability);
+  requireThat(isObject(change) && change.headSha === receipt.headSha, 'Standalone admission needs the observed candidate');
+  return { kind: STANDALONE_MAINTENANCE.kind, version: STANDALONE_MAINTENANCE.version, receiptId: receipt.receiptId, maintenanceRunId: receipt.maintenanceRunId,
+    admissionDecisionId: receipt.admissionDecisionId, contractDigest: receipt.contractDigest, changeKind: contract.changeKind, baselineSha: contract.baselineSha,
+    applicabilityDigest: decision.applicabilityDigest, changeEvidenceDigest: groomingDigest(change), changedPaths: [...new Set(change.changedPaths)].sort(),
+    repository: receipt.repository, pullNumber: receipt.pullNumber, headSha: receipt.headSha };
+}
+
+export function checkStandaloneMaintenanceAdmission(carried, expected) {
+  requireThat(isObject(carried) && carried.kind === STANDALONE_MAINTENANCE.kind && carried.version === STANDALONE_MAINTENANCE.version,
+    'standalone_maintenance_admission must be a versioned standalone-maintenance-admission');
+  requireThat(stableJson(carried) === stableJson(expected), 'standalone_maintenance_admission does not match the admitted maintenance run');
   return expected;
 }

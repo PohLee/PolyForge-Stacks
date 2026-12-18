@@ -112,14 +112,15 @@ export const contractPins = [{ contractId: 'shop', section: 'product', commit: '
  * Drive a real verification@0.1.12 run. Each step is signed by its trust-file key; every
  * observation is signed by the project evidence attestor for that exact checkpoint.
  */
-export function verificationRun(env, runId, { pull, handoff = env.handoff, receipt, scenarios = ['AC-1'], extraInputs = {} }) {
+export function verificationRun(env, runId, { pull, handoff = env.handoff, receipt, scenarios = ['AC-1'], extraInputs = {},
+  startClaims = { currentContracts: true, publicationVerified: true } }) {
   const opts = { project: env.project, runId };
   const scope = { id: 'scope-' + runId, version: '1', expectedScenarios: scenarios, dimensions: [] };
   const inputs = { contract_pins: contractPins, pr_head: pull, verification_scope: scope,
     ...(handoff && { grooming_handoff: handoff }), ...(receipt && { maintenance_admission_receipt: receipt }), ...extraInputs };
   const keys = env.keys;
   const signedStart = () => {
-    const attestation = { keyId: 'observer', claims: { currentContracts: true, publicationVerified: true } };
+    const attestation = { keyId: 'observer', claims: startClaims };
     const message = engine.startSigningMessage({ project: env.project, mode: 'assisted', stack: 'adlc', runId, graphId: 'verification', graphVersion: '0.1.12', inputs, attestation });
     return { ...attestation, signature: sign(null, Buffer.from(message), keys.observer).toString('base64') };
   };
@@ -187,7 +188,7 @@ export function verifyToG5(v, pull, { risk = 'low' } = {}) {
 }
 
 /** The ordinary live claims an evidence attestor signs for this exact head. */
-export const live = (v, pull, headSha = pull.headSha) => ({ currentContracts: true, reviewIndependence: true, currentPull: true, headSha,
+export const live = (v, pull, headSha = pull.headSha) => ({ ...(v.inputs.contract_pins.length && { currentContracts: true }), reviewIndependence: true, currentPull: true, headSha,
   pullSnapshot: { headSha, upToDate: true, checksPassed: true, currentPins: v.inputs.contract_pins, prPins: v.inputs.contract_pins } });
 
 /** The grooming merge observation for one head: fresh evidence, risk rated for that head. */

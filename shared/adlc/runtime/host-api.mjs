@@ -39,6 +39,8 @@ import {
   revalidationBatches, assessRevalidation, planArchitectureOffer, answerArchitectureOffer, foldLedger, settingsChangeAuthority,
   unrecordedLedgerEvents, verifyHandoffSource, checkDownstreamStarter, downstreamReceiptEvents, prBindingEvent, checkPrBinding,
   groomingDestinations, groomingMergePath, highestRisk, maintenanceAdmissionReceipt, checkMaintenanceAdmissionReceipt, validateGroomingRequest,
+  STANDALONE_MAINTENANCE, isStandaloneMaintenance,
+  approvalSubjectDigest, selectedBatchIds,
 } from './grooming.mjs';
 
 const validators=Object.freeze({
@@ -753,7 +755,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
   async function groomingCapabilities() {
     const declared = await groomingService('groomingCapabilities')();
     if (!declared || typeof declared !== 'object') throw new Error('services.groomingCapabilities must return a capability map');
-    return declared;
+    return { ...declared, [STANDALONE_MAINTENANCE.capability]: { enabled: false } };
   }
   // Core deduplicates startRun by key even if the process stops before run-link is appended.
   const offerStartKey = offer => 'grooming-offer:' + offer.offerId;
@@ -883,6 +885,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     const pr = input.pr_head && { repository: input.pr_head.repository, pullNumber: input.pr_head.pullNumber };
     if (input.grooming_handoff === undefined) {
       if (input.maintenance_admission_receipt !== undefined) throw new Error('maintenance_admission_receipt needs the grooming_handoff it was admitted under');
+      if (input.standalone_maintenance_admission !== undefined) throw new Error('standalone_maintenance_admission needs the grooming_handoff it was admitted under');
       checkPrBinding(await groomingBindingsFor(pr), { ...pr, handoff: undefined });
       return null;
     }
@@ -901,6 +904,8 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
   // must also prove the intervening admission against the exact candidate.
   async function verifyDownstreamSource(input, destination, runId) {
     const receipt = input.maintenance_admission_receipt;
+    if (input.standalone_maintenance_admission !== undefined)
+      requireGroomingCapability(await groomingCapabilities(), STANDALONE_MAINTENANCE.capability);
     if (receipt === undefined) return verifyCarriedHandoff(input.grooming_handoff, destination);
     if (destination !== 'verification') throw new Error('Only verification accepts a maintenance_admission_receipt');
     requireGroomingCapability(await groomingCapabilities(), 'maintenance-admission');
@@ -916,6 +921,8 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     if (!maintenance || maintenance.packId !== 'adlc' || maintenance.graph.id !== MAINTENANCE_WORKFLOW)
       throw new Error('maintenance_admission_receipt must cite a maintenance-change run on this host');
     const adapter = await groomingRun(maintenance);
+    if (isStandaloneMaintenance(adapter.artifact('maintenance_contract')))
+      requireGroomingCapability(await groomingCapabilities(), STANDALONE_MAINTENANCE.capability);
     const route = adapter.decision('verify-maintenance');
     if (['paused', 'stopped', 'failed', 'cancelled'].includes(maintenance.status) ||
         (maintenance.nodeStates['verify-maintenance']?.status === 'completed' &&
@@ -1128,6 +1135,24 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
         result: { status: 'starting', answers } }], document.revision);
       const claimed = foldLedger(await ledger.read(key));
       return finish(scope, claimed.offers[offerId].answers);
+    },
+    // Read only persisted inputs. An inspector never exposes the LE self-review or
+    // lets a caller provide the proposed change that is being hashed.
+    async inspectGrooming({ runId, projectId, repository }) {
+      const run = await engine.getRun(runId);
+      const input = run?.input?.grooming_request;
+      if (run?.packId !== 'adlc' || run.graph.id !== GROOMING_WORKFLOW || !input ||
+          input.projectId !== projectId || input.repository.toLowerCase() !== repository?.toLowerCase())
+        throw new Error('Grooming run not found in this project and repository');
+      const adapter = await groomingRun(run);
+      const reviewed = adapter.artifact('reviewed_grooming_report');
+      const linked = adapter.request().linkedReport;
+      const selected = selectedBatchIds(adapter);
+      const revised = new Set((adapter.artifact('remedy_revision')?.batches ?? []).map(b => b.batchId));
+      return { runId, projectId, repository, authorizes: false,
+        reportDigest: linked?.reportDigest ?? (reviewed ? groomingDigest(reviewed) : null),
+        selectableBatches: linked?.selectedIds ?? reviewed?.selectableBatches ?? [],
+        approvalSubjects: Object.fromEntries(selected.filter(id => revised.has(id)).map(id => [id, approvalSubjectDigest(adapter, id)])) };
     },
     /**
      * Grooming merge assessment for the delegated path. Graph calls this from its sync-grant
