@@ -12,6 +12,7 @@ A scoped review lists its paths and exclusions and still builds the whole-reposi
 
 * Freeze the project, repository, full baseline SHA, platforms, build variants, entry points, manifests, lockfiles and the versions of contracts, style rules, glossary, dependency policy and check configuration. Record missing inputs per check.
 * Record each planned check as `run`, `failed-to-execute`, `skipped` or `inapplicable` with reason and evidence. Every tool result starts as a lead.
+* Supply `evidenceRefs` for every completed check, including clean scans. Reproduce each confirmed finding at the frozen baseline SHA. Include the tool version, configuration, steps, expected and observed behavior, and durable references to the underlying evidence.
 * A confirmed finding needs a precise claim, a pinned primary observation, an independent corroboration of a different fact, a disproof attempt and a reproduction another reviewer can repeat. A text search, unused warning, zero traffic sample or `FIXME` cannot confirm a finding alone.
 * Keep unresolved leads, with owner and next evidence request, out of confirmed totals, remediation and deletion.
 * Publish `incomplete` coverage whenever a check did not run, inputs are missing or the protected inventory is incomplete.
@@ -19,6 +20,8 @@ A scoped review lists its paths and exclusions and still builds the whole-reposi
 Run experiments in a disposable copy under sandboxed-execution. Keep proposed edits out of the delivery branch until approval.
 
 ## Removal of unused code
+
+Name the environment and consumer for each required coverage interval. Record both `releasedAt` and `releaseEvidenceRef` for each completed protection. A planned release date cannot establish that an experiment, fallback or migration has ended.
 
 Check for a continuing purpose first. A pending integration, a zero-traffic experiment arm, a disabled fallback and a compatibility adapter are protected. Start the clock from evidence, never from file or commit age. `eligibleAt = observedFrom + deadCodeGraceDays`. Eligibility needs continuous coverage of every applicable environment and consumer across the window; two endpoint snapshots or disconnected intervals are not enough. New use cancels the candidate. A shorter grace period never accelerates an existing candidate. Even at zero days require the checks, proof and review. Never delete on a timer.
 

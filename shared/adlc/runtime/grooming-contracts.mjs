@@ -102,7 +102,8 @@ function validateCheckManifest(value) {
   for (const c of value.checks) {
     requireThat(checkStatuses.includes(c.status), 'Unknown check status ' + c.status);
     if (c.status !== 'run') requireThat(present(c.reason), 'Check ' + c.id + ' needs a reason when it did not run');
-    list(c.evidenceRefs ?? [], 'check evidenceRefs');
+    const refs = strings(c.evidenceRefs ?? [], 'check evidenceRefs');
+    if (c.status === 'run') requireThat(refs.length > 0, 'A completed check needs evidence, even for zero findings');
   }
   return value;
 }
@@ -123,12 +124,19 @@ export function checkFindingProof(finding) {
   const p = finding.proof;
   requireThat(isObject(p) && isObject(p.primary) && isObject(p.corroboration) && isObject(p.disproof), 'Finding ' + finding.id + ' needs primary, corroborating and disproof evidence');
   requireThat(present(p.primary.ref) && present(p.primary.fact) && present(p.corroboration.ref) && present(p.corroboration.fact), 'Each source records a reference and the fact it establishes');
-  requireThat(p.primary.fact.trim() !== p.corroboration.fact.trim() && p.primary.ref !== p.corroboration.ref &&
-    (p.primary.analyzerRunId === undefined || p.primary.analyzerRunId !== p.corroboration.analyzerRunId), 'Two summaries of the same analyzer output count once');
+  requireThat(p.primary.fact.trim() !== p.corroboration.fact.trim() && p.primary.ref.trim() !== p.corroboration.ref.trim() &&
+    (p.primary.analyzerRunId === undefined || String(p.primary.analyzerRunId).trim() !== String(p.corroboration.analyzerRunId).trim()),
+    'Two summaries of the same analyzer output count once');
   requireThat(present(p.disproof.method) && present(p.disproof.result), 'Record the attempt to disprove the finding');
   const r = p.reproduction;
-  requireThat(isObject(r) && sha(r.revision) && ['tool', 'toolVersion', 'configuration', 'steps', 'expected', 'observed'].every(k => r[k] !== undefined), 'A reviewer must be able to repeat the check from the recorded reproduction');
-  strings(p.evidenceRefs ?? [], 'proof.evidenceRefs');
+  const recorded = value => typeof value === 'string' ? present(value) :
+    Array.isArray(value) ? value.length > 0 && value.every(recorded) :
+    isObject(value) ? Object.keys(value).length > 0 : value != null;
+  requireThat(isObject(r) && sha(r.revision) && present(r.tool) && present(r.toolVersion) &&
+    (present(r.steps) || (Array.isArray(r.steps) && r.steps.length > 0 && r.steps.every(present))) &&
+    ['configuration', 'expected', 'observed'].every(k => recorded(r[k])),
+    'A reviewer must be able to repeat the check from the recorded reproduction');
+  requireThat(strings(p.evidenceRefs ?? [], 'proof.evidenceRefs').length > 0, 'Provide the immutable evidence references for the finding');
   requireThat(!['text-search', 'unused-warning', 'zero-traffic-sample', 'fixme-comment'].includes(p.primary.kind) || p.corroboration.kind !== p.primary.kind,
     'A clean text search, unused warning, zero traffic sample or FIXME cannot confirm a finding alone');
   if (finding.category === 'dead-code' || finding.removal) {
@@ -335,6 +343,8 @@ export function checkGroomingSubmission(run, nodeId, artifacts, actor, observati
     const c = a('grooming_confirmation');
     const classified = ['findings', 'protected', 'observing', 'unresolved', 'disproved'].flatMap(k => c[k].map(r => r.id)).sort();
     requireThat(stableJson(leads) === stableJson(classified), 'Confirmation must classify every candidate exactly once');
+    for (const f of c.findings)
+      requireThat(f.proof.reproduction.revision === request.baselineSha, 'Reproduce finding ' + f.id + ' at the frozen audit baseline');
     for (const f of c.findings) if (f.removal) {
       requireThat(observations, 'Removal confirmation requires the project observation ledger');
       const candidate = f.removal.candidate;

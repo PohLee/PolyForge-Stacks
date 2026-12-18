@@ -233,6 +233,8 @@ export function assessRemovalCandidate(candidate, { settings, now, previous } = 
     return { symbolId: candidate.symbolId, status: 'protected', nextReviewAt: activeProtection.reviewAt, reasons: ['Protected: ' + activeProtection.kind] };
   }
   if (!present(candidate.introducedAt)) return { symbolId: candidate.symbolId, status: 'unresolved', reasons: ['Unknown introduction date'] };
+  if ((candidate.protections ?? []).some(p => !present(p.releaseEvidenceRef) || time(p.releasedAt, 'releasedAt') > at))
+    return { symbolId: candidate.symbolId, status: 'hold', reasons: ['Protection release needs dated evidence of completion'] };
   if ((candidate.possibleConsumers ?? []).some(c => c.status !== 'excluded'))
     return { symbolId: candidate.symbolId, status: 'unresolved', reasons: ['Possible consumers need investigation'] };
   if (at - time(candidate.introducedAt, 'introducedAt') < s.newSymbolReviewDays * DAY && candidate.integrationStatus !== 'documented')
@@ -253,6 +255,8 @@ export function assessRemovalCandidate(candidate, { settings, now, previous } = 
   const required = candidate.requiredCoverage ?? [];
   if (!required.length) return { ...base, status: 'hold', reasons: [...reasons, 'No applicable environments or consumers declared for continuity'] };
   for (const need of required) {
+    if (!present(need?.environment) || !present(need?.consumer))
+      return { ...base, status: 'hold', reasons: [...reasons, 'Continuity requires a named environment and consumer'] };
     const intervals = (candidate.continuity ?? []).filter(i => i.environment === need.environment && i.consumer === need.consumer);
     const gap = continuityGap(intervals, observedFrom, at);
     if (gap) return { ...base, status: 'hold', restartFrom: gap.restartFrom,

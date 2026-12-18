@@ -54,7 +54,7 @@
     "adlc": {
       "pack": "adlc",
       "version": "1.1.0",
-      "release": "sha256:9067d3c317005fb46cb7d268f1ffae104ff32174e0224c9f65601094953c8d1a",
+      "release": "sha256:b45bfc27f2ff8a97f6c25479edb8884de9adc93e9661bf686526fd48ad2072f8",
       "policy": "f4314484188bbd9fda3978656c2689dd97d7387b8813bfbefd3a70435b344337",
       "documents": {
         "operatingPolicies": "98065805840c09e78a393aa0c0dce457274b2c8c3997969dc1c0b4e9c5538f98",
@@ -113,7 +113,7 @@
         "systematic-debugging": "7207c2ddf6607d2214aba71bb8ffccc44b5eb21bf9ef6871c9f7fa5a40197867",
         "correction-guardrails": "ad03bd0fccf5b0c34319af8af43eae0331155dbc4d1869d4f24aba3c7ff0d565",
         "delivery-scheduling": "4e04aa6812c86394189005d792d2d5e4799fae3eecbf9f0696dbf5e3518e0b6a",
-        "codebase-grooming": "dd6e6212fd7c5deb30e5bf5bcb56f44d075217128257ed401e6b1a1b5c28f44a",
+        "codebase-grooming": "83e50534f430f7988b38fa46cd57cd42f5b35c9d2a89a33ac60654b8b327d55b",
         "application-verification": "850bfabf4965d473e78a32a2374a72d0ca2d4fe100b83342c46ed7a3db0a70f4"
       },
       "resources": {
@@ -137,9 +137,9 @@
         "review-summaries.mjs": "822316d3d16180acab75042ef6581eb230b3a0c16da843d4e3132f79e6cdb76a",
         "runtime/code-council.mjs": "a347b2278be64bc8ac83de15581f45a5a3ef3d105cf00c4589abcb83aeb14829",
         "runtime/engineering-principles.mjs": "dcb094ae81a2be079adefb947541e45d635a21c12e91dafa501c44e5ecce2abd",
-        "runtime/grooming-contracts.mjs": "a0513cf178db5d4000ae606c8ebae2e59c29794a5d7e7045f07e9fd8988e3a4f",
+        "runtime/grooming-contracts.mjs": "da0d13e10174e823da60d7c868ee693bd609e88ccd1f1ca162c6a940927f3992",
         "runtime/grooming-delivery.mjs": "6f1770c914f997cedc86daa651b96e376e8e099781f7e8d0db41f18d73fbc088",
-        "runtime/grooming-ledger.mjs": "d3a84a9c51c26c51f2bfc3de4c0db85ba73c540b4a2dcb4051dae1f43738c663",
+        "runtime/grooming-ledger.mjs": "6f31f9cf25bc606209c2404c0ce80e69c2815a8aa084b321e00798283432aa3c",
         "runtime/grooming-policy.mjs": "beb73181fe0ac40140f7a6f9f1a60b0cae1c5be4db2b4777c826b419f0ad99f4",
         "runtime/grooming-transitions.mjs": "094cde57de5811e386fb4a3e4a06a7f7ffc92f53d28d12e18f19c686a9e08df7",
         "runtime/grooming.mjs": "f568190d7718dd702e90aa62f39df07775703ec06b4a44085fd8c8ed6e9c59c6",
@@ -217,7 +217,7 @@
         "maintenance-change@0.1.0": "d6e7b68dd4d3dbd05df9cfb9fdd82aa193378a93381fe46a546dda52d5488a34"
       },
       "portable": {
-        "definition.json": "257f674c344a1d95ce0976a7536d7546ab7aa42c5ea657868aff5c5eaa17b3f0",
+        "definition.json": "61f66613205b52d036b0a9f2268696d68b7391fa05b9c5bc37937384a8cfbfe1",
         "workflows/request-triage@0.2.2.md": "d3a1a56f74d42139660a81d9b6ff3b3b93c5fdd7ed47da30044cbc0855c91344",
         "workflows/product-discovery@0.2.3.md": "c8562fd43d728b587fed5db08657b1a813eca5f96619b7af8a2b197d6fa09dc2",
         "workflows/implementation@0.1.7.md": "7820f65a044f33deb3eaf63a8cb372e7615bbec5856a407913489f3ce2b29f80",
@@ -313,7 +313,7 @@
         "skills/systematic-debugging.md": "ea57299c8d8497d73c64ceac470249b4ea07a6ffe72ce2a30b1d4aa2784abd5b",
         "skills/correction-guardrails.md": "a8d35d51abbdbe4179ba6f57f646467479eed9920197ab93a7cf239a87fb8108",
         "skills/delivery-scheduling.md": "6108723fa3b5e7e56ed467a8eb114569000797b4a923850e062f79dce64210ee",
-        "skills/codebase-grooming.md": "41b768d1f3e205cf4b2f49f91ff4e7229552180743dc7c33039864ef4c602659",
+        "skills/codebase-grooming.md": "e4b67d5167b8eca8fc1f8a855c9a41aab54854ff6bea177bc094e8e04faad5a4",
         "skills/application-verification.md": "252189da0606a8f590760edae02fe8592468351d4247234e2049c325ffec474b",
         "roles/cpo/soul.md": "396ec342b72801f05be79d7dea9ac9d9068db1230dc36e58fc17afe6a435158f",
         "roles/cpo/role.md": "94b9d5b3b9c6f97e1862fb8eb182f250c0d0e34f35fd767e4cbb3e70ecf526d9",
