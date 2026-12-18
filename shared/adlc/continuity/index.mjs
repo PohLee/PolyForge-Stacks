@@ -10,6 +10,7 @@ export * from './handoff.mjs';
 export * from './decisions.mjs';
 export * from './matrix.mjs';
 export * from './voice.mjs';
+export * from './sync-grant.mjs';
 // Preserve the established fence and ID exports where modules use the same name.
 export { acquireOwner } from './fence.mjs';
 export { operationId } from './ids.mjs';

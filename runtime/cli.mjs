@@ -1,10 +1,14 @@
 #!/usr/bin/env node
+import { readCheckpoint } from './engine.mjs';
+import { previewProposal } from './harness-confirmation.mjs';
+import { offerSyncGrant, revokeSyncGrant } from './sync-authorization.mjs';
 import { normalTicketIds, checkBatch } from './risk-brief.mjs';
 import { readFileSync } from 'node:fs';
 import { sign } from 'node:crypto';
 import { importLocalContractRevision, signLocalContractRevision } from './local-contract-revision.mjs';
 import { importInitialContractBaseline } from './initial-contract-baseline.mjs';
 import { generateLocks } from './generate-locks.mjs';
+import { observeDrift, refreshPullRequest, refreshNotice } from './pr-refresh.mjs';
 import { openLocalHost } from './scheduler-local-host.mjs';
 import { createOpenCodeDispatcher } from './opencode-dispatch.mjs';
 import { dispatchAndStart } from './scheduler-dispatch.mjs';
@@ -34,6 +38,8 @@ import {
 } from './engine.mjs';
 
 const usage = `PolyForge portable runtime
+  sync-grant --run ID --expires ISO_TIMESTAMP [--owner KEY_ID] [--project DIR]
+  revoke-sync --run ID [--project DIR]
   check-risk --plan FILE --data FILE [--locale zh|en] [--project DIR]
   generate-locks --commit COMMIT [--contract ID] [--root PATH] [--project DIR]
   import-baseline --commit COMMIT [--contract ID] [--for implementation] [--root PATH] [--project DIR]
@@ -47,8 +53,11 @@ const usage = `PolyForge portable runtime
   juries-start --pr NUMBER [--project DIR]
   review-catalog --run ID --data FILE [--project DIR]
   status-brief --run ID [--target REF] [--project DIR]
+  drift --run ID [--project DIR]   (read-only: compare the PR with the live target)
+  refresh --run ID [--data FILE] [--project DIR]   (synchronize the PR branch and start a verified successor; data: repair, resume)
   child-start|child-collect --run ID --node ID [--project DIR]
   sign-decision|sign-attestation --run ID --data FILE --key FILE --key-id ID
+  preview-decision|preview-attestation --run ID --data FILE [--project DIR]
   sign-start --stack ID --mode MODE --run ID --graph ID --version VERSION --inputs FILE --data FILE --key FILE --key-id ID
   submit|review|decide --run ID --data FILE [--project DIR]
   schedule preview [--run ID] [--policy FILE] [--project DIR]
@@ -76,7 +85,12 @@ try {
   }
   const common = { project: opts.project, runId: opts.run };
   let result;
-  if (command === 'check-risk') {
+  if (command === 'sync-grant' || command === 'revoke-sync') {
+    const { state } = readCheckpoint(common);
+    if (command === 'revoke-sync') result = revokeSyncGrant(state);
+    else result = { effect: 'Preview only. Confirm the full G5 decision to delegate one low-risk merge after clean main updates. Independent reviews and checks repeat. Repairs and releases are excluded.',
+      sync_grant: offerSyncGrant(state, opts.owner ?? 'local-owner', Date.now(), Date.parse(opts.expires)) };
+  } else if (command === 'check-risk') {
     if (!opts.plan || !opts.data || Object.keys(opts).some(k => !['plan','data','locale','project'].includes(k)))
       throw Error('Expected --plan technical_tickets.json --data risk.json');
     const ids = normalTicketIds(JSON.parse(readFileSync(opts.plan, 'utf8')));
@@ -173,20 +187,22 @@ try {
       claims,
       signature: sign(null, Buffer.from(message), readFileSync(opts.key)).toString('base64'),
     };
-  } else if (['sign-decision', 'sign-attestation'].includes(command)) {
-    if (!opts.run || !opts.data || !opts.key || !opts['key-id'])
-      throw new Error('--run, --data, --key and --key-id are required');
+  } else if (['sign-decision', 'sign-attestation','preview-decision','preview-attestation'].includes(command)) {
+    const preview = command.startsWith('preview-');
+    const attesting = command.endsWith('-attestation');
+    if (!opts.run || !opts.data) throw new Error('--run and --data are required');
+    if (!preview && (!opts.key || !opts['key-id'])) throw new Error('--key and --key-id are required');
     const data = JSON.parse(readFileSync(opts.data, 'utf8'));
-    const message = (command === 'sign-decision' ? decisionSigningMessage : attestationSigningMessage)(
-      common,
-      data,
-    );
-    const signature = sign(null, Buffer.from(message), readFileSync(opts.key)).toString('base64');
-    result = {
-      keyId: opts['key-id'],
-      signature,
-      ...(command === 'sign-attestation' ? { claims: data.attestation?.claims } : {}),
-    };
+    const message = (attesting ? attestationSigningMessage : decisionSigningMessage)(common, data);
+    const display = attesting ? JSON.stringify({ ...JSON.parse(message), purpose:'polyforge-harness-attestation-v1' }) : message;
+    const explanation = previewProposal(readCheckpoint(common).state, display);
+    if (preview) result = explanation;
+    else {
+      // Preserve the exact signing bytes and the machine-readable stdout contract.
+      console.error(explanation.summary);
+      const signature = sign(null, Buffer.from(message), readFileSync(opts.key)).toString('base64');
+      result = { keyId: opts['key-id'], signature, ...(attesting ? { claims: data.attestation?.claims } : {}) };
+    }
   } else if (['child-start', 'child-collect'].includes(command)) {
     if (!opts.run || !opts.node) throw new Error('--run and --node are required');
     result = (command === 'child-start' ? startChild : collectChild)(common, opts.node);
@@ -209,6 +225,14 @@ try {
   } else if (['juries-start','juries-publish','council-start','council-publish'].includes(command)) {
     if (!opts.run || Object.keys(opts).some(k => !['run','project'].includes(k))) throw new Error('Expected --run ID');
     result = ['juries-start','council-start'].includes(command) ? startCouncil(common) : await publishCouncil(common);
+  } else if (command === 'drift' || command === 'refresh') {
+    if (!opts.run || Object.keys(opts).some(k => !['run', 'project', ...(command === 'refresh' ? ['data'] : [])].includes(k)))
+      throw new Error('Expected --run ID' + (command === 'refresh' ? ' [--data FILE]' : ''));
+    result = command === 'drift' ? observeDrift(common)
+      : refreshPullRequest(common, opts.data ? JSON.parse(readFileSync(opts.data, 'utf8')) : {});
+    Object.assign(result, refreshNotice(result));
+    // Blocked and escalated outcomes are not failures of the command, but they are not done either.
+    if (['evidence-blocked', 'repair-required', 'escalated', 'unrecorded-change', 'repair-not-current'].includes(result.status)) process.exitCode = 2;
   } else if (command === 'status-brief') {
     if (!opts.run || Object.keys(opts).some(k => !['run','project','target'].includes(k))) throw new Error('Expected --run ID [--target REF]');
     result = hook(common, { brief: true, target: opts.target });
@@ -220,13 +244,26 @@ try {
   } else if (['submit', 'review', 'decide'].includes(command)) {
     if (!opts.run || !opts.data) throw new Error('--run and --data are required');
     common.replyContext = opts['reply-context'];
-    result = { submit, review, decide }[command](common, JSON.parse(readFileSync(opts.data, 'utf8')));
+    try {
+      result = { submit, review, decide }[command](common, JSON.parse(readFileSync(opts.data, 'utf8')));
+    } catch (error) {
+      // Only a configured writer can turn a failed freshness check into a
+      // branch update. The rejected mutation is never replayed on the new head.
+      if (!['main-advanced','head-changed'].includes(error.blocker?.code) ||
+          !['gh','command'].includes(process.env.POLYFORGE_BRANCH_WRITER)) throw error;
+      const refresh = refreshPullRequest(common);
+      result = { interrupted: command, applied: false, refresh, ...refreshNotice(refresh) };
+      process.exitCode = 2;
+    }
   } else throw new Error(`Unknown command: ${command}`);
   const response = await result;
   const view = ['submit', 'review', 'decide'].includes(command) ? { ...response, ...portableReviewSummary(response) } : response;
   console.log(JSON.stringify(view, null, 2));
 } catch (error) {
   console.error(`PolyForge: ${error.message}`);
-  process.exitCode = 1;
+  // A missing fact is reported as a structured blocker. It is not a confirmation request.
+  if (error.blocker) console.log(JSON.stringify({ status: error.blocker.status, blocker: error.blocker,
+    ...refreshNotice({status:error.blocker.disposition ?? error.blocker.status,blocker:error.blocker}) }, null, 2));
+  process.exitCode = error.blocker ? 2 : 1;
 }
 

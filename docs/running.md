@@ -452,6 +452,28 @@ Send `PolyForge Juries GitHub PR#12` to review PR 12 in the project origin. Both
 
 The three children independently inspect the same PR diff and contract pins. The publication task records their findings and advisory scores in a single GitHub review on the project PR. In a standalone harness it runs `polyforge juries-publish --run ID` with an authenticated GitHub CLI for the project's origin, then submits the returned receipt. Acceptance checks the report against the live PR commit. A changed head needs a newly reviewed candidate. Earlier pinned implementation workflows retain their original acceptance path.
 
+## Verification when main moves
+
+New personal verification runs with a PR, required contract pins and no legacy attestation observe live facts by default. You can also set `"hostObservation": true` in the input. The runtime reads Git and the repository provider. Omit the old start claims. Keep confirmation codes and Git references in supporting details. Explain the action, consequences and remaining risk to the owner in their language.
+
+1. Run `polyforge drift --run ID` to inspect without changing the PR. An unavailable provider, missing commit or missing check is a verification task. Do not ask the owner to certify a commit ID.
+2. With explicit permission to update the PR branch, configure `POLYFORGE_BRANCH_WRITER=gh` or the trusted command writer. Run `polyforge refresh --run ID`. A stale submit or decision also attempts refresh when a writer is configured. Exit 2 with `applied: false` means the original action did not execute. Inspect the refresh result and continue with the returned successor. Never resubmit a stale decision on a new head.
+3. The successor starts verification again. A manual resolution, code repair or changed contract needs separate evidence. Do not edit frozen acceptance tests to clear a failure.
+
+Personal verification needs an authenticated GitHub CLI with read access to the repository, PR and checks. Missing access blocks verification. An executable selected by an environment variable cannot attest to repository facts. A trusted embedding host may provide its own read-only adapter. The PR must target main. The merge decision and merge request each require a fresh passing check result and a matching verification basis.
+
+If repeated failures stop refresh, pass a file containing `{"resume":{"reason":"Describe the fix"}}` to `refresh --data`. The local owner must confirm this escalation and reason. Retry the same command after confirmation. This restores the retry budget and permits branch synchronization under the existing writer settings. It grants no merge permission.
+
+For host-observed delivery, GitHub establishes the merged head and merge commit. A project evidence attestor must sign the exact `mergeReceipt` claim with the decision ID, QA manifest ID and revision. An unsigned request cannot establish that binding. The runtime also checks that the contract pins are still current on main.
+
+### One optional merge after clean updates
+
+At a qualifying manual G5 decision offer the owner a choice between the exact version and one low-risk merge after unrelated documentation updates. For the second choice run `polyforge sync-grant --run ID --expires ISO_TIMESTAMP` with an expiry within 24 hours. Include its exact `sync_grant` under `supportingEvidence` in the proposed G5 acceptance. This preview grants nothing. Present the full effect and expiry before confirming. An ordinary acceptance has no grant. Withdraw the additional permission with `polyforge revoke-sync --run ORIGINAL_ID`.
+
+Every eligible step must be a proven clean two-parent merge of main. Automatic delegation is limited to non-overlapping changes to README.md, CHANGELOG.md or Markdown under docs. All checks, QA and independent review run again. The CTO must be independent of the author. A repair, changed policy or scope, exception, release or increased risk is outside this grant. The Portable output is a merge request. Only a verified receipt establishes delivery.
+
+To avoid owner attestations for independent review, the evidence service signs the existing `sign-attestation` message for the exact checkpoint, actor, session, evidence and artifacts. It supplies `reviewIndependence` and, for an agent G5, `currentRisk`, `executionId` and `pullSnapshot.authorAgentId`. Provide its public key as an attestor with role `evidence-attestor` in the protected project authority file. Set `POLYFORGE_AUTHORITY` for verification of those signatures on the existing personal run. Setting it at initial start selects signed mode. The observer still verifies the PR and pins independently. Without the service the delegated path stops for evidence. Automatic successor creation is limited to personal runs. Signed starts require their own authority.
+
 ## Risk decisions
 
 Before asking for a risk downgrade, verification waiver, exception or deferral of technical debt, explain the failure scenario, who could be affected and how. Show the evidence and remaining uncertainty. State which checks would change and why this reviewer has authority. A scheduled engineering review belongs to the assigned engineer. Escalate to the project owner only under an applicable decision rule.

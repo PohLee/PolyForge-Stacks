@@ -74,6 +74,9 @@ function confirmationFiles(root, state) {
     const receipt = path.join(receipts, digest);
     if (stat(receipt)) files.push({ file: receipt, bytes: regularFile(receipt) });
     files.push({ file, bytes: bytes.length });
+    // The explanation written beside a proposal belongs to the same run.
+    const explanation = path.join(directory, name.slice(0, 20) + '.brief.json');
+    if (stat(explanation)) files.push({ file: explanation, bytes: regularFile(explanation) });
   }
   return files;
 }

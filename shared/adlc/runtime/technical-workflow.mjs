@@ -261,6 +261,17 @@ export const technicalValidators = {
   implementation_merge_observation: payload => payload,
 };
 
+// Registration still selects an exact trusted graph. Later patches inherit
+// earlier evidence requirements even before they appear in a host manifest.
+export function verificationPolicy(graph) {
+  if (graph?.id !== 'verification') return {};
+  const match = /^0\.1\.(0|[1-9]\d*)$/.exec(graph.version);
+  if (!match || !Number.isSafeInteger(+match[1]) || +match[1] < 7)
+    throw new Error('Unrecognized verification Graph version');
+  const patch = +match[1];
+  return { automationCeiling: patch >= 9, independentReview: patch >= 10, compatibilityProof: patch >= 11 };
+}
+
 export function checkModernizeBasis(report, headSha, currentBase) {
   assert(nonempty(report?.id) && nonempty(report.version), 'Modernize needs a versioned compatibility plan');
   assert(report.headSha === headSha && sha(report.baseSha) && sha(report.mergeBaseSha) && nonempty(report.baseBranch) &&

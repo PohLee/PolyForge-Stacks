@@ -14,7 +14,7 @@ const check = ({
   payload = {},
 } = {}) =>
   validateDomain({
-    graph: { id: graph },
+    graph: { id: graph, ...(graph === 'verification' && { version: '0.1.9' }) },
     node: { id: node },
     action,
     state: { artifacts: {}, inputs: {}, mode: 'manual', ...state },

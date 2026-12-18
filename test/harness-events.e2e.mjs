@@ -190,7 +190,9 @@ test('Codex user messages confirm a keyless triage review and decision', async (
     const route = () => JSON.parse(f.polyforge('hook', '--run', opts.runId)).routes[0];
     assert.equal(route().action, 'wait-human');
     const confirmations = route().confirmations;
-    assert.deepEqual(confirmations.find(item => item.code === code), { code, outcome: pending.proposal.outcome, status: 'awaiting-confirmation' });
+    const { title, summary, details } = pending.explanation;
+    assert.deepEqual(confirmations.find(item => item.code === code), { code, outcome: pending.proposal.outcome,
+      status: 'awaiting-confirmation', explanation: { title, summary, details } });
     if (firstCode) {
       assert.equal(confirmations.length, 2);
       assert.equal(confirmations.find(item => item.code === firstCode).outcome, 'rework');

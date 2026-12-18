@@ -162,10 +162,12 @@ test('a personal manual decision advances only after a matching harness reply', 
   fs.writeFileSync(path.join(folder, '00000000000000000000.pending'), '{');
   assert.throws(() => cli('confirm', foreignCode), /does not match this project/);
   const current = () => cli('confirmations');
+  const { title, summary, details } = pending.explanation;
   assert.deepEqual(current(), [{ runId: 'personal', revision: pending.revision, code,
-    status: 'awaiting-confirmation', proposal: pending.proposal }]);
+    status: 'awaiting-confirmation', proposal: pending.proposal, explanation: { title, summary, details } }]);
   const route = () => cli('hook', ...run).routes[0];
-  assert.deepEqual(route().confirmations, [{ code, outcome: proposal.outcome, status: 'awaiting-confirmation' }]);
+  assert.deepEqual(route().confirmations, [{ code, outcome: proposal.outcome, status: 'awaiting-confirmation',
+    explanation: { title, summary, details } }]);
   const reply = (prompt, fields = {}, environment = env) => {
     const result = invoke([hookFile, 'codex'], {
       input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: session, prompt, ...fields }), env: environment,
@@ -1516,7 +1518,8 @@ test('storage prune previews and removes only a completed run and its own confir
   assert.equal(item.present, false);
   assert.throws(() => storage('prune'), /requires --run/);
   const [plan] = storage('prune', '--dry-run');
-  assert.equal(plan.files.length, 3);
+  assert.equal(plan.files.length, 4);
+  assert.equal(plan.files.filter(entry => entry.file.endsWith('.brief.json')).length, 1);
   assert.ok(plan.files.every(entry => fs.existsSync(entry.file)));
   const result = storage('prune', ...run);
   assert.deepEqual(result.files, plan.files);

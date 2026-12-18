@@ -185,13 +185,29 @@ function lookupConfirmation(project, code, { listing = false, runId = process.en
       state.project !== proposal.project ||
       createHash('sha256').update(JSON.stringify(state)).digest('hex') !== message.checkpoint) {
     if (listing) return null;
-    throw new Error('Proposal is stale. Request the current review or decision.');
+    throw new Error('Proposal is stale. This reply belongs to an earlier version of the decision, so it is kept as history and nothing was applied. Request the current review or decision.');
   }
   return { digest, state, runId: proposal.runId, message };
 }
 
 export function readPendingConfirmation(project, code) {
   return lookupConfirmation(project, code);
+}
+
+// The runtime writes the plain-language explanation beside the proposal. It names the digest it explains,
+// so an explanation for any other proposal is never shown. Keep this reader free of other dependencies.
+const missingExplanation = 'This proposal has no plain-language explanation. Do not ask the owner to confirm it from this listing. Request the current review or decision to get one.';
+function readExplanation(storage, code, digest) {
+  try {
+    const bytes = readRun(storage.locate('confirmations', code + '.brief.json'));
+    if (bytes === null) return null;
+    const data = JSON.parse(bytes);
+    if (data.version !== 1 || data.code !== code || data.digest !== digest ||
+        ![data.title, data.summary, data.details].every(value => typeof value === 'string' && value.trim())) return null;
+    return { title: data.title, summary: data.summary, details: data.details };
+  } catch {
+    return null;
+  }
 }
 
 // Only fixed receipt diagnostics are safe to include in harness context. Parser and
@@ -213,9 +229,11 @@ export function currentConfirmations(project, runId = process.env.POLYFORGE_RUN_
       const verdict = readConfirmation(pending.state, pending.digest);
       if (verdict === 'decline') continue;
       if (verdict !== null && verdict !== 'confirm') throw new ConfirmationReceiptError('Invalid confirmation receipt. Run recover, then request a fresh proposal.');
+      const explanation = readExplanation(storage, code, pending.digest);
       results.push({ runId: pending.runId, revision: pending.state.revision, code,
-        ...(pending.state.confirmationReplay === true && { applyCommand: 'polyforge confirm-apply --run ' + pending.runId + ' --code ' + code }),
-        status: verdict === 'confirm' ? 'confirmed' : 'awaiting-confirmation', proposal: pending.message });
+        ...(pending.state.confirmationReplay === true && pending.message.purpose !== 'polyforge-refresh-resume-v1' && { applyCommand: 'polyforge confirm-apply --run ' + pending.runId + ' --code ' + code }),
+        status: verdict === 'confirm' ? 'confirmed' : 'awaiting-confirmation', proposal: pending.message,
+        explanation, ...(explanation === null && verdict !== 'confirm' && { explanationMissing: missingExplanation }) });
     } catch (error) {
       if (!pending) {
         console.error('PolyForge skipped unreadable or invalid confirmation ' + code + '.');
