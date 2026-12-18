@@ -1,0 +1,1688 @@
+{
+ "schema": "polyforge.shadow-report/1",
+ "host": "portable",
+ "source": {
+  "packs": [
+   {
+    "id": "adlc",
+    "version": "1.1.0",
+    "releaseDigest": "sha256:4005c033682f39fecc624cb44d7106879eeff0e353462e65b2d73e3642a2b5d5",
+    "graphVersions": 55
+   },
+   {
+    "id": "creative-team",
+    "version": "1.0.1",
+    "releaseDigest": "sha256:d09d315882b693b3cd3a239543cd9ec972061a41b61ed199ba30557aec3bd410",
+    "graphVersions": 27
+   }
+  ]
+ },
+ "summary": {
+  "total": 5244,
+  "counts": {
+   "equivalent": 3972,
+   "expected-removal": 1140,
+   "expected-tightening": 132,
+   "defect": 0,
+   "unknown": 0
+  },
+  "exitCriteria": {
+   "unknownIsZero": true,
+   "defectIsZero": true
+  }
+ },
+ "signatures": [
+  {
+   "kind": "equivalent",
+   "decisionClass": "g1-commitment",
+   "mode": "assisted",
+   "profile": "no-delegation",
+   "legacy": "wait-human/human",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 10,
+   "decisionTypes": [
+    "backlog-human-approval",
+    "discovery-disposition",
+    "experiment-disposition"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g1-commitment",
+   "mode": "autonomous",
+   "profile": "no-delegation",
+   "legacy": "wait-human/human",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 10,
+   "decisionTypes": [
+    "backlog-human-approval",
+    "discovery-disposition",
+    "experiment-disposition"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g1-commitment",
+   "mode": "manual",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 10,
+   "decisionTypes": [
+    "backlog-human-approval",
+    "discovery-disposition",
+    "experiment-disposition"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g1-commitment",
+   "mode": "manual",
+   "profile": "no-delegation",
+   "legacy": "wait-human/human",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 10,
+   "decisionTypes": [
+    "backlog-human-approval",
+    "discovery-disposition",
+    "experiment-disposition"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g2-behavior",
+   "mode": "assisted",
+   "profile": "no-delegation",
+   "legacy": "wait-human/human",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 8,
+   "decisionTypes": [
+    "requirements-acceptance"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g2-behavior",
+   "mode": "autonomous",
+   "profile": "no-delegation",
+   "legacy": "wait-human/human",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 8,
+   "decisionTypes": [
+    "requirements-acceptance"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g2-behavior",
+   "mode": "manual",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 8,
+   "decisionTypes": [
+    "requirements-acceptance"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g2-behavior",
+   "mode": "manual",
+   "profile": "no-delegation",
+   "legacy": "wait-human/human",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 8,
+   "decisionTypes": [
+    "requirements-acceptance"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g3-visual",
+   "mode": "assisted",
+   "profile": "delegated-low-risk",
+   "legacy": "decide/agent",
+   "next": "proceed/delegated-role",
+   "reasons": [
+    "both-automatic"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 34,
+   "decisionTypes": [
+    "brand-stage-disposition",
+    "campaign-disposition",
+    "design-assurance-disposition",
+    "design-system-disposition",
+    "g3-visual-auto-approval",
+    "minor-ui-design-disposition",
+    "product-design-direction-disposition",
+    "saas-design-disposition",
+    "ui-candidate-direction-selection",
+    "ui-candidate-set-disposition",
+    "ui-design-selection-disposition",
+    "web-design-disposition"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g3-visual",
+   "mode": "assisted",
+   "profile": "no-delegation",
+   "legacy": "wait-human/human",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 8,
+   "decisionTypes": [
+    "brand-asset-adoption",
+    "brand-foundation-disposition",
+    "g3-visual-approval"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g3-visual",
+   "mode": "autonomous",
+   "profile": "delegated-low-risk",
+   "legacy": "decide/agent",
+   "next": "proceed/delegated-role",
+   "reasons": [
+    "both-automatic"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 34,
+   "decisionTypes": [
+    "brand-stage-disposition",
+    "campaign-disposition",
+    "design-assurance-disposition",
+    "design-system-disposition",
+    "g3-visual-auto-approval",
+    "minor-ui-design-disposition",
+    "product-design-direction-disposition",
+    "saas-design-disposition",
+    "ui-candidate-direction-selection",
+    "ui-candidate-set-disposition",
+    "ui-design-selection-disposition",
+    "web-design-disposition"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g3-visual",
+   "mode": "autonomous",
+   "profile": "no-delegation",
+   "legacy": "wait-human/human",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 8,
+   "decisionTypes": [
+    "brand-asset-adoption",
+    "brand-foundation-disposition",
+    "g3-visual-approval"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g3-visual",
+   "mode": "manual",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 42,
+   "decisionTypes": [
+    "brand-asset-adoption",
+    "brand-foundation-disposition",
+    "brand-stage-disposition",
+    "campaign-disposition",
+    "design-assurance-disposition",
+    "design-system-disposition",
+    "g3-visual-approval",
+    "g3-visual-auto-approval",
+    "minor-ui-design-disposition",
+    "product-design-direction-disposition",
+    "saas-design-disposition",
+    "ui-candidate-direction-selection",
+    "ui-candidate-set-disposition",
+    "ui-design-selection-disposition",
+    "web-design-disposition"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g3-visual",
+   "mode": "manual",
+   "profile": "no-delegation",
+   "legacy": "wait-human/human",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 42,
+   "decisionTypes": [
+    "brand-asset-adoption",
+    "brand-foundation-disposition",
+    "brand-stage-disposition",
+    "campaign-disposition",
+    "design-assurance-disposition",
+    "design-system-disposition",
+    "g3-visual-approval",
+    "g3-visual-auto-approval",
+    "minor-ui-design-disposition",
+    "product-design-direction-disposition",
+    "saas-design-disposition",
+    "ui-candidate-direction-selection",
+    "ui-candidate-set-disposition",
+    "ui-design-selection-disposition",
+    "web-design-disposition"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g4-architecture",
+   "mode": "assisted",
+   "profile": "delegated-low-risk",
+   "legacy": "decide/agent",
+   "next": "proceed/delegated-role",
+   "reasons": [
+    "both-automatic"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 4,
+   "decisionTypes": [
+    "design-drift-disposition",
+    "technical-design-acceptance"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g4-architecture",
+   "mode": "assisted",
+   "profile": "no-delegation",
+   "legacy": "wait-human/human",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 8,
+   "decisionTypes": [
+    "architecture-acceptance",
+    "grooming-owner-approval",
+    "grooming-remedy-selection"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g4-architecture",
+   "mode": "autonomous",
+   "profile": "delegated-low-risk",
+   "legacy": "decide/agent",
+   "next": "proceed/delegated-role",
+   "reasons": [
+    "both-automatic"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 8,
+   "decisionTypes": [
+    "architecture-acceptance",
+    "design-drift-disposition",
+    "technical-design-acceptance"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g4-architecture",
+   "mode": "autonomous",
+   "profile": "no-delegation",
+   "legacy": "wait-human/human",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 4,
+   "decisionTypes": [
+    "grooming-owner-approval",
+    "grooming-remedy-selection"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g4-architecture",
+   "mode": "manual",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 12,
+   "decisionTypes": [
+    "architecture-acceptance",
+    "design-drift-disposition",
+    "grooming-owner-approval",
+    "grooming-remedy-selection",
+    "technical-design-acceptance"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g4-architecture",
+   "mode": "manual",
+   "profile": "no-delegation",
+   "legacy": "wait-human/human",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 12,
+   "decisionTypes": [
+    "architecture-acceptance",
+    "design-drift-disposition",
+    "grooming-owner-approval",
+    "grooming-remedy-selection",
+    "technical-design-acceptance"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g5-delivery",
+   "mode": "assisted",
+   "profile": "delegated-low-risk",
+   "legacy": "decide/agent",
+   "next": "proceed/delegated-role",
+   "reasons": [
+    "both-automatic"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 10,
+   "decisionTypes": [
+    "implementation-merge-approval"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g5-delivery",
+   "mode": "assisted",
+   "profile": "no-delegation",
+   "legacy": "wait-human/human",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 36,
+   "decisionTypes": [
+    "code-delivery-disposition",
+    "implementation-acceptance",
+    "release-process-outcome",
+    "release-process-start",
+    "verification-acceptance"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g5-delivery",
+   "mode": "autonomous",
+   "profile": "delegated-low-risk",
+   "legacy": "decide/agent",
+   "next": "proceed/delegated-role",
+   "reasons": [
+    "both-automatic"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 42,
+   "decisionTypes": [
+    "code-delivery-disposition",
+    "implementation-acceptance",
+    "implementation-merge-approval",
+    "verification-acceptance"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g5-delivery",
+   "mode": "autonomous",
+   "profile": "no-delegation",
+   "legacy": "wait-human/human",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 4,
+   "decisionTypes": [
+    "release-process-outcome",
+    "release-process-start"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g5-delivery",
+   "mode": "manual",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 46,
+   "decisionTypes": [
+    "code-delivery-disposition",
+    "implementation-acceptance",
+    "implementation-merge-approval",
+    "release-process-outcome",
+    "release-process-start",
+    "verification-acceptance"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "g5-delivery",
+   "mode": "manual",
+   "profile": "no-delegation",
+   "legacy": "wait-human/human",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 46,
+   "decisionTypes": [
+    "code-delivery-disposition",
+    "implementation-acceptance",
+    "implementation-merge-approval",
+    "release-process-outcome",
+    "release-process-start",
+    "verification-acceptance"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "governance",
+   "mode": "assisted",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "ask-user/owner-personal",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 14,
+   "decisionTypes": [
+    "pr-verification-exception",
+    "retro-governance-approval"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "governance",
+   "mode": "assisted",
+   "profile": "no-delegation",
+   "legacy": "wait-human/human",
+   "next": "ask-user/owner-personal",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 14,
+   "decisionTypes": [
+    "pr-verification-exception",
+    "retro-governance-approval"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "governance",
+   "mode": "autonomous",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "ask-user/owner-personal",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 14,
+   "decisionTypes": [
+    "pr-verification-exception",
+    "retro-governance-approval"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "governance",
+   "mode": "autonomous",
+   "profile": "no-delegation",
+   "legacy": "wait-human/human",
+   "next": "ask-user/owner-personal",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 14,
+   "decisionTypes": [
+    "pr-verification-exception",
+    "retro-governance-approval"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "governance",
+   "mode": "manual",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "ask-user/owner-personal",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 14,
+   "decisionTypes": [
+    "pr-verification-exception",
+    "retro-governance-approval"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "governance",
+   "mode": "manual",
+   "profile": "no-delegation",
+   "legacy": "wait-human/human",
+   "next": "ask-user/owner-personal",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 14,
+   "decisionTypes": [
+    "pr-verification-exception",
+    "retro-governance-approval"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "internal-process",
+   "mode": "assisted",
+   "profile": "delegated-low-risk",
+   "legacy": "decide/agent",
+   "next": "proceed/team",
+   "reasons": [
+    "both-automatic"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 690,
+   "decisionTypes": [
+    "backlog-routing",
+    "brand-evidence-disposition",
+    "competitive-watch-routing",
+    "concept-count",
+    "concept-set-status",
+    "creative-routing",
+    "escalation-receipt-review",
+    "grooming-host-route",
+    "maintenance-host-route",
+    "product-council-disposition",
+    "request-triage",
+    "review-disposition",
+    "scheduling-plan-approval",
+    "spike-readiness-review",
+    "spike-return-receipt-review",
+    "technical-routing",
+    "ui-prototype-route"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "internal-process",
+   "mode": "assisted",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-rule/none",
+   "next": "deny/none",
+   "reasons": [
+    "both-stop"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 2,
+   "decisionTypes": [
+    "small-change-independent-review"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "internal-process",
+   "mode": "assisted",
+   "profile": "no-delegation",
+   "legacy": "decide/agent",
+   "next": "proceed/team",
+   "reasons": [
+    "both-automatic"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 690,
+   "decisionTypes": [
+    "backlog-routing",
+    "brand-evidence-disposition",
+    "competitive-watch-routing",
+    "concept-count",
+    "concept-set-status",
+    "creative-routing",
+    "escalation-receipt-review",
+    "grooming-host-route",
+    "maintenance-host-route",
+    "product-council-disposition",
+    "request-triage",
+    "review-disposition",
+    "scheduling-plan-approval",
+    "spike-readiness-review",
+    "spike-return-receipt-review",
+    "technical-routing",
+    "ui-prototype-route"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "internal-process",
+   "mode": "assisted",
+   "profile": "no-delegation",
+   "legacy": "wait-rule/none",
+   "next": "deny/none",
+   "reasons": [
+    "both-stop"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 2,
+   "decisionTypes": [
+    "small-change-independent-review"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "internal-process",
+   "mode": "autonomous",
+   "profile": "delegated-low-risk",
+   "legacy": "decide/agent",
+   "next": "proceed/team",
+   "reasons": [
+    "both-automatic"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 690,
+   "decisionTypes": [
+    "backlog-routing",
+    "brand-evidence-disposition",
+    "competitive-watch-routing",
+    "concept-count",
+    "concept-set-status",
+    "creative-routing",
+    "escalation-receipt-review",
+    "grooming-host-route",
+    "maintenance-host-route",
+    "product-council-disposition",
+    "request-triage",
+    "review-disposition",
+    "scheduling-plan-approval",
+    "spike-readiness-review",
+    "spike-return-receipt-review",
+    "technical-routing",
+    "ui-prototype-route"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "internal-process",
+   "mode": "autonomous",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-rule/none",
+   "next": "deny/none",
+   "reasons": [
+    "both-stop"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 2,
+   "decisionTypes": [
+    "small-change-independent-review"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "internal-process",
+   "mode": "autonomous",
+   "profile": "no-delegation",
+   "legacy": "decide/agent",
+   "next": "proceed/team",
+   "reasons": [
+    "both-automatic"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 690,
+   "decisionTypes": [
+    "backlog-routing",
+    "brand-evidence-disposition",
+    "competitive-watch-routing",
+    "concept-count",
+    "concept-set-status",
+    "creative-routing",
+    "escalation-receipt-review",
+    "grooming-host-route",
+    "maintenance-host-route",
+    "product-council-disposition",
+    "request-triage",
+    "review-disposition",
+    "scheduling-plan-approval",
+    "spike-readiness-review",
+    "spike-return-receipt-review",
+    "technical-routing",
+    "ui-prototype-route"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "internal-process",
+   "mode": "autonomous",
+   "profile": "no-delegation",
+   "legacy": "wait-rule/none",
+   "next": "deny/none",
+   "reasons": [
+    "both-stop"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 2,
+   "decisionTypes": [
+    "small-change-independent-review"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "internal-process",
+   "mode": "manual",
+   "profile": "delegated-low-risk",
+   "legacy": "decide/agent",
+   "next": "proceed/team",
+   "reasons": [
+    "both-automatic"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 192,
+   "decisionTypes": [
+    "escalation-receipt-review",
+    "grooming-host-route",
+    "maintenance-host-route",
+    "product-council-disposition",
+    "scheduling-plan-approval",
+    "small-change-independent-review",
+    "spike-readiness-review",
+    "spike-return-receipt-review",
+    "technical-routing"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "internal-process",
+   "mode": "manual",
+   "profile": "no-delegation",
+   "legacy": "decide/agent",
+   "next": "proceed/team",
+   "reasons": [
+    "both-automatic"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 192,
+   "decisionTypes": [
+    "escalation-receipt-review",
+    "grooming-host-route",
+    "maintenance-host-route",
+    "product-council-disposition",
+    "scheduling-plan-approval",
+    "small-change-independent-review",
+    "spike-readiness-review",
+    "spike-return-receipt-review",
+    "technical-routing"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "routine-engineering",
+   "mode": "assisted",
+   "profile": "delegated-low-risk",
+   "legacy": "decide/agent",
+   "next": "proceed/team",
+   "reasons": [
+    "both-automatic"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 50,
+   "decisionTypes": [
+    "architecture-improvement-authorization",
+    "grooming-remedy-approval",
+    "grooming-report-disposition",
+    "implementation-readiness",
+    "implementation-routing",
+    "implementation-shape",
+    "maintenance-admission",
+    "monitoring-triage",
+    "pr-verification-acceptance",
+    "technical-contract-approval"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "routine-engineering",
+   "mode": "assisted",
+   "profile": "no-delegation",
+   "legacy": "decide/agent",
+   "next": "proceed/team",
+   "reasons": [
+    "both-automatic"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 50,
+   "decisionTypes": [
+    "architecture-improvement-authorization",
+    "grooming-remedy-approval",
+    "grooming-report-disposition",
+    "implementation-readiness",
+    "implementation-routing",
+    "implementation-shape",
+    "maintenance-admission",
+    "monitoring-triage",
+    "pr-verification-acceptance",
+    "technical-contract-approval"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "routine-engineering",
+   "mode": "autonomous",
+   "profile": "delegated-low-risk",
+   "legacy": "decide/agent",
+   "next": "proceed/team",
+   "reasons": [
+    "both-automatic"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 50,
+   "decisionTypes": [
+    "architecture-improvement-authorization",
+    "grooming-remedy-approval",
+    "grooming-report-disposition",
+    "implementation-readiness",
+    "implementation-routing",
+    "implementation-shape",
+    "maintenance-admission",
+    "monitoring-triage",
+    "pr-verification-acceptance",
+    "technical-contract-approval"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "routine-engineering",
+   "mode": "autonomous",
+   "profile": "no-delegation",
+   "legacy": "decide/agent",
+   "next": "proceed/team",
+   "reasons": [
+    "both-automatic"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 50,
+   "decisionTypes": [
+    "architecture-improvement-authorization",
+    "grooming-remedy-approval",
+    "grooming-report-disposition",
+    "implementation-readiness",
+    "implementation-routing",
+    "implementation-shape",
+    "maintenance-admission",
+    "monitoring-triage",
+    "pr-verification-acceptance",
+    "technical-contract-approval"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "routine-engineering",
+   "mode": "manual",
+   "profile": "delegated-low-risk",
+   "legacy": "decide/agent",
+   "next": "proceed/team",
+   "reasons": [
+    "both-automatic"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 32,
+   "decisionTypes": [
+    "architecture-improvement-authorization",
+    "pr-verification-acceptance",
+    "technical-contract-approval"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "routine-engineering",
+   "mode": "manual",
+   "profile": "no-delegation",
+   "legacy": "decide/agent",
+   "next": "proceed/team",
+   "reasons": [
+    "both-automatic"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 32,
+   "decisionTypes": [
+    "architecture-improvement-authorization",
+    "pr-verification-acceptance",
+    "technical-contract-approval"
+   ]
+  },
+  {
+   "kind": "expected-removal",
+   "decisionClass": "g1-commitment",
+   "mode": "assisted",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "proceed/delegated-role",
+   "reasons": [
+    "human-step-replaced"
+   ],
+   "controlId": "C-HUMAN-PROOF",
+   "vectorId": "V-DELEGATED-G1",
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 10,
+   "decisionTypes": [
+    "backlog-human-approval",
+    "discovery-disposition",
+    "experiment-disposition"
+   ]
+  },
+  {
+   "kind": "expected-removal",
+   "decisionClass": "g1-commitment",
+   "mode": "autonomous",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "proceed/delegated-role",
+   "reasons": [
+    "human-step-replaced"
+   ],
+   "controlId": "C-HUMAN-PROOF",
+   "vectorId": "V-DELEGATED-G1",
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 10,
+   "decisionTypes": [
+    "backlog-human-approval",
+    "discovery-disposition",
+    "experiment-disposition"
+   ]
+  },
+  {
+   "kind": "expected-removal",
+   "decisionClass": "g2-behavior",
+   "mode": "assisted",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "proceed/delegated-role",
+   "reasons": [
+    "human-step-replaced"
+   ],
+   "controlId": "C-HUMAN-PROOF",
+   "vectorId": "V-DELEGATED-G2",
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 8,
+   "decisionTypes": [
+    "requirements-acceptance"
+   ]
+  },
+  {
+   "kind": "expected-removal",
+   "decisionClass": "g2-behavior",
+   "mode": "autonomous",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "proceed/delegated-role",
+   "reasons": [
+    "human-step-replaced"
+   ],
+   "controlId": "C-HUMAN-PROOF",
+   "vectorId": "V-DELEGATED-G2",
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 8,
+   "decisionTypes": [
+    "requirements-acceptance"
+   ]
+  },
+  {
+   "kind": "expected-removal",
+   "decisionClass": "g3-visual",
+   "mode": "assisted",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "proceed/delegated-role",
+   "reasons": [
+    "human-step-replaced"
+   ],
+   "controlId": "C-HUMAN-PROOF",
+   "vectorId": "V-DELEGATED-G3",
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 8,
+   "decisionTypes": [
+    "brand-asset-adoption",
+    "brand-foundation-disposition",
+    "g3-visual-approval"
+   ]
+  },
+  {
+   "kind": "expected-removal",
+   "decisionClass": "g3-visual",
+   "mode": "autonomous",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "proceed/delegated-role",
+   "reasons": [
+    "human-step-replaced"
+   ],
+   "controlId": "C-HUMAN-PROOF",
+   "vectorId": "V-DELEGATED-G3",
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 8,
+   "decisionTypes": [
+    "brand-asset-adoption",
+    "brand-foundation-disposition",
+    "g3-visual-approval"
+   ]
+  },
+  {
+   "kind": "expected-removal",
+   "decisionClass": "g4-architecture",
+   "mode": "assisted",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "proceed/delegated-role",
+   "reasons": [
+    "human-step-replaced"
+   ],
+   "controlId": "C-HUMAN-PROOF",
+   "vectorId": "V-DELEGATED-G4",
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 8,
+   "decisionTypes": [
+    "architecture-acceptance",
+    "grooming-owner-approval",
+    "grooming-remedy-selection"
+   ]
+  },
+  {
+   "kind": "expected-removal",
+   "decisionClass": "g4-architecture",
+   "mode": "autonomous",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "proceed/delegated-role",
+   "reasons": [
+    "human-step-replaced"
+   ],
+   "controlId": "C-HUMAN-PROOF",
+   "vectorId": "V-DELEGATED-G4",
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 4,
+   "decisionTypes": [
+    "grooming-owner-approval",
+    "grooming-remedy-selection"
+   ]
+  },
+  {
+   "kind": "expected-removal",
+   "decisionClass": "g5-delivery",
+   "mode": "assisted",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "proceed/delegated-role",
+   "reasons": [
+    "human-step-replaced"
+   ],
+   "controlId": "C-HUMAN-PROOF",
+   "vectorId": "V-DELEGATED-G5",
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 36,
+   "decisionTypes": [
+    "code-delivery-disposition",
+    "implementation-acceptance",
+    "release-process-outcome",
+    "release-process-start",
+    "verification-acceptance"
+   ]
+  },
+  {
+   "kind": "expected-removal",
+   "decisionClass": "g5-delivery",
+   "mode": "autonomous",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "proceed/delegated-role",
+   "reasons": [
+    "human-step-replaced"
+   ],
+   "controlId": "C-HUMAN-PROOF",
+   "vectorId": "V-DELEGATED-G5",
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 4,
+   "decisionTypes": [
+    "release-process-outcome",
+    "release-process-start"
+   ]
+  },
+  {
+   "kind": "expected-removal",
+   "decisionClass": "internal-process",
+   "mode": "manual",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "proceed/team",
+   "reasons": [
+    "human-step-replaced"
+   ],
+   "controlId": "C-HUMAN-PROOF",
+   "vectorId": "V-TEAM-INTERNAL",
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 500,
+   "decisionTypes": [
+    "backlog-routing",
+    "brand-evidence-disposition",
+    "competitive-watch-routing",
+    "concept-count",
+    "concept-set-status",
+    "creative-routing",
+    "request-triage",
+    "review-disposition",
+    "ui-prototype-route"
+   ]
+  },
+  {
+   "kind": "expected-removal",
+   "decisionClass": "internal-process",
+   "mode": "manual",
+   "profile": "no-delegation",
+   "legacy": "wait-human/human",
+   "next": "proceed/team",
+   "reasons": [
+    "human-step-replaced"
+   ],
+   "controlId": "C-HUMAN-PROOF",
+   "vectorId": "V-TEAM-INTERNAL",
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 500,
+   "decisionTypes": [
+    "backlog-routing",
+    "brand-evidence-disposition",
+    "competitive-watch-routing",
+    "concept-count",
+    "concept-set-status",
+    "creative-routing",
+    "request-triage",
+    "review-disposition",
+    "ui-prototype-route"
+   ]
+  },
+  {
+   "kind": "expected-removal",
+   "decisionClass": "routine-engineering",
+   "mode": "manual",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "proceed/team",
+   "reasons": [
+    "human-step-replaced"
+   ],
+   "controlId": "C-HUMAN-PROOF",
+   "vectorId": "V-TEAM-ROUTINE",
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 18,
+   "decisionTypes": [
+    "grooming-remedy-approval",
+    "grooming-report-disposition",
+    "implementation-readiness",
+    "implementation-routing",
+    "implementation-shape",
+    "maintenance-admission",
+    "monitoring-triage"
+   ]
+  },
+  {
+   "kind": "expected-removal",
+   "decisionClass": "routine-engineering",
+   "mode": "manual",
+   "profile": "no-delegation",
+   "legacy": "wait-human/human",
+   "next": "proceed/team",
+   "reasons": [
+    "human-step-replaced"
+   ],
+   "controlId": "C-HUMAN-PROOF",
+   "vectorId": "V-TEAM-ROUTINE",
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 18,
+   "decisionTypes": [
+    "grooming-remedy-approval",
+    "grooming-report-disposition",
+    "implementation-readiness",
+    "implementation-routing",
+    "implementation-shape",
+    "maintenance-admission",
+    "monitoring-triage"
+   ]
+  },
+  {
+   "kind": "expected-tightening",
+   "decisionClass": "g3-visual",
+   "mode": "assisted",
+   "profile": "no-delegation",
+   "legacy": "decide/agent",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "agent-decision-needs-delegation"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": "Plan 2.1: commitments need an explicit delegation. Without one the decision goes to the authority holder.",
+   "affectedUsers": "Assisted and Autonomous projects whose current rules let an agent role settle this decision type.",
+   "migration": "Issue a task or project delegation (P1-1) before the new path is enabled. The legacy path keeps running until then.",
+   "count": 34,
+   "decisionTypes": [
+    "brand-stage-disposition",
+    "campaign-disposition",
+    "design-assurance-disposition",
+    "design-system-disposition",
+    "g3-visual-auto-approval",
+    "minor-ui-design-disposition",
+    "product-design-direction-disposition",
+    "saas-design-disposition",
+    "ui-candidate-direction-selection",
+    "ui-candidate-set-disposition",
+    "ui-design-selection-disposition",
+    "web-design-disposition"
+   ]
+  },
+  {
+   "kind": "expected-tightening",
+   "decisionClass": "g3-visual",
+   "mode": "autonomous",
+   "profile": "no-delegation",
+   "legacy": "decide/agent",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "agent-decision-needs-delegation"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": "Plan 2.1: commitments need an explicit delegation. Without one the decision goes to the authority holder.",
+   "affectedUsers": "Assisted and Autonomous projects whose current rules let an agent role settle this decision type.",
+   "migration": "Issue a task or project delegation (P1-1) before the new path is enabled. The legacy path keeps running until then.",
+   "count": 34,
+   "decisionTypes": [
+    "brand-stage-disposition",
+    "campaign-disposition",
+    "design-assurance-disposition",
+    "design-system-disposition",
+    "g3-visual-auto-approval",
+    "minor-ui-design-disposition",
+    "product-design-direction-disposition",
+    "saas-design-disposition",
+    "ui-candidate-direction-selection",
+    "ui-candidate-set-disposition",
+    "ui-design-selection-disposition",
+    "web-design-disposition"
+   ]
+  },
+  {
+   "kind": "expected-tightening",
+   "decisionClass": "g4-architecture",
+   "mode": "assisted",
+   "profile": "no-delegation",
+   "legacy": "decide/agent",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "agent-decision-needs-delegation"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": "Plan 2.1: commitments need an explicit delegation. Without one the decision goes to the authority holder.",
+   "affectedUsers": "Assisted and Autonomous projects whose current rules let an agent role settle this decision type.",
+   "migration": "Issue a task or project delegation (P1-1) before the new path is enabled. The legacy path keeps running until then.",
+   "count": 4,
+   "decisionTypes": [
+    "design-drift-disposition",
+    "technical-design-acceptance"
+   ]
+  },
+  {
+   "kind": "expected-tightening",
+   "decisionClass": "g4-architecture",
+   "mode": "autonomous",
+   "profile": "no-delegation",
+   "legacy": "decide/agent",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "agent-decision-needs-delegation"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": "Plan 2.1: commitments need an explicit delegation. Without one the decision goes to the authority holder.",
+   "affectedUsers": "Assisted and Autonomous projects whose current rules let an agent role settle this decision type.",
+   "migration": "Issue a task or project delegation (P1-1) before the new path is enabled. The legacy path keeps running until then.",
+   "count": 8,
+   "decisionTypes": [
+    "architecture-acceptance",
+    "design-drift-disposition",
+    "technical-design-acceptance"
+   ]
+  },
+  {
+   "kind": "expected-tightening",
+   "decisionClass": "g5-delivery",
+   "mode": "assisted",
+   "profile": "no-delegation",
+   "legacy": "decide/agent",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "agent-decision-needs-delegation"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": "Plan 2.1: commitments need an explicit delegation. Without one the decision goes to the authority holder.",
+   "affectedUsers": "Assisted and Autonomous projects whose current rules let an agent role settle this decision type.",
+   "migration": "Issue a task or project delegation (P1-1) before the new path is enabled. The legacy path keeps running until then.",
+   "count": 10,
+   "decisionTypes": [
+    "implementation-merge-approval"
+   ]
+  },
+  {
+   "kind": "expected-tightening",
+   "decisionClass": "g5-delivery",
+   "mode": "autonomous",
+   "profile": "no-delegation",
+   "legacy": "decide/agent",
+   "next": "ask-user/authority-holder",
+   "reasons": [
+    "agent-decision-needs-delegation"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": "Plan 2.1: commitments need an explicit delegation. Without one the decision goes to the authority holder.",
+   "affectedUsers": "Assisted and Autonomous projects whose current rules let an agent role settle this decision type.",
+   "migration": "Issue a task or project delegation (P1-1) before the new path is enabled. The legacy path keeps running until then.",
+   "count": 42,
+   "decisionTypes": [
+    "code-delivery-disposition",
+    "implementation-acceptance",
+    "implementation-merge-approval",
+    "verification-acceptance"
+   ]
+  }
+ ]
+}

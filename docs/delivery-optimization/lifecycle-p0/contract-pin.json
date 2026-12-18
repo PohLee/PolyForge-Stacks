@@ -1,0 +1,6 @@
+{
+ "schema": "polyforge.decision-contract-pin/1",
+ "contractVersion": 1,
+ "vectorFile": "shared/adlc/decision/vectors/decision-vectors.v1.json",
+ "vectorDigest": "sha256:1d69728e54953e038f1058f982f0551d53fc5b2d49480fe974a5df74ff76f4c2"
+}

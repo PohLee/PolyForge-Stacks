@@ -1,0 +1,192 @@
+{
+ "schema": "polyforge.entry-mode-samples/1",
+ "description": "Allowed and refused mode resolutions on both hosts. Expected values were observed from the code at the baseline commits and are frozen here. Divergences are listed in the note.",
+ "samples": [
+  {
+   "id": "empty-project",
+   "project": {},
+   "requestedMode": null,
+   "expect": {
+    "portable": "manual",
+    "graphCeilingCheck": null,
+    "graphResolve": "manual",
+    "graphDowngradeRecords": 0
+   },
+   "note": "Default is manual on both hosts."
+  },
+  {
+   "id": "assisted-ceiling",
+   "project": {
+    "automationMode": "assisted"
+   },
+   "requestedMode": null,
+   "expect": {
+    "portable": "assisted",
+    "graphCeilingCheck": null,
+    "graphResolve": "assisted",
+    "graphDowngradeRecords": 0
+   },
+   "note": ""
+  },
+  {
+   "id": "assisted-ceiling-lower-request",
+   "project": {
+    "automationMode": "assisted"
+   },
+   "requestedMode": "manual",
+   "expect": {
+    "portable": "manual",
+    "graphCeilingCheck": null,
+    "graphResolve": "assisted",
+    "graphDowngradeRecords": 0
+   },
+   "note": "Graph resolve ignores the requested mode and returns the project ceiling. Graph applies the requested mode later through the ceiling check."
+  },
+  {
+   "id": "manual-ceiling-higher-request",
+   "project": {
+    "automationMode": "manual"
+   },
+   "requestedMode": "assisted",
+   "expect": {
+    "portable": "THROWS",
+    "graphCeilingCheck": "THROWS",
+    "graphResolve": "manual",
+    "graphDowngradeRecords": 0
+   },
+   "note": "Both hosts refuse a mode above the ceiling. Graph resolve returns the ceiling and the ceiling check throws."
+  },
+  {
+   "id": "full-auto-without-opt-in",
+   "project": {
+    "automationMode": "full-auto"
+   },
+   "requestedMode": null,
+   "expect": {
+    "portable": "manual",
+    "graphCeilingCheck": null,
+    "graphResolve": "manual",
+    "graphDowngradeRecords": 1
+   },
+   "note": "Both downgrade to manual. Graph records the downgrade."
+  },
+  {
+   "id": "full-auto-with-opt-in",
+   "project": {
+    "automationMode": "full-auto",
+    "allowFullAuto": true
+   },
+   "requestedMode": null,
+   "expect": {
+    "portable": "autonomous",
+    "graphCeilingCheck": null,
+    "graphResolve": "full-auto",
+    "graphDowngradeRecords": 0
+   },
+   "note": "Portable normalizes the alias to autonomous. Graph returns the raw alias."
+  },
+  {
+   "id": "full-auto-explicit-autonomous",
+   "project": {
+    "automationMode": "full-auto",
+    "allowFullAuto": true
+   },
+   "requestedMode": "autonomous",
+   "expect": {
+    "portable": "autonomous",
+    "graphCeilingCheck": "ok",
+    "graphResolve": "full-auto",
+    "graphDowngradeRecords": 0
+   },
+   "note": ""
+  },
+  {
+   "id": "full-auto-explicit-autonomous-no-opt-in",
+   "project": {
+    "automationMode": "full-auto",
+    "allowFullAuto": false
+   },
+   "requestedMode": "autonomous",
+   "expect": {
+    "portable": "THROWS",
+    "graphCeilingCheck": "THROWS",
+    "graphResolve": "manual",
+    "graphDowngradeRecords": 1
+   },
+   "note": ""
+  },
+  {
+   "id": "autonomous-without-opt-in",
+   "project": {
+    "automationMode": "autonomous"
+   },
+   "requestedMode": null,
+   "expect": {
+    "portable": "manual",
+    "graphCeilingCheck": null,
+    "graphResolve": "manual",
+    "graphDowngradeRecords": 0
+   },
+   "note": "Equivalent result. Graph records no downgrade for the autonomous spelling."
+  },
+  {
+   "id": "autonomous-with-opt-in",
+   "project": {
+    "automationMode": "autonomous",
+    "allowFullAuto": true
+   },
+   "requestedMode": null,
+   "expect": {
+    "portable": "autonomous",
+    "graphCeilingCheck": null,
+    "graphResolve": "manual",
+    "graphDowngradeRecords": 0
+   },
+   "note": "DIVERGENCE: Graph resolve does not recognize the autonomous spelling and falls back to manual. Portable resolves autonomous."
+  },
+  {
+   "id": "autonomous-with-opt-in-explicit-autonomous",
+   "project": {
+    "automationMode": "autonomous",
+    "allowFullAuto": true
+   },
+   "requestedMode": "autonomous",
+   "expect": {
+    "portable": "autonomous",
+    "graphCeilingCheck": "ok",
+    "graphResolve": "manual",
+    "graphDowngradeRecords": 0
+   },
+   "note": "DIVERGENCE: Graph resolve still returns manual here, while the ceiling check allows autonomous."
+  },
+  {
+   "id": "unknown-mode-value",
+   "project": {
+    "automationMode": "bogus"
+   },
+   "requestedMode": null,
+   "expect": {
+    "portable": "THROWS",
+    "graphCeilingCheck": null,
+    "graphResolve": "manual",
+    "graphDowngradeRecords": 0
+   },
+   "note": "DIVERGENCE: Portable rejects an unknown value. Graph silently uses manual."
+  },
+  {
+   "id": "assisted-ceiling-autonomous-request",
+   "project": {
+    "automationMode": "assisted",
+    "allowFullAuto": true
+   },
+   "requestedMode": "autonomous",
+   "expect": {
+    "portable": "THROWS",
+    "graphCeilingCheck": "THROWS",
+    "graphResolve": "assisted",
+    "graphDowngradeRecords": 0
+   },
+   "note": "The opt-in flag cannot raise the ceiling."
+  }
+ ]
+}

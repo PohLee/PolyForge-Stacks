@@ -1,0 +1,216 @@
+{
+ "schema": "polyforge.replay-case/1",
+ "caseId": "SERVEXA-G2-R4-V13",
+ "title": "Multilingual Epic E11, G2 requirements review, run r4, version 13",
+ "status": "summary-only",
+ "statusMeaning": "Only aggregate counts from a summary exist in this repository. Raw run logs are not available here, so no event-level replay is possible yet.",
+ "notAcceptanceFor": "shared/adlc/efficiency/fixtures/E11.json measures cost only. It must never be used to accept rework behavior, and this case must never be used as a cost fixture.",
+ "provenance": {
+  "origin": "ServexaOS multilingual Epic E11 (project ServexaOS-monorepo), Portable assisted mode",
+  "sourceThread": "t3-thread://v2/4a9c0628-84fc-4580-8219-ce8800f54c1a/ea949e1f-447f-49f7-9ecd-ce1ced044d94",
+  "originalSummaryLocation": {
+   "host": "agent-dev machine",
+   "path": "/home/agent-dev/Projects/ServexaOS-monorepo/.polyforge/local/e11-g2/r4/v13-review.zh.md",
+   "use": "provenance only; not a repository index"
+  },
+  "primaryIndex": "test/fixtures/servexa-g2-r4-v13/manifest.json",
+  "sanitized": true,
+  "evidenceClasses": {
+   "raw": "original log or artifact, content-hashed",
+   "summary": "aggregate from a person or tool summary",
+   "synthetic": "written for a test, never counted as a real case"
+  }
+ },
+ "aggregates": [
+  {
+   "id": "runs",
+   "value": 4,
+   "evidenceClass": "summary"
+  },
+  {
+   "id": "requirements-versions",
+   "value": 13,
+   "evidenceClass": "summary"
+  },
+  {
+   "id": "committee-reviews",
+   "value": 8,
+   "evidenceClass": "summary"
+  },
+  {
+   "id": "challenge-rounds",
+   "value": 4,
+   "evidenceClass": "summary"
+  },
+  {
+   "id": "formal-confirmations-completed",
+   "value": 7,
+   "evidenceClass": "summary"
+  },
+  {
+   "id": "formal-confirmations-pending",
+   "value": 1,
+   "evidenceClass": "summary",
+   "note": "The eighth confirmation was still pending. Migration must not answer it."
+  }
+ ],
+ "recordedSeparately": [
+  "versions",
+  "reviews",
+  "human-decisions",
+  "interruptions"
+ ],
+ "rawEvents": {
+  "available": false,
+  "count": 0,
+  "missing": [
+   "per-event timeline",
+   "per-review findings",
+   "confirmation prompts and answers",
+   "model and session identity per seat",
+   "user active and waiting time"
+  ]
+ },
+ "reopenAnalysis": {
+  "status": "unknown",
+  "note": "Trigger node, code path, new evidence and avoidability are unknown for every transition until raw logs are imported. Unknown is never counted as avoidable or unavoidable.",
+  "transitions": [
+   {
+    "from": "V1",
+    "to": "V2",
+    "triggerNode": "unknown",
+    "codePath": "unknown",
+    "newEvidenceAdded": "unknown",
+    "avoidable": "unknown"
+   },
+   {
+    "from": "V2",
+    "to": "V3",
+    "triggerNode": "unknown",
+    "codePath": "unknown",
+    "newEvidenceAdded": "unknown",
+    "avoidable": "unknown"
+   },
+   {
+    "from": "V3",
+    "to": "V4",
+    "triggerNode": "unknown",
+    "codePath": "unknown",
+    "newEvidenceAdded": "unknown",
+    "avoidable": "unknown"
+   },
+   {
+    "from": "V4",
+    "to": "V5",
+    "triggerNode": "unknown",
+    "codePath": "unknown",
+    "newEvidenceAdded": "unknown",
+    "avoidable": "unknown"
+   },
+   {
+    "from": "V5",
+    "to": "V6",
+    "triggerNode": "unknown",
+    "codePath": "unknown",
+    "newEvidenceAdded": "unknown",
+    "avoidable": "unknown"
+   },
+   {
+    "from": "V6",
+    "to": "V7",
+    "triggerNode": "unknown",
+    "codePath": "unknown",
+    "newEvidenceAdded": "unknown",
+    "avoidable": "unknown"
+   },
+   {
+    "from": "V7",
+    "to": "V8",
+    "triggerNode": "unknown",
+    "codePath": "unknown",
+    "newEvidenceAdded": "unknown",
+    "avoidable": "unknown"
+   },
+   {
+    "from": "V8",
+    "to": "V9",
+    "triggerNode": "unknown",
+    "codePath": "unknown",
+    "newEvidenceAdded": "unknown",
+    "avoidable": "unknown"
+   },
+   {
+    "from": "V9",
+    "to": "V10",
+    "triggerNode": "unknown",
+    "codePath": "unknown",
+    "newEvidenceAdded": "unknown",
+    "avoidable": "unknown"
+   },
+   {
+    "from": "V10",
+    "to": "V11",
+    "triggerNode": "unknown",
+    "codePath": "unknown",
+    "newEvidenceAdded": "unknown",
+    "avoidable": "unknown"
+   },
+   {
+    "from": "V11",
+    "to": "V12",
+    "triggerNode": "unknown",
+    "codePath": "unknown",
+    "newEvidenceAdded": "unknown",
+    "avoidable": "unknown"
+   },
+   {
+    "from": "V12",
+    "to": "V13",
+    "triggerNode": "unknown",
+    "codePath": "unknown",
+    "newEvidenceAdded": "unknown",
+    "avoidable": "unknown"
+   }
+  ]
+ },
+ "fixedComparison": {
+  "id": "V13-from-three-seat-pass",
+  "status": "expected-not-yet-run",
+  "scope": "Starts at the V13 three-seat pass. It cannot prove any saving across the earlier twelve versions.",
+  "assumptions": [
+   "only four non-blocking suggestions remain",
+   "risk checks are complete",
+   "product questions are answered",
+   "only a single-person baseline decision is pending"
+  ],
+  "riskLabels": [
+   {
+    "topic": "language preference save behavior",
+    "risk": "medium",
+    "reason": "Bounded, verifiable user-visible behavior change."
+   },
+   {
+    "topic": "invoice subtotal and total semantics",
+    "risk": "high",
+    "reason": "Financial semantics. Unknown history never counts as low."
+   }
+  ],
+  "expected": {
+   "baselineStaysV13": true,
+   "newVersions": 0,
+   "fullReReviews": 0,
+   "manualInterruptions": 1,
+   "assistedInterruptionsWithSufficientDelegation": 0
+  },
+  "checks": [
+   "save response lost",
+   "regional preference",
+   "Chinese labels",
+   "invoice subtotal"
+  ]
+ },
+ "syntheticCoverage": {
+  "status": "none-written",
+  "note": "Scenarios with insufficient raw history get separate synthetic tests. They are labeled synthetic and never reported as the original case passing."
+ }
+}
