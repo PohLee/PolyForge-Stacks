@@ -198,6 +198,9 @@ export function decide(input) {
   // Step 5b: commitments and deliveries need an authority that covers this exact action.
   const known = commitmentClasses.includes(decisionClass) || decisionClass === 'g5-delivery';
   if (!known) return say('ask-user', ['unclassified-decision-type'], { decider: 'authority-holder', suspends: 'action' });
+  // Open blocking findings go back to the team before anyone, human or delegated, is asked to commit.
+  if (list(facts.blockingFindings).length) return say('internal-fix', ['blocking-findings'], { decider: 'team',
+    nextStep: 'Route the findings to the responsible role and re-verify only what changed.', resumeWhen: 'findings-closed' });
   // High risk always needs specialist verification first, so a person is never asked to vouch for an unverified claim.
   if (risk === 'high' && facts.specialistEvidence !== true) {
     return say('wait-evidence', ['high-risk-needs-specialist-evidence'], { suspends: 'action',
@@ -312,14 +315,16 @@ export function tallyVotes(policy, votes) {
   // A vote without a finite sequence number has no place in the order, so it never counts.
   const ordered = [];
   for (const vote of list(votes)) {
-    if (plain(vote) && Number.isFinite(vote.seq)) ordered.push(vote); else ignored.push({ voter: plain(vote) ? vote.voter : null, reason: 'invalid-seq' });
+    if (!plain(vote) || !Number.isFinite(vote.seq)) ignored.push({ voter: plain(vote) ? vote.voter : null, reason: 'invalid-seq' });
+    else if (vote.batch !== undefined && vote.batch !== null && !['string', 'number'].includes(typeof vote.batch)) ignored.push({ voter: vote.voter, reason: 'invalid-batch' });
+    else ordered.push(vote);
   }
   // A batch is atomic: every vote with the same batch key forms one unit, placed at its earliest sequence number.
   // Ties break on batch key, then voter, so the result never depends on the order of the input array.
   const grouped = new Map();
   for (const vote of ordered) {
     // Explicit and generated keys live in separate namespaces, and every key is a string.
-    const key = vote.batch === undefined || vote.batch === null ? `s:${vote.seq}` : `b:${String(vote.batch)}`;
+    const key = vote.batch === undefined || vote.batch === null ? `s:${vote.seq}` : `b:${typeof vote.batch}:${String(vote.batch)}`;
     const group = grouped.get(key) ?? { key, first: vote.seq, votes: [] };
     group.first = Math.min(group.first, vote.seq);
     group.votes.push(vote);

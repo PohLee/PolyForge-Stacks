@@ -11,7 +11,7 @@ Canonical source: `shared/adlc/decision/`. Graph imports the same module through
 | `legacy.mjs` | Frozen copies of today's Portable and Graph routing |
 | `controls.mjs` | Section 2.4 control map (proposals, all pending) |
 | `shadow.mjs`, `replay.mjs` | Difference classification and replay (P0-3) |
-| `vectors/decision-vectors.v1.json` | Shared test vectors: 56 decision, 16 tally, 4 negotiation |
+| `vectors/decision-vectors.v1.json` | Shared test vectors: 58 decision, 17 tally, 4 negotiation |
 
 `decide` is pure. It reads no clock, does no I/O and never mutates its input. The caller supplies `now`.
 
@@ -31,9 +31,9 @@ Canonical source: `shared/adlc/decision/`. Graph imports the same module through
 1. Context and explicit limits: invalid context, denied, held, mode lock, organization prohibition, terminal state.
 2. Evidence: incomplete evidence waits for evidence.
 3. Risk: unknown risk waits for evidence and widens verification.
-4. Unconditional human boundary: non-delegable actions and the `governance` class go to the person holding that authority (`owner-personal`). Unclassified decision types never get automatic authority.
+4. Unconditional human boundary (after the delivery mismatch check, which denies a delivery action under a non-delivery decision type, governance types included): non-delegable actions and the `governance` class go to the person holding that authority (`owner-personal`). Unclassified decision types never get automatic authority.
 5. Team work: `internal-process` and `routine-engineering` proceed as `team`. Blocking findings give `internal-fix`. High risk needs specialist evidence first.
-6. Commitments and deliveries (`g1` to `g5`): high risk needs specialist evidence first. Manual always asks the authority holder. Assisted and Autonomous need one delegation that covers this exact decision. Without one the answer is `ask-user`. At execution time a delegation that stopped being valid gives `deny`.
+6. Commitments and deliveries (`g1` to `g5`): open blocking findings give `internal-fix` first, for delegated work as well. High risk needs specialist evidence next. A delivery action under a non-delivery decision type is `deny` before any of this (step 4). Manual always asks the authority holder. Assisted and Autonomous need one delegation that covers this exact decision. Without one the answer is `ask-user`. At execution time a delegation that stopped being valid gives `deny`.
 
 ## Modes (as implemented)
 
@@ -98,6 +98,6 @@ The author of this change is not the independent QA. Nobody has judged "equal or
 
 | Criterion | Evidence |
 |---|---|
-| Positive and negative vectors for three modes, overreach and revocation as shared vectors | 56 + 16 + 4 vectors; both hosts run them (`test/lifecycle-decision-contract.test.mjs`, `tests/plugin/decision-shadow.test.mjs`) |
+| Positive and negative vectors for three modes, overreach and revocation as shared vectors | 58 + 17 + 4 vectors; both hosts run them (`test/lifecycle-decision-contract.test.mjs`, `tests/plugin/decision-shadow.test.mjs`) |
 | Old behavior frozen | `legacy.mjs` verified against real engines |
 | Control map and pending changes listed separately | `controls.mjs`, table above |

@@ -429,3 +429,50 @@ test('vote tally keeps a same-voter reject, separates batch key types and never 
   const collide = [{ voter: 'a', vote: 'approve', seq: 1 }, { voter: 'b', vote: 'reject', seq: 2, batch: 'seq:1' }];
   assert.equal(tallyVotes(policy, collide).state, 'approved', 'an explicit batch named like a generated key must not merge with it');
 });
+
+// ---- Council round 3 ----
+
+test('open blocking findings stop every outcome, and decide agrees with its own invariants', () => {
+  for (const patch of [
+    { facts: { blockingFindings: ['F-1'] }, delegations: [{ $from: 'task' }] },
+    { phase: 'execute', accepted: { delegationId: 'd1' }, facts: { blockingFindings: ['F-1'] }, delegations: [{ $from: 'task' }] },
+    { decision: { type: 'implementation-merge-approval' }, action: { kind: 'merge', target: 'pr-1', environment: 'main' }, facts: { blockingFindings: ['F-1'] }, delegations: [{ $from: 'merge' }] }
+  ]) {
+    const input = expandVector({ patch }), out = decide(input);
+    assert.equal(out.outcome, 'internal-fix');
+    assert.deepEqual(checkInvariants(input, out), []);
+    assert.equal(classifyDifference({ route: 'decide', human: false, decider: 'agent' }, out, input).kind, 'expected-tightening');
+  }
+});
+
+test('classification must match the input on every outcome, not only on proceed', () => {
+  const agent = { route: 'decide', human: false, decider: 'agent' };
+  const input = expandVector({ patch: {} });
+  const real = decide(input);
+  assert.equal(real.outcome, 'ask-user');
+  const falsified = { ...real, classification: { decisionClass: 'internal-process', stage: real.classification.stage, risk: 'high' } };
+  assert.equal(classifyDifference(agent, falsified, input).kind, 'defect');
+  const liar = fn => runShadow(allSubjects(), { decideFn: fn }).summary.counts.defect;
+  assert.ok(liar(i => { const out = decide(i); return out.outcome === 'ask-user' ? { ...out, classification: { ...out.classification, decisionClass: 'internal-process' } } : out; }) > 0);
+  // A proceed must carry the decider and reason that match, even when the legacy route is already automatic.
+  const team = decide(expandVector({ patch: { decision: { type: 'review-disposition' } } }));
+  assert.equal(classifyDifference(agent, { ...team, decider: 'none', reasons: ['whatever'] }, expandVector({ patch: { decision: { type: 'review-disposition' } } })).kind, 'defect');
+});
+
+test('blank accepted ids mean the same thing to decide and to the classifier', () => {
+  for (const id of [' ', '', 5, null]) {
+    const input = expandVector({ patch: { phase: 'execute', accepted: { delegationId: id }, delegations: [{ $from: 'task' }] } });
+    const out = decide(input);
+    assert.deepEqual(out.reasons, ['execution-needs-accepted-decision'], String(id));
+    assert.equal(classifyDifference({ route: 'decide', human: false, decider: 'agent' }, out, input).kind, 'expected-tightening', String(id));
+  }
+});
+
+test('batch keys keep their type, and a key that is neither string nor number is ignored', () => {
+  const policy = { kind: 'any', eligible: ['a', 'b'] };
+  const votes = [{ voter: 'a', vote: 'approve', seq: 1, batch: 1 }, { voter: 'b', vote: 'reject', seq: 2, batch: '1' }];
+  for (const order of [votes, [...votes].reverse()]) assert.equal(tallyVotes(policy, order).state, 'approved');
+  const odd = tallyVotes(policy, [{ voter: 'a', vote: 'approve', seq: 1, batch: { x: 1 } }]);
+  assert.equal(odd.state, 'pending');
+  assert.ok(odd.ignored.some(entry => entry.reason === 'invalid-batch'));
+});

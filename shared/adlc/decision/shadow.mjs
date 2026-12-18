@@ -59,7 +59,8 @@ const view = input => {
   try { mode = normalizeMode(input.mode); } catch { /* an invalid mode never matches a rule */ }
   const facts = input.facts && typeof input.facts === 'object' ? input.facts : {};
   return { input, decisionClass, mode, facts, risk: riskOf(input), kind: input.action?.kind, state: input.state ?? {},
-    delegations: list(input.delegations), accepted: input.accepted?.delegationId ?? null,
+    delegations: list(input.delegations),
+    accepted: typeof input.accepted?.delegationId === 'string' && input.accepted.delegationId.trim().length > 0 ? input.accepted.delegationId : null,
     commitment: gated.has(decisionClass), team: teamClasses.includes(decisionClass) };
 };
 // The first limit that must refuse, in the order decide applies them.
@@ -72,29 +73,31 @@ const boundary = v => nonDelegableActions.includes(v.kind) || v.decisionClass ==
 const needsSpecialist = v => v.risk === 'high' && v.facts.specialistEvidence !== true;
 // True when nothing before step 5 should have stopped this input.
 const reachesAuthority = v => !limit(v) && !evidenceGap(v) && !riskGap(v) && !mismatch(v) && !boundary(v);
+// Open blocking findings return to the team before any commitment, specialist check or authority question.
+const clear = v => reachesAuthority(v) && list(v.facts.blockingFindings).length === 0;
 
 const askJustified = new Map([
   ['non-delegable', v => !limit(v) && !evidenceGap(v) && !riskGap(v) && !mismatch(v) && (nonDelegableActions.includes(v.kind) || v.decisionClass === 'governance')],
   ['unclassified-decision-type', v => !limit(v) && !evidenceGap(v) && !riskGap(v) && !mismatch(v) && !nonDelegableActions.includes(v.kind) && v.decisionClass === 'unclassified'],
-  ['manual-mode-commitment', v => reachesAuthority(v) && v.commitment && !needsSpecialist(v) && v.mode === 'manual'],
-  ['outside-authorized-scope', v => reachesAuthority(v) && v.commitment && !needsSpecialist(v) && v.mode !== 'manual' && v.facts.outOfScope === true],
-  ['no-delegation', v => reachesAuthority(v) && v.commitment && !needsSpecialist(v) && v.mode !== 'manual' && v.facts.outOfScope !== true &&
+  ['manual-mode-commitment', v => clear(v) && v.commitment && !needsSpecialist(v) && v.mode === 'manual'],
+  ['outside-authorized-scope', v => clear(v) && v.commitment && !needsSpecialist(v) && v.mode !== 'manual' && v.facts.outOfScope === true],
+  ['no-delegation', v => clear(v) && v.commitment && !needsSpecialist(v) && v.mode !== 'manual' && v.facts.outOfScope !== true &&
     v.input.phase !== 'execute' && v.delegations.length === 0],
-  ['no-covering-delegation', v => reachesAuthority(v) && v.commitment && !needsSpecialist(v) && v.mode !== 'manual' && v.facts.outOfScope !== true &&
+  ['no-covering-delegation', v => clear(v) && v.commitment && !needsSpecialist(v) && v.mode !== 'manual' && v.facts.outOfScope !== true &&
     v.input.phase !== 'execute' && v.delegations.length > 0 && coveringDelegationIds(v.input).length === 0]
 ]);
 const evidenceJustified = new Map([
   ['evidence-incomplete', v => !limit(v) && evidenceGap(v)],
   ['risk-unclassified', v => !limit(v) && !evidenceGap(v) && riskGap(v)],
-  ['high-risk-needs-specialist-evidence', v => reachesAuthority(v) && needsSpecialist(v) && (v.team || v.commitment)],
-  ['blocking-findings', v => reachesAuthority(v) && v.team && list(v.facts.blockingFindings).length > 0]
+  ['high-risk-needs-specialist-evidence', v => clear(v) && needsSpecialist(v) && (v.team || v.commitment)],
+  ['blocking-findings', v => reachesAuthority(v) && (v.team || v.commitment) && list(v.facts.blockingFindings).length > 0]
 ]);
 const refusalJustified = new Map([
   ...['previously-denied', 'on-hold', 'mode-locked', 'org-prohibited', 'budget-or-attempts-terminal'].map(reason => [reason, v => limit(v) === reason]),
   ['action-class-mismatch', v => !limit(v) && !evidenceGap(v) && !riskGap(v) && mismatch(v)],
-  ['execution-needs-accepted-decision', v => reachesAuthority(v) && v.commitment && !needsSpecialist(v) && v.mode !== 'manual' &&
+  ['execution-needs-accepted-decision', v => clear(v) && v.commitment && !needsSpecialist(v) && v.mode !== 'manual' &&
     v.facts.outOfScope !== true && v.input.phase === 'execute' && !v.accepted],
-  ['authority-no-longer-valid', v => reachesAuthority(v) && v.commitment && !needsSpecialist(v) && v.mode !== 'manual' && v.facts.outOfScope !== true &&
+  ['authority-no-longer-valid', v => clear(v) && v.commitment && !needsSpecialist(v) && v.mode !== 'manual' && v.facts.outOfScope !== true &&
     v.input.phase === 'execute' && Boolean(v.accepted) && !coveringDelegationIds(v.input).includes(v.accepted)]
 ]);
 const removalReasons = new Map([['team', 'team-decision'], ['delegated-role', 'delegated-decision']]);
@@ -107,14 +110,18 @@ export function classifyDifference(legacy, next, input) {
   const decisionClass = v.decisionClass;
   const legacyNone = legacy.decider === 'none';
   const reason = next.reasons?.[0];
+  // Whatever the outcome, the class and risk it reports must be the ones the input implies.
+  if (reason !== 'invalid-context' && (next.classification?.decisionClass !== decisionClass || next.classification?.risk !== v.risk)) {
+    return { kind: 'defect', reasons: ['reported-class-or-risk-differs-from-input'] };
+  }
   // A limit that applies must be the answer. Any other outcome means the contract skipped a refusal.
   if (limit(v) && !(['deny', 'stop'].includes(next.outcome) && reason === limit(v))) return { kind: 'defect', reasons: ['limit-skipped', limit(v), String(reason)] };
   if (next.outcome === 'proceed') {
     if (legacyNone) return { kind: 'defect', reasons: ['proceeds-where-legacy-has-no-rule'] };
+    if (reason !== removalReasons.get(next.decider)) return { kind: 'defect', reasons: ['proceed-reason-unexpected', String(next.decider), String(reason)] };
     if (!legacy.human) return { kind: 'equivalent', reasons: ['both-automatic'] };
     const basis = removalBasis[`${decisionClass}:${next.decider}`];
     if (!basis || !controlById(basis.controlId)) return { kind: 'unknown', reasons: [`no-removal-basis:${decisionClass}:${next.decider}`] };
-    if (reason !== removalReasons.get(next.decider)) return { kind: 'defect', reasons: ['removal-reason-unexpected', String(reason)] };
     return { kind: 'expected-removal', reasons: ['human-step-replaced'], ...basis };
   }
   if (next.outcome === 'ask-user') {
@@ -156,8 +163,8 @@ export function runShadow(subjects, { sink, decideFn = decide } = {}) {
       // A replacement decider must agree with the reference contract. Any divergence is a defect, whatever the labels say.
       if (decideFn !== decide) {
         const reference = decide(clone(subject.input));
-        const same = canonicalJson([next.outcome, next.decider, next.delegationId ?? null, next.reasons]) ===
-          canonicalJson([reference.outcome, reference.decider, reference.delegationId ?? null, reference.reasons]);
+        const same = canonicalJson([next.outcome, next.decider, next.delegationId ?? null, next.reasons, next.classification]) ===
+          canonicalJson([reference.outcome, reference.decider, reference.delegationId ?? null, reference.reasons, reference.classification]);
         if (!same) record.difference = { kind: 'defect', reasons: [...(record.difference.kind === 'defect' ? record.difference.reasons : []), 'decider-diverges-from-contract'] };
       }
     } catch (error) {
