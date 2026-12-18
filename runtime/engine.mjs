@@ -26,6 +26,7 @@ import { councilAuthors, councilPull, councilStarted, councilStartSubject, curre
 import { triageSummary, defectCaseReview } from '../shared/adlc/review-summaries.mjs';
 import { isRunId } from './run-id.mjs';
 import { readRunFile, withRunLocks } from './run-files.mjs';
+import { decisionBytes, decisionSubjects } from './decision-signing.mjs';
 import { readProjectMemory } from './project-memory.mjs';
 import { checkGrantProposal, resolveSyncGrant } from './sync-authorization.mjs';
 const delegatedSync = new WeakMap();
@@ -1377,42 +1378,6 @@ function verifySignedScopedApproval(state, releaseRoot) {
   checkPrApproval(state.inputs, attestation, attestor);
 }
 
-function decisionSubjects(state) {
-  return Object.fromEntries(
-    Object.entries(state.artifacts).map(([kind, artifact]) => [kind, {
-      id: artifact.ref?.id ?? artifact.ref?.artifactId ?? artifact.value?.id,
-      version: artifact.version,
-      digest: hash(JSON.stringify(artifact.value)),
-    }]),
-  );
-}
-function decisionBytes(state, node, payload, checkpoint) {
-  let subjects;
-  if (node.type === 'decision') {
-    if (checkpoint === undefined) subjects = decisionSubjects(state);
-    else if (payload.subjectsSigned === true || ['harness', 'harness-agent'].includes(payload.authority?.method)) subjects = payload.subjects;
-  }
-  return JSON.stringify({
-    purpose: 'polyforge-local-decision-v1',
-    checkpoint: checkpoint ?? hash(JSON.stringify(state)),
-    nodeId: node.id,
-    actor: payload.actor,
-    outcome: payload.outcome,
-    rationale: payload.rationale,
-    evidence: payload.evidence,
-    supportingEvidence: payload.supportingEvidence,
-    attestation: payload.attestation,
-    session: payload.session,
-    isolationEvidence: payload.isolationEvidence,
-    harnessExecution: payload.authority?.method === 'harness-agent' ? payload.harnessExecution : undefined,
-    confirmsClaims: payload.confirmsClaims,
-    // Grooming per-batch decisions are part of what the decider confirms or signs. Absent
-    // fields serialize to nothing, so existing decision bytes are unchanged.
-    grooming: payload.grooming,
-    subjects,
-    scope: subjects ? { project: state.project, runId: state.runId, definitionDigest: state.definitionDigest } : undefined,
-  });
-}
 export function decisionSigningMessage(opts, payload) {
   const c = readCheckpoint(opts);
   requireSchedulingHost(c);

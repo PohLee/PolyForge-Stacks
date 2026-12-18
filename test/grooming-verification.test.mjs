@@ -4,6 +4,9 @@
 // domain hook directly.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import * as f from './helpers/grooming-fixture.mjs';
 import * as d from './helpers/grooming-delivery-fixture.mjs';
 import { foldLedger } from '../shared/adlc/runtime/grooming.mjs';
@@ -11,6 +14,25 @@ import { evaluations, recordPeReviewReceipt, resyncRun } from '../runtime/groomi
 
 const pull = { repository: 'org/shop', pullNumber: 7, headSha: f.HEAD };
 const ended = result => result.ends.map(e => e.nodeId);
+
+const applicability = { kind: 'standalone-maintenance', version: 1, productContracts: 'none', technicalContracts: 'none',
+  visibility: 'private', behaviorChange: 'none', rationale: 'Unused private format helper' };
+const inventory = (commitSha, extra = {}) => ({ kind: 'contract-inventory', version: 1, projectId: 'shop',
+  repository: pull.repository, commitSha, observedAt: d.issued(), complete: true, sections: ['product', 'technical'],
+  sources: ['project contract registry', 'repository contract index'], product: [], technical: [], ...extra });
+const inventoryClaims = contractInventory => ({ standaloneMaintenance: { contractInventory } });
+
+function admitStandalone(m, contract, observed, reviewed = observed) {
+  return m.decide('admit-maintenance', 'pe', 'admit', ['maintenance_contract'], { contractDigest: f.groomingDigest(contract),
+    standalone: { kind: 'standalone-maintenance-admission', version: 1, applicabilityDigest: f.groomingDigest(reviewed) } },
+  observed && { claims: inventoryClaims(observed) });
+}
+
+function standaloneChange({ repository, pullNumber, headSha, changedPaths }, baselineSha, extra = {}) {
+  return { kind: 'maintenance-change-observation', version: 1, repository, pullNumber, headSha, mergeBaseSha: baselineSha, targetSha: baselineSha,
+    changedPaths, visibility: 'private', behaviorChange: 'none', contractImpact: { product: 'none', technical: 'none' },
+    inventory: inventory(headSha), evidenceRefs: ['committed diff', 'dependency and behavior review'], observedAt: d.issued(), ...extra };
+}
 
 test('verification without grooming work keeps its ordinary path to the merge request', t => {
   const env = f.groomingProject(t);
@@ -104,21 +126,13 @@ test('standalone maintenance uses signed inventories, independent PE admission a
   const env = d.deliver(t, { destination: 'maintenance-change' });
   const m = env.runner('standalone');
   m.start('maintenance-change', { grooming_handoff: env.handoff });
-  const applicability = { kind: 'standalone-maintenance', version: 1, productContracts: 'none', technicalContracts: 'none',
-    visibility: 'private', behaviorChange: 'none', rationale: 'Unused private format helper' };
   const contract = d.maintenanceContract(env.handoff, { applicability });
   assert.throws(() => m.submit('prepare-maintenance', 'le', { maintenance_contract: f.art({ ...contract, changeKind: 'compatible-api-replacement' }) }),
     /standalone_maintenance_not_applicable/);
   m.submit('prepare-maintenance', 'le', { maintenance_contract: f.art(contract) });
 
-  const inventory = (commitSha, extra = {}) => ({ kind: 'contract-inventory', version: 1, projectId: 'shop',
-    repository: pull.repository, commitSha, observedAt: d.issued(), complete: true, sections: ['product', 'technical'],
-    sources: ['project contract registry', 'repository contract index'], product: [], technical: [], ...extra });
   const baseline = inventory(f.BASE);
-  const approval = observed => ({ contractDigest: f.groomingDigest(contract), standalone: {
-    kind: 'standalone-maintenance-admission', version: 1, applicabilityDigest: f.groomingDigest(observed) } });
-  const admit = (observed, reviewed = observed) => m.decide('admit-maintenance', 'pe', 'admit', ['maintenance_contract'],
-    approval(reviewed), observed && { claims: { standaloneMaintenance: { contractInventory: observed } } });
+  const admit = (observed, reviewed) => admitStandalone(m, contract, observed, reviewed);
   assert.throws(() => admit(undefined, baseline), /standalone_maintenance_evidence_missing/);
   assert.throws(() => admit({ ...baseline, complete: false }), /standalone_maintenance_evidence_incomplete/);
   assert.throws(() => admit({ ...baseline, product: [{ contractId: 'checkout' }] }), /standalone_maintenance_not_applicable.*checkout/);
@@ -128,10 +142,7 @@ test('standalone maintenance uses signed inventories, independent PE admission a
   const admission = f.lastDecision(env.project, 'standalone', 'admit-maintenance');
   const candidate = { ...pull, admissionReceipt: admission.id, contractDigest: f.groomingDigest(contract),
     changedPaths: ['src/upload/format.mjs'], checks: [{ id: 'replay', result: 'pass' }] };
-  const change = extra => ({ kind: 'maintenance-change-observation', version: 1, ...pull, mergeBaseSha: f.BASE, targetSha: f.BASE,
-    changedPaths: candidate.changedPaths, visibility: 'private', behaviorChange: 'none', contractImpact: { product: 'none', technical: 'none' },
-    inventory: inventory(pull.headSha), evidenceRefs: ['committed diff', 'dependency and behavior review'], observedAt: d.issued(), ...extra });
-  const claims = (extra, target) => ({ standaloneMaintenance: { contractInventory: inventory(f.BASE, target), change: change(extra) } });
+  const claims = (extra, target) => ({ standaloneMaintenance: { contractInventory: inventory(f.BASE, target), change: standaloneChange(candidate, f.BASE, extra) } });
   const implement = (observed, recorded = candidate) =>
     m.submit('implement-maintenance', 'le', { maintenance_candidate: f.art(recorded) }, undefined, observed);
   assert.throws(() => m.submit('implement-maintenance', 'le', { maintenance_candidate: f.art(candidate) }, 'session-pe-admit-maintenance', claims()),
@@ -171,6 +182,89 @@ test('standalone maintenance uses signed inventories, independent PE admission a
   assert.throws(() => d.mergeRequest(v, pull, { ...live, ...claims({}, { product: ['shop'] }) }), /standalone_maintenance_not_applicable/);
   assert.deepEqual(ended(d.mergeRequest(v, pull, { ...live, ...claims() })), ['implementation-merge-requested']);
   assert.deepEqual(v.state().artifacts.implementation_merge_request.value.contract_pins, []);
+});
+
+const localContractBlock = detail => new RegExp('standalone_maintenance_not_applicable: This project has contracts: ' + RegExp.escape(detail) + '\\.');
+
+const pinnedRuns = [
+  { name: 'product', pins: [d.contractPins[0]], start: (env, runId, pins) => env.runner(runId).start('technical-design',
+    { contract_pins: pins, versioned_requirement: { id: 'REQ-1', version: '1' } }) },
+  { name: 'product and technical', pins: d.contractPins, start: (env, runId) => d.verificationRun(env, runId,
+    { pull: { ...pull, pullNumber: 9 }, handoff: null }).start() },
+];
+
+for (const { name, pins, start } of pinnedRuns) {
+  test(`local ${name} contract pins block standalone admission with a signed empty inventory`, t => {
+    const env = d.deliver(t, { destination: 'maintenance-change' });
+    const m = env.runner('standalone');
+    m.start('maintenance-change', { grooming_handoff: env.handoff });
+    const contract = d.maintenanceContract(env.handoff, { applicability });
+    m.submit('prepare-maintenance', 'le', { maintenance_contract: f.art(contract) });
+
+    start(env, 'contracted', pins);
+    assert.deepEqual(f.readLocalRun(env.project, 'contracted').inputs.contract_pins, pins);
+
+    assert.throws(() => admitStandalone(m, contract, inventory(contract.baselineSha)),
+      localContractBlock(`run contracted pins ${pins.map(pin => `${pin.contractId}/${pin.section}`).join(', ')}`));
+    assert.deepEqual(f.readLocalRun(env.project, m.opts.runId).active, ['admit-maintenance']);
+  });
+}
+
+const contractIndex = 'knowledge/contracts/INDEX.json';
+
+function temporaryGitProject(t) {
+  const env = f.groomingProject(t);
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args],
+    { cwd: env.project, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  const commitIndex = () => {
+    const indexPath = join(env.project, contractIndex);
+    mkdirSync(dirname(indexPath), { recursive: true });
+    writeFileSync(indexPath, '{}\n');
+    git('add', '--', contractIndex);
+    git('commit', '-q', '-m', 'Record the contract index');
+    return git('rev-parse', 'HEAD');
+  };
+  return { env, git, commitIndex };
+}
+
+test('a committed contract index at the audit baseline blocks standalone maintenance preparation', t => {
+  const { env, git, commitIndex } = temporaryGitProject(t);
+  const baselineSha = commitIndex();
+  git('rm', '-q', '--', contractIndex);
+  git('commit', '-q', '-m', 'Remove the contract index from the current tree');
+
+  const { handoff } = d.deliver(t, { env, baselineSha, destination: 'maintenance-change' });
+  const m = env.runner('standalone');
+  m.start('maintenance-change', { grooming_handoff: handoff });
+  const contract = d.maintenanceContract(handoff, { baselineSha, applicability });
+  assert.throws(() => m.submit('prepare-maintenance', 'le', { maintenance_contract: f.art(contract) }, undefined, inventoryClaims(inventory(baselineSha))),
+    localContractBlock(`${contractIndex} is committed at ${baselineSha} in ${pull.repository}`));
+  assert.deepEqual(f.readLocalRun(env.project, m.opts.runId).active, ['prepare-maintenance']);
+});
+
+test('a committed contract index at the PR head blocks standalone implementation with a signed empty inventory', t => {
+  const { env, git, commitIndex } = temporaryGitProject(t);
+  git('commit', '-q', '--allow-empty', '-m', 'Baseline without a contract index');
+  const baselineSha = git('rev-parse', 'HEAD');
+  const { handoff } = d.deliver(t, { env, baselineSha, destination: 'maintenance-change' });
+  const m = env.runner('standalone');
+  m.start('maintenance-change', { grooming_handoff: handoff });
+  const contract = d.maintenanceContract(handoff, { baselineSha, applicability, allowedPaths: [contractIndex] });
+  m.submit('prepare-maintenance', 'le', { maintenance_contract: f.art(contract) });
+  const baseline = inventory(baselineSha);
+  admitStandalone(m, contract, baseline);
+  const admission = f.lastDecision(env.project, m.opts.runId, 'admit-maintenance');
+
+  const headSha = commitIndex();
+  // The index can only be found in the commit, since it is absent from the working tree.
+  unlinkSync(join(env.project, contractIndex));
+  const candidate = { ...pull, headSha, admissionReceipt: admission.id, contractDigest: f.groomingDigest(contract),
+    changedPaths: [contractIndex], checks: [{ id: 'replay', result: 'pass' }] };
+  const claims = { standaloneMaintenance: { contractInventory: baseline, change: standaloneChange(candidate, baselineSha) } };
+  assert.throws(() => m.submit('implement-maintenance', 'le', { maintenance_candidate: f.art(candidate) }, undefined, claims),
+    localContractBlock(`${contractIndex} is committed at ${headSha} in ${pull.repository}`));
+  assert.deepEqual(f.readLocalRun(env.project, m.opts.runId).active, ['implement-maintenance']);
 });
 
 test('ordinary verification still needs contract pins when no standalone maintenance run admitted it', t => {

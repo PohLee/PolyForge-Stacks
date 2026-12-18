@@ -20,7 +20,7 @@ const digestRef = value => typeof value === 'string' && /^sha256:[0-9a-f]{64}$/.
 const portableTest = 'test/grooming-portable.test.mjs';
 const portableVerificationTest = 'test/grooming-verification.test.mjs';
 export const groomingCapabilityMatrix = Object.freeze({
-  'grooming-audit': { portableEvidence: [portableTest], pack: 'adlc@1.1.0', graphs: ['codebase-grooming@0.1.0'], portable: '@polyforge/stacks@1.2.1', graph: 'Paperclip-PolyForge-Graph (unreleased)', tested: false,
+  'grooming-audit': { portableEvidence: [portableTest, 'test/grooming-evidence.test.mjs'], pack: 'adlc@1.1.0', graphs: ['codebase-grooming@0.1.0'], portable: '@polyforge/stacks@1.2.1', graph: 'Paperclip-PolyForge-Graph (unreleased)', tested: false,
     requires: ['startRun and node validation through createAdlcHostApi', 'services.groomingLedger', 'services.groomingObservations'] },
   'grooming-remediation': { portableEvidence: [portableTest], pack: 'adlc@1.1.0', graphs: ['codebase-grooming@0.1.0'], portable: '@polyforge/stacks@1.2.1', graph: 'Paperclip-PolyForge-Graph (unreleased)', tested: false,
     requires: ['grooming-audit', 'authenticated human owner decisions', 'services.groomingObservations for revalidation'] },
@@ -32,7 +32,7 @@ export const groomingCapabilityMatrix = Object.freeze({
     requires: ['downstream-grooming-enforcement', 'verification start that accepts a host-verified maintenance_admission_receipt', 'verify-maintenance cites that verification run'] },
   // Separate from maintenance-admission so a host that supports the contracted path does not
   // silently gain the standalone one. createAdlcHostApi does not implement it yet.
-  'standalone-maintenance-admission': { portableEvidence: [portableVerificationTest], pack: 'adlc@1.1.0', graphs: ['maintenance-change@0.1.0', 'verification@0.1.12'],
+  'standalone-maintenance-admission': { portableEvidence: [portableVerificationTest, 'test/grooming-closure.test.mjs'], pack: 'adlc@1.1.0', graphs: ['maintenance-change@0.1.0', 'verification@0.1.12'],
     portable: '@polyforge/stacks@1.2.1 (attestor-signed contract inventory and change observation; verification@0.1.12 without contract pins)', graph: 'disabled until the host implements it', tested: false,
     requires: ['maintenance-admission', 'a trusted contract-inventory observation of the baseline and the candidate head, refreshed at verification start, G5 and the merge request',
       'a trusted maintenance-change-observation of the actual diff and contract impact', 'verification@0.1.12 start that accepts standalone_maintenance_admission with empty contract_pins'] },

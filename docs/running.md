@@ -517,6 +517,18 @@ The host rebuilds the records from the admitted contract, PE decision and candid
 
 For subsequent runs, copy the current `settings` from `grooming ledger` into both `previousSettings` and `settings` in the request. To change policy, supply the proposed values in `settings` and bind the approval record to those exact values. The host compares the previous values with the project ledger. Only reviewed findings contribute to the recurrence count. Use `grooming record` with the latest `expectedRevision` for external observations.
 
+### Close a standalone maintenance finding
+
+On Portable, `implementation-merge-requested` leaves the finding open. The delivery provider must merge the approved PR and report the actual merge commit. Ordinary `code-delivery` still requires its contract pins.
+
+1. Run `polyforge grooming inspect --run <verification-run>`. Copy `standalone_merge_receipt_subject` unchanged. It binds the finding, handoff, admission, PR head, G5 decision, verification manifest and merge request.
+2. Have the project evidence attestor confirm the merge with the provider. Add `keyId`, `merged: true`, `mergeCommitSha`, `mergedAt`, `observedAt` and `evidenceRef` to the subject. Sign the bytes returned by `standaloneMergeSigningMessage(project, receipt)` and set `signature` to the base64 signature. Submit a `delivery` event with the same `findingId` and the signed receipt as `record`.
+3. An independent PE verifies the delivered revision. For a manual audit, use a human PE key. The PE signs `standaloneClosureSigningMessage(project, closure)` and adds the base64 `signature`. Submit a `finding-status` event with the same `findingId`, `status: "closed"` and the signed `closure`. Use these [signing helpers](../runtime/grooming-host.mjs) and the [tested event format](../test/grooming-closure.test.mjs).
+
+The closure uses `kind: "standalone-maintenance-closure"`, `version: 1`, the same `projectId`, `repository` and `findingId`, and `mergeReceiptDigest: groomingDigest(receipt)` over the signed receipt. Set `deliveredRevision` to the merge commit and `verificationRef` to the verification run ID. Include `verifiedBy` with the PE key's ID, kind and `roles: ["principal-engineer"]`, a distinct `executionId`, and `reviewedAt`. Record `"pass"` for `originalCheck`, `regressions` and `compatibility`, with supporting `originalCheckRef`, `regressionsRef` and `compatibilityRef`. Require `workaroundStillPrimary: false`, `observationWindowElapsed: true` and an `observationWindow` with `evidenceRef` and either `status: "elapsed"` plus `endedAt`, or `status: "not-required"` with evidence of that decision.
+
+Use `polyforge grooming record --data events.json` with `projectId`, `repository`, the current ledger's `expectedRevision` and an `events` array. Send delivery before closure, together or in separate writes. Refresh the revision between writes. If a rollout fails, reopen the finding. A reopened finding requires new delivery evidence.
+
 ### CI checks and scheduled follow-up
 
 Run `polyforge grooming lint-ci --data scan.json` after the approved project linter. Use a trusted runner with the persistent project ledger. Obtain `expectedRevision` from `grooming ledger`. Keep the scanner, rule list, base revision and ledger under host control. Check out the exact head and produce the scan on that runner. Never accept a report or ledger supplied by the PR author.

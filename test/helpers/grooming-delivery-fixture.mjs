@@ -52,24 +52,28 @@ export function revalidate(r, project, runId, observations) {
  * Run one remediation to a pending handoff for `destination`. A group batch hands off all its
  * members as ordered stages; `pulls` assigns each member its pull request number.
  */
-export function deliver(t, { mode = 'assisted', destination = 'verification', group = false, pulls } = {}) {
-  const env = f.groomingProject(t);
+export function deliver(t, { mode = 'assisted', destination = 'verification', group = false, pulls,
+  env = f.groomingProject(t), baselineSha = f.BASE } = {}) {
   const { runner, project } = env;
   const r = runner('source');
   const pe = mode === 'manual' ? 'hpe' : 'pe';
   const members = group ? ['H-10', 'H-11'] : ['H-10'];
-  const findings = members.map(id => f.finding(id));
+  const request = f.groomingRequest({ baselineSha });
+  const findings = members.map(id => {
+    const finding = f.finding(id);
+    finding.proof.reproduction.revision = baselineSha;
+    return finding;
+  });
   const batches = group ? [{ id: 'G-1', kind: 'group', members }] : undefined;
-  reviewAndSelect(r, project, { mode, findings, dispositioner: pe, reportOverrides: batches ? { batches } : {} });
+  reviewAndSelect(r, project, { request, mode, findings, dispositioner: pe, reportOverrides: { baselineSha, batches } });
   const batchId = group ? 'G-1' : 'B-H-10';
   approve(r, [{ batchId }], pe);
   route(r);
-  revalidate(r, project, 'source', { [batchId]: f.observation() });
-  const handoff = f.handoffDocument(project, 'source', { batchId, members, destination, mode, group });
+  revalidate(r, project, 'source', { [batchId]: f.observation({ currentSha: baselineSha }) });
+  const handoff = f.handoffDocument(project, 'source', { batchId, members, destination, mode, group, request });
   if (pulls) handoff.delivery.deliveryGroupMembers = handoff.delivery.deliveryGroupMembers.map((m, i) => ({ ...m, pullNumber: pulls[i] }));
-  const request = validateGroomingRequest(f.groomingRequest());
   r.submit('handoff', 'le', { grooming_handoffs: art({ units: [{ batchId, status: 'pending', destination, starterRole: 'human-owner', workRef: 'TICKET-10',
-    sourceEventId: handoffSourceEventId(request, batchId), owner: 'le', nextAction: 'Start ' + destination, handoff }] }) });
+    sourceEventId: handoffSourceEventId(validateGroomingRequest(request), batchId), owner: 'le', nextAction: 'Start ' + destination, handoff }] }) });
   return { ...env, handoff, pe, batchId };
 }
 
