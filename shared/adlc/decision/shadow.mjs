@@ -34,6 +34,11 @@ const tighteningBasis = Object.freeze({
     affectedUsers: 'Assisted and Autonomous projects whose current rules let an agent role settle this decision type.',
     migration: 'Issue a task or project delegation (P1-1) before the new path is enabled. The legacy path keeps running until then.'
   },
+  findings: {
+    ruleBasis: 'Plan 2.2 step 5: open blocking findings return to the responsible role before anyone is asked to commit.',
+    affectedUsers: 'Runs that reach a commitment or a team decision while blocking findings are still open.',
+    migration: 'Resolve the findings and re-verify only what changed. No user action is needed when the responsible role closes them.'
+  },
   evidence: {
     ruleBasis: 'Plan 2.2 step 2: a missing or unverifiable fact waits for evidence and never becomes a click or a pass.',
     affectedUsers: 'Runs that proceed today with incomplete evidence.',
@@ -118,7 +123,7 @@ export function classifyDifference(legacy, next, input) {
   if (limit(v) && !(['deny', 'stop'].includes(next.outcome) && reason === limit(v))) return { kind: 'defect', reasons: ['limit-skipped', limit(v), String(reason)] };
   if (next.outcome === 'proceed') {
     if (legacyNone) return { kind: 'defect', reasons: ['proceeds-where-legacy-has-no-rule'] };
-    if (reason !== removalReasons.get(next.decider)) return { kind: 'defect', reasons: ['proceed-reason-unexpected', String(next.decider), String(reason)] };
+    if (!removalReasons.has(next.decider) || reason !== removalReasons.get(next.decider)) return { kind: 'defect', reasons: ['proceed-reason-unexpected', String(next.decider), String(reason)] };
     if (!legacy.human) return { kind: 'equivalent', reasons: ['both-automatic'] };
     const basis = removalBasis[`${decisionClass}:${next.decider}`];
     if (!basis || !controlById(basis.controlId)) return { kind: 'unknown', reasons: [`no-removal-basis:${decisionClass}:${next.decider}`] };
@@ -133,7 +138,7 @@ export function classifyDifference(legacy, next, input) {
   if (next.outcome === 'wait-evidence' || next.outcome === 'internal-fix') {
     if (!justified(evidenceJustified, reason, v)) return { kind: 'defect', reasons: ['unjustified-gate', String(reason)] };
     return legacyNone ? { kind: 'equivalent', reasons: ['both-stop'] }
-      : { kind: 'expected-tightening', reasons: [`new-gate:${next.outcome}`], ...tighteningBasis.evidence };
+      : { kind: 'expected-tightening', reasons: [`new-gate:${next.outcome}`], ...(reason === 'blocking-findings' ? tighteningBasis.findings : tighteningBasis.evidence) };
   }
   if (next.outcome === 'deny' || next.outcome === 'stop') {
     if (reason === 'invalid-context') return { kind: 'defect', reasons: ['replay-input-invalid', ...next.reasons.slice(1)] };

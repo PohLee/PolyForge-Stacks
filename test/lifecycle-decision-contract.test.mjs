@@ -476,3 +476,13 @@ test('batch keys keep their type, and a key that is neither string nor number is
   assert.equal(odd.state, 'pending');
   assert.ok(odd.ignored.some(entry => entry.reason === 'invalid-batch'));
 });
+
+test('a malformed automatic proceed and blocking-findings guidance are classified correctly', () => {
+  const agent = { route: 'decide', human: false, decider: 'agent' };
+  const input = expandVector({ patch: { decision: { type: 'review-disposition' } } });
+  assert.equal(classifyDifference(agent, { ...decide(input), decider: 'none', reasons: [] }, input).kind, 'defect');
+  const findings = expandVector({ patch: { facts: { blockingFindings: ['F-1'] }, delegations: [{ $from: 'task' }] } });
+  const difference = classifyDifference(agent, decide(findings), findings);
+  assert.equal(difference.kind, 'expected-tightening');
+  assert.match(difference.migration, /Resolve the findings/);
+});

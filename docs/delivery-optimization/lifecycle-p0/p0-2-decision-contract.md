@@ -32,7 +32,7 @@ Canonical source: `shared/adlc/decision/`. Graph imports the same module through
 2. Evidence: incomplete evidence waits for evidence.
 3. Risk: unknown risk waits for evidence and widens verification.
 4. Unconditional human boundary (after the delivery mismatch check, which denies a delivery action under a non-delivery decision type, governance types included): non-delegable actions and the `governance` class go to the person holding that authority (`owner-personal`). Unclassified decision types never get automatic authority.
-5. Team work: `internal-process` and `routine-engineering` proceed as `team`. Blocking findings give `internal-fix`. High risk needs specialist evidence first.
+5. Team work: `internal-process` and `routine-engineering` proceed as `team`. Blocking findings give `internal-fix` first. High risk then needs specialist evidence.
 6. Commitments and deliveries (`g1` to `g5`): open blocking findings give `internal-fix` first, for delegated work as well. High risk needs specialist evidence next. A delivery action under a non-delivery decision type is `deny` before any of this (step 4). Manual always asks the authority holder. Assisted and Autonomous need one delegation that covers this exact decision. Without one the answer is `ask-user`. At execution time a delegation that stopped being valid gives `deny`.
 
 ## Modes (as implemented)
