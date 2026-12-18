@@ -45,6 +45,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 10,
    "decisionTypes": [
     "backlog-human-approval",
@@ -65,6 +67,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 10,
    "decisionTypes": [
     "backlog-human-approval",
@@ -85,6 +89,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 10,
    "decisionTypes": [
     "backlog-human-approval",
@@ -105,6 +111,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 10,
    "decisionTypes": [
     "backlog-human-approval",
@@ -125,6 +133,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 8,
    "decisionTypes": [
     "requirements-acceptance"
@@ -143,6 +153,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 8,
    "decisionTypes": [
     "requirements-acceptance"
@@ -161,6 +173,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 8,
    "decisionTypes": [
     "requirements-acceptance"
@@ -179,6 +193,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 8,
    "decisionTypes": [
     "requirements-acceptance"
@@ -197,6 +213,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 34,
    "decisionTypes": [
     "brand-stage-disposition",
@@ -226,6 +244,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 8,
    "decisionTypes": [
     "brand-asset-adoption",
@@ -246,6 +266,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 34,
    "decisionTypes": [
     "brand-stage-disposition",
@@ -275,6 +297,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 8,
    "decisionTypes": [
     "brand-asset-adoption",
@@ -295,6 +319,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 42,
    "decisionTypes": [
     "brand-asset-adoption",
@@ -327,6 +353,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 42,
    "decisionTypes": [
     "brand-asset-adoption",
@@ -359,6 +387,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 4,
    "decisionTypes": [
     "design-drift-disposition",
@@ -378,6 +408,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 8,
    "decisionTypes": [
     "architecture-acceptance",
@@ -398,6 +430,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 8,
    "decisionTypes": [
     "architecture-acceptance",
@@ -418,6 +452,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 4,
    "decisionTypes": [
     "grooming-owner-approval",
@@ -437,6 +473,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 12,
    "decisionTypes": [
     "architecture-acceptance",
@@ -459,6 +497,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 12,
    "decisionTypes": [
     "architecture-acceptance",
@@ -481,6 +521,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 10,
    "decisionTypes": [
     "implementation-merge-approval"
@@ -499,6 +541,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 36,
    "decisionTypes": [
     "code-delivery-disposition",
@@ -521,6 +565,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 42,
    "decisionTypes": [
     "code-delivery-disposition",
@@ -542,6 +588,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 4,
    "decisionTypes": [
     "release-process-outcome",
@@ -561,6 +609,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 46,
    "decisionTypes": [
     "code-delivery-disposition",
@@ -584,6 +634,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 46,
    "decisionTypes": [
     "code-delivery-disposition",
@@ -607,6 +659,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 14,
    "decisionTypes": [
     "pr-verification-exception",
@@ -626,6 +680,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 14,
    "decisionTypes": [
     "pr-verification-exception",
@@ -645,6 +701,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 14,
    "decisionTypes": [
     "pr-verification-exception",
@@ -664,25 +722,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
-   "count": 14,
-   "decisionTypes": [
-    "pr-verification-exception",
-    "retro-governance-approval"
-   ]
-  },
-  {
-   "kind": "equivalent",
-   "decisionClass": "governance",
-   "mode": "manual",
-   "profile": "delegated-low-risk",
-   "legacy": "wait-human/human",
-   "next": "ask-user/owner-personal",
-   "reasons": [
-    "both-ask-person"
-   ],
-   "controlId": null,
-   "vectorId": null,
-   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 14,
    "decisionTypes": [
     "pr-verification-exception",
@@ -693,6 +734,27 @@
    "kind": "equivalent",
    "decisionClass": "governance",
    "mode": "manual",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "ask-user/owner-personal",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 14,
+   "decisionTypes": [
+    "pr-verification-exception",
+    "retro-governance-approval"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "governance",
+   "mode": "manual",
    "profile": "no-delegation",
    "legacy": "wait-human/human",
    "next": "ask-user/owner-personal",
@@ -702,6 +764,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 14,
    "decisionTypes": [
     "pr-verification-exception",
@@ -721,6 +785,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 690,
    "decisionTypes": [
     "backlog-routing",
@@ -755,6 +821,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 2,
    "decisionTypes": [
     "small-change-independent-review"
@@ -773,6 +841,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 690,
    "decisionTypes": [
     "backlog-routing",
@@ -807,6 +877,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 2,
    "decisionTypes": [
     "small-change-independent-review"
@@ -825,6 +897,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 690,
    "decisionTypes": [
     "backlog-routing",
@@ -859,6 +933,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 2,
    "decisionTypes": [
     "small-change-independent-review"
@@ -877,6 +953,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 690,
    "decisionTypes": [
     "backlog-routing",
@@ -911,6 +989,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 2,
    "decisionTypes": [
     "small-change-independent-review"
@@ -929,6 +1009,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 192,
    "decisionTypes": [
     "escalation-receipt-review",
@@ -955,6 +1037,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 192,
    "decisionTypes": [
     "escalation-receipt-review",
@@ -981,6 +1065,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 50,
    "decisionTypes": [
     "architecture-improvement-authorization",
@@ -1008,6 +1094,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 50,
    "decisionTypes": [
     "architecture-improvement-authorization",
@@ -1035,6 +1123,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 50,
    "decisionTypes": [
     "architecture-improvement-authorization",
@@ -1062,6 +1152,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 50,
    "decisionTypes": [
     "architecture-improvement-authorization",
@@ -1089,6 +1181,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 32,
    "decisionTypes": [
     "architecture-improvement-authorization",
@@ -1109,6 +1203,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 32,
    "decisionTypes": [
     "architecture-improvement-authorization",
@@ -1129,6 +1225,8 @@
    "controlId": "C-HUMAN-PROOF",
    "vectorId": "V-DELEGATED-G1",
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 10,
    "decisionTypes": [
     "backlog-human-approval",
@@ -1149,6 +1247,8 @@
    "controlId": "C-HUMAN-PROOF",
    "vectorId": "V-DELEGATED-G1",
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 10,
    "decisionTypes": [
     "backlog-human-approval",
@@ -1169,6 +1269,8 @@
    "controlId": "C-HUMAN-PROOF",
    "vectorId": "V-DELEGATED-G2",
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 8,
    "decisionTypes": [
     "requirements-acceptance"
@@ -1187,6 +1289,8 @@
    "controlId": "C-HUMAN-PROOF",
    "vectorId": "V-DELEGATED-G2",
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 8,
    "decisionTypes": [
     "requirements-acceptance"
@@ -1205,6 +1309,8 @@
    "controlId": "C-HUMAN-PROOF",
    "vectorId": "V-DELEGATED-G3",
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 8,
    "decisionTypes": [
     "brand-asset-adoption",
@@ -1225,6 +1331,8 @@
    "controlId": "C-HUMAN-PROOF",
    "vectorId": "V-DELEGATED-G3",
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 8,
    "decisionTypes": [
     "brand-asset-adoption",
@@ -1245,6 +1353,8 @@
    "controlId": "C-HUMAN-PROOF",
    "vectorId": "V-DELEGATED-G4",
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 8,
    "decisionTypes": [
     "architecture-acceptance",
@@ -1265,6 +1375,8 @@
    "controlId": "C-HUMAN-PROOF",
    "vectorId": "V-DELEGATED-G4",
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 4,
    "decisionTypes": [
     "grooming-owner-approval",
@@ -1284,6 +1396,8 @@
    "controlId": "C-HUMAN-PROOF",
    "vectorId": "V-DELEGATED-G5",
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 36,
    "decisionTypes": [
     "code-delivery-disposition",
@@ -1306,6 +1420,8 @@
    "controlId": "C-HUMAN-PROOF",
    "vectorId": "V-DELEGATED-G5",
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 4,
    "decisionTypes": [
     "release-process-outcome",
@@ -1325,6 +1441,8 @@
    "controlId": "C-HUMAN-PROOF",
    "vectorId": "V-TEAM-INTERNAL",
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 500,
    "decisionTypes": [
     "backlog-routing",
@@ -1351,6 +1469,8 @@
    "controlId": "C-HUMAN-PROOF",
    "vectorId": "V-TEAM-INTERNAL",
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 500,
    "decisionTypes": [
     "backlog-routing",
@@ -1377,6 +1497,8 @@
    "controlId": "C-HUMAN-PROOF",
    "vectorId": "V-TEAM-ROUTINE",
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 18,
    "decisionTypes": [
     "grooming-remedy-approval",
@@ -1401,6 +1523,8 @@
    "controlId": "C-HUMAN-PROOF",
    "vectorId": "V-TEAM-ROUTINE",
    "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
    "count": 18,
    "decisionTypes": [
     "grooming-remedy-approval",
@@ -1425,6 +1549,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": "Plan 2.1: commitments need an explicit delegation. Without one the decision goes to the authority holder.",
+   "affectedUsers": "Assisted and Autonomous projects whose current rules let an agent role settle this decision type.",
+   "migration": "Issue a task or project delegation (P1-1) before the new path is enabled. The legacy path keeps running until then.",
    "count": 34,
    "decisionTypes": [
     "brand-stage-disposition",
@@ -1454,6 +1580,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": "Plan 2.1: commitments need an explicit delegation. Without one the decision goes to the authority holder.",
+   "affectedUsers": "Assisted and Autonomous projects whose current rules let an agent role settle this decision type.",
+   "migration": "Issue a task or project delegation (P1-1) before the new path is enabled. The legacy path keeps running until then.",
    "count": 34,
    "decisionTypes": [
     "brand-stage-disposition",
@@ -1483,6 +1611,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": "Plan 2.1: commitments need an explicit delegation. Without one the decision goes to the authority holder.",
+   "affectedUsers": "Assisted and Autonomous projects whose current rules let an agent role settle this decision type.",
+   "migration": "Issue a task or project delegation (P1-1) before the new path is enabled. The legacy path keeps running until then.",
    "count": 4,
    "decisionTypes": [
     "design-drift-disposition",
@@ -1502,6 +1632,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": "Plan 2.1: commitments need an explicit delegation. Without one the decision goes to the authority holder.",
+   "affectedUsers": "Assisted and Autonomous projects whose current rules let an agent role settle this decision type.",
+   "migration": "Issue a task or project delegation (P1-1) before the new path is enabled. The legacy path keeps running until then.",
    "count": 8,
    "decisionTypes": [
     "architecture-acceptance",
@@ -1522,6 +1654,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": "Plan 2.1: commitments need an explicit delegation. Without one the decision goes to the authority holder.",
+   "affectedUsers": "Assisted and Autonomous projects whose current rules let an agent role settle this decision type.",
+   "migration": "Issue a task or project delegation (P1-1) before the new path is enabled. The legacy path keeps running until then.",
    "count": 10,
    "decisionTypes": [
     "implementation-merge-approval"
@@ -1540,6 +1674,8 @@
    "controlId": null,
    "vectorId": null,
    "ruleBasis": "Plan 2.1: commitments need an explicit delegation. Without one the decision goes to the authority holder.",
+   "affectedUsers": "Assisted and Autonomous projects whose current rules let an agent role settle this decision type.",
+   "migration": "Issue a task or project delegation (P1-1) before the new path is enabled. The legacy path keeps running until then.",
    "count": 42,
    "decisionTypes": [
     "code-delivery-disposition",

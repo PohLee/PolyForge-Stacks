@@ -87,10 +87,10 @@ const portable = runShadow(buildReplaySubjects({ packs, host: 'portable', legacy
 export function signaturesOf(records) {
   const groups = new Map();
   for (const record of records) {
-    const { kind, reasons = [], controlId = null, vectorId = null, ruleBasis = null } = record.difference;
+    const { kind, reasons = [], controlId = null, vectorId = null, ruleBasis = null, affectedUsers = null, migration = null } = record.difference;
     const signature = { kind, decisionClass: record.next?.decisionClass ?? null, mode: record.mode, profile: record.profile,
       legacy: record.legacy ? `${record.legacy.route}/${record.legacy.decider}` : null,
-      next: record.next ? `${record.next.outcome}/${record.next.decider}` : null, reasons, controlId, vectorId, ruleBasis };
+      next: record.next ? `${record.next.outcome}/${record.next.decider}` : null, reasons, controlId, vectorId, ruleBasis, affectedUsers, migration };
     const key = canonicalJson(signature);
     const group = groups.get(key) ?? { ...signature, count: 0, decisionTypes: new Set() };
     group.count++;

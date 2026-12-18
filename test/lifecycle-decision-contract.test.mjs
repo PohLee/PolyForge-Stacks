@@ -10,7 +10,7 @@ import { start, hook } from '../runtime/engine.mjs';
 import {
   DECISION_CONTRACT_VERSION, decide, checkInvariants, tallyVotes, negotiateContract, auditRecord, digestOf, canonicalJson,
   nonDelegableActions, decisionTypeClasses, classifyDecisionType, controlMap, controlMayActivate,
-  legacyPortableRoute, legacyGraphRoute, buildReplaySubjects, runShadow, summarize, compareHosts, enumerateDecisionNodes
+  legacyPortableRoute, legacyGraphRoute, buildReplaySubjects, runShadow, summarize, compareHosts, enumerateDecisionNodes, classifyDifference
 } from '../shared/adlc/decision/index.mjs';
 import { pack as adlc } from '../shared/adlc/index.mjs';
 import { pack as creative } from '../shared/adlc-creative-team/index.mjs';
@@ -351,4 +351,81 @@ test('the pinned vector digest is stable for the Graph consumer', () => {
   const pin = JSON.parse(readFileSync(path.join(root, 'docs/delivery-optimization/lifecycle-p0/contract-pin.json'), 'utf8'));
   assert.equal(pin.vectorDigest, digest, 'Update contract-pin.json and the Graph pin together with the vectors');
   assert.equal(pin.contractVersion, DECISION_CONTRACT_VERSION);
+});
+
+// ---- Council round 2: a replacement decider must not be able to hide behind the labels ----
+
+const allSubjects = () => buildReplaySubjects({ packs: [adlc, creative], host: 'portable', legacyFor: portableLegacy });
+const defectsOf = decideFn => runShadow(allSubjects(), { decideFn }).summary.counts;
+
+test('replacement deciders that ignore grants, relabel classes or invent reasons produce defects', () => {
+  const ignoreGrants = input => decide({ ...input, delegations: [] });
+  assert.ok(defectsOf(ignoreGrants).defect > 0, 'ignoring every supplied grant must be visible');
+  const mismatchOnDelivery = input => (classifyDecisionType(input.decision.type).decisionClass === 'g5-delivery'
+    ? { ...decide(input), outcome: 'deny', decider: 'none', reasons: ['action-class-mismatch'], delegationId: null } : decide(input));
+  assert.ok(defectsOf(mismatchOnDelivery).defect > 0, 'a mismatch denial on a delivery type is not justified');
+  const inherited = input => ({ ...decide(input), outcome: 'deny', decider: 'none', reasons: ['constructor'], delegationId: null });
+  const counts = defectsOf(inherited);
+  assert.ok(counts['expected-tightening'] === 0 && counts['expected-removal'] === 0, 'an inherited property name must never count as a reason');
+  const relabel = input => (input.decision.type === 'requirements-acceptance'
+    ? decide({ ...input, decision: { type: 'review-disposition' } }) : decide(input));
+  assert.ok(defectsOf(relabel).defect > 0, 'relabeling a G2 commitment as a team decision must be visible');
+});
+
+test('classification checks class and risk against the input, not against the result', () => {
+  const human = { route: 'wait-human', human: true, decider: 'human' };
+  const input = expandVector({ patch: { mode: 'manual', decision: { type: 'architecture-acceptance' } } });
+  const misreported = { ...decide({ ...input, decision: { type: 'review-disposition' } }) };
+  const difference = classifyDifference(human, misreported, input);
+  assert.equal(difference.kind, 'defect');
+  assert.ok(difference.reasons.includes('reported-class-differs-from-input'));
+  const high = expandVector({ patch: { risk: { level: 'high' }, delegations: [{ $from: 'task', riskCeiling: 'high' }] } });
+  const lowReport = { ...decide(expandVector({ patch: { delegations: [{ $from: 'task' }] } })) };
+  assert.ok(classifyDifference(human, lowReport, high).reasons.includes('reported-risk-differs-from-input'));
+  // Specialist evidence, blocking findings and scope are enforced on every proceed.
+  const needsSpecialist = expandVector({ patch: { mode: 'manual', risk: { level: 'high' }, decision: { type: 'review-disposition' } } });
+  assert.ok(checkInvariants(needsSpecialist, { ...decide(expandVector({ patch: { decision: { type: 'review-disposition' } } })), classification: { decisionClass: 'internal-process', risk: 'high' } })
+    .includes('proceed-at-high-risk-without-specialist-evidence'));
+  const blocking = expandVector({ patch: { decision: { type: 'review-disposition' }, facts: { blockingFindings: ['f1'] } } });
+  assert.ok(checkInvariants(blocking, decide(expandVector({ patch: { decision: { type: 'review-disposition' } } }))).includes('proceed-with-blocking-findings'));
+  const outOfScope = expandVector({ patch: { facts: { outOfScope: true }, delegations: [{ $from: 'task' }] } });
+  assert.ok(checkInvariants(outOfScope, decide(expandVector({ patch: { delegations: [{ $from: 'task' }] } }))).includes('commitment-proceeded-out-of-scope'));
+});
+
+test('every ask, gate and refusal is checked against the input that supposedly caused it', () => {
+  const agent = { route: 'decide', human: false, decider: 'agent' };
+  const next = (outcome, reason) => ({ ...decide(expandVector({ patch: {} })), outcome, decider: 'none', delegationId: null, reasons: [reason] });
+  const kind = (patch, outcome, reason, legacy = agent) => classifyDifference(legacy, next(outcome, reason), expandVector({ patch })).kind;
+  assert.equal(kind({ delegations: [{ $from: 'task' }] }, 'ask-user', 'no-covering-delegation'), 'defect', 'a valid covering grant is present');
+  assert.equal(kind({ delegations: [{ $from: 'task', riskCeiling: 'low', expiresAt: 5 }] }, 'ask-user', 'no-covering-delegation'), 'expected-tightening');
+  assert.equal(kind({}, 'ask-user', 'no-delegation'), 'expected-tightening');
+  assert.equal(kind({ delegations: [{ $from: 'task' }] }, 'ask-user', 'no-delegation'), 'defect');
+  assert.equal(kind({ project: { orgProhibitions: ['decide'] } }, 'ask-user', 'no-delegation', { route: 'wait-human', human: true, decider: 'human' }), 'defect', 'a prohibition requires deny');
+  assert.equal(kind({ state: { held: true } }, 'wait-evidence', 'evidence-incomplete'), 'defect', 'a hold outranks the evidence gate');
+  assert.equal(kind({ phase: 'execute', accepted: { delegationId: 'd1' }, delegations: [{ $from: 'task' }] }, 'deny', 'authority-no-longer-valid'), 'defect', 'the accepted grant is still valid');
+  assert.equal(kind({ phase: 'execute', delegations: [{ $from: 'task' }] }, 'deny', 'execution-needs-accepted-decision'), 'expected-tightening');
+  assert.equal(kind({ phase: 'execute', accepted: { delegationId: 'd1' } }, 'deny', 'authority-no-longer-valid'), 'expected-tightening');
+  assert.equal(kind({ decision: { type: 'implementation-merge-approval' }, action: { kind: 'merge', target: 'pr-1', environment: 'main' } }, 'deny', 'action-class-mismatch'), 'defect', 'the type is a delivery type');
+  for (const reason of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) assert.equal(kind({}, 'deny', reason), 'defect', reason);
+});
+
+test('ambiguous or malformed context is refused before any authority is considered', () => {
+  const run = patch => decide(expandVector({ patch }));
+  const out = run({ delegations: [{ $from: 'task' }, { $from: 'task' }] });
+  assert.deepEqual(out.reasons, ['invalid-context', 'duplicate-delegation-id']);
+  for (const revocationVersion of ['3', 3.5, -1, null]) assert.equal(run({ revocationVersion, delegations: [{ $from: 'task' }] }).outcome, 'deny', String(revocationVersion));
+  const named = run({ delegations: [{ $from: 'task', id: 'the CEO said so, password=hunter2', expiresAt: 5 }] });
+  assert.ok(named.reasons.every(reason => !reason.includes('hunter2')), JSON.stringify(named.reasons));
+  assert.equal(run({ phase: 'execute', delegations: [] }).outcome, 'deny', 'execution needs an accepted decision even when no grant is supplied');
+  for (const kind of ['merge', 'release', 'deploy', 'deploy-production', 'publish', 'accept-candidate']) {
+    assert.equal(run({ mode: 'manual', decision: { type: 'retro-governance-approval' }, action: { kind } }).reasons[0], 'action-class-mismatch', kind);
+  }
+});
+
+test('vote tally keeps a same-voter reject, separates batch key types and never reads inherited names', () => {
+  const policy = { kind: 'any', eligible: ['a', 'b'] };
+  const votes = [{ voter: 'a', vote: 'approve', seq: 1, batch: 1 }, { voter: 'b', vote: 'reject', seq: 1 }];
+  assert.equal(canonicalJson(tallyVotes(policy, votes)), canonicalJson(tallyVotes(policy, [...votes].reverse())));
+  const collide = [{ voter: 'a', vote: 'approve', seq: 1 }, { voter: 'b', vote: 'reject', seq: 2, batch: 'seq:1' }];
+  assert.equal(tallyVotes(policy, collide).state, 'approved', 'an explicit batch named like a generated key must not merge with it');
 });

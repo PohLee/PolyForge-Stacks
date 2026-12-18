@@ -11,7 +11,7 @@ Canonical source: `shared/adlc/decision/`. Graph imports the same module through
 | `legacy.mjs` | Frozen copies of today's Portable and Graph routing |
 | `controls.mjs` | Section 2.4 control map (proposals, all pending) |
 | `shadow.mjs`, `replay.mjs` | Difference classification and replay (P0-3) |
-| `vectors/decision-vectors.v1.json` | Shared test vectors: 42 decision, 11 tally, 4 negotiation |
+| `vectors/decision-vectors.v1.json` | Shared test vectors: 56 decision, 16 tally, 4 negotiation |
 
 `decide` is pure. It reads no clock, does no I/O and never mutates its input. The caller supplies `now`.
 
@@ -71,7 +71,7 @@ Non-delegable actions: `payment`, `grant-permission`, `expand-permission`, `dest
 
 - `negotiateContract(producer, consumer)` returns the highest common supported version or `{ route: 'legacy' }`. A host that does not know the contract keeps today's behavior.
 - Legacy behavior is frozen in `legacy.mjs`. The parity test runs the real Portable engine (harness and signed) over eight synthetic rule shapes on a one-node pack in Manual mode; the Graph side is covered by the Graph repository tests. The 1,311-row matrix comes from the frozen routers, not from the engines. Not modeled: the delegated sync grant's successor mode, escalation, and review tasks (review nodes are approximated with the decision-node formula, so "human" in the matrix means "needs a person to hold the authority", not an exact route name). The existing sync-authorization adapters (`runtime/sync-authorization.mjs`, `src/plugin/sync-authorization.mjs`) and the one-merge clause are untouched.
-- `auditRecord(input, result, { at, supersedes })` returns a deterministic record (`polyforge.decision-audit/1`) holding identifiers, the outcome, reasons and two digests. The record digest commits to the input digest, the time, the contract version and the normalized mode. Reasons carry identifiers only; free-text evidence names become `missing:unnamed`. A superseding decision links the older digest. **Append-only storage is not enforced by this module** (`supersedes` is a field); storage must enforce it.
+- `auditRecord(input, result, { at, supersedes })` returns a deterministic record (`polyforge.decision-audit/1`) holding identifiers, the outcome, reasons and two digests. The record digest commits to the input digest, the time, the contract version and the normalized mode. Reasons carry identifiers only; free-text evidence names and grant ids that are not identifier-shaped become `unnamed`. A superseding decision links the older digest. **Append-only storage is not enforced by this module** (`supersedes` is a field); storage must enforce it.
 - Graph is pinned to the exact vector file by digest (`decisionContractPin`). A test fails if the vectors change on one side only. `contract-pin.json` holds the Portable side.
 
 ## Control map (plan section 2.4)
@@ -98,6 +98,6 @@ The author of this change is not the independent QA. Nobody has judged "equal or
 
 | Criterion | Evidence |
 |---|---|
-| Positive and negative vectors for three modes, overreach and revocation as shared vectors | 42 + 11 + 4 vectors; both hosts run them (`test/lifecycle-decision-contract.test.mjs`, `tests/plugin/decision-shadow.test.mjs`) |
+| Positive and negative vectors for three modes, overreach and revocation as shared vectors | 56 + 16 + 4 vectors; both hosts run them (`test/lifecycle-decision-contract.test.mjs`, `tests/plugin/decision-shadow.test.mjs`) |
 | Old behavior frozen | `legacy.mjs` verified against real engines |
 | Control map and pending changes listed separately | `controls.mjs`, table above |

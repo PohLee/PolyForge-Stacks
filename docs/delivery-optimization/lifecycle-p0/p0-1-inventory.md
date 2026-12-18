@@ -20,7 +20,7 @@ Deployed versions are not inspectable from the repositories. Compare the deploye
 - Portable: `nextRoute` and `harnessAgentRole` in `runtime/engine.mjs` (harness and signed approval paths).
 - Graph: `policyWork` in `src/core/engine.mjs`.
 
-Both copies live in `shared/adlc/decision/legacy.mjs`. Tests start real Portable runs and real `GraphEngine` runs for seven rule shapes and require the frozen copy to agree with the engine, so the matrix is not a reading of the source by eye.
+Both copies live in `shared/adlc/decision/legacy.mjs`. The Portable test starts real engine runs (harness and signed) for eight synthetic rule shapes and requires the frozen copy to agree with the engine; the Graph repository tests cover the Graph side. The matrix itself is computed by the frozen routers over the shipped packs, not by running the engines on each node.
 
 `--root` points the script at another checkout. Running it against a worktree at the baseline commit gives the baseline matrix.
 

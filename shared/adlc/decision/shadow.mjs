@@ -1,7 +1,8 @@
 // Shadow comparison for P0-3. The legacy router keeps exclusive execution authority.
 // This module only classifies how the new contract differs from it. It performs no I/O.
 // Inputs are deep-frozen first, so any write to them throws and is reported as a defect.
-import { decide, checkInvariants, deliveryActionKinds } from './contract.mjs';
+import { decide, checkInvariants, coveringDelegationIds, riskOf, normalizeMode, deliveryActionKinds, nonDelegableActions, canonicalJson } from './contract.mjs';
+import { classifyDecisionType, teamClasses } from './classes.mjs';
 import { controlById } from './controls.mjs';
 
 export const differenceKinds = Object.freeze(['equivalent', 'expected-removal', 'expected-tightening', 'defect', 'unknown']);
@@ -47,54 +48,89 @@ const tighteningBasis = Object.freeze({
 
 const gated = new Set(['g1-commitment', 'g2-behavior', 'g3-visual', 'g4-architecture', 'g5-delivery']);
 
-// Each expected difference must be justified by the input itself, not by what the contract claims. A reason the
-// input does not support is a defect, so a contract that refuses or waits without cause cannot hide as a tightening.
-const askUserReasons = new Set(['no-delegation', 'no-covering-delegation', 'manual-mode-commitment', 'outside-authorized-scope']);
-const evidenceJustified = {
-  'evidence-incomplete': input => input.facts?.evidenceComplete !== true,
-  'risk-unclassified': input => !['low', 'medium', 'high'].includes(input.risk?.level),
-  'high-risk-needs-specialist-evidence': input => input.risk?.level === 'high' && input.facts?.specialistEvidence !== true,
-  'blocking-findings': input => Array.isArray(input.facts?.blockingFindings) && input.facts.blockingFindings.length > 0
+// Each expected difference must be justified by the input itself, not by what the contract claims. Every reason the
+// contract can give is checked here against the input. A reason the input does not support is a defect, so a contract
+// that refuses, waits or asks without cause cannot hide behind an expected-difference label. Tables are Maps, so a
+// reason such as "constructor" never resolves to an inherited property.
+const list = value => (Array.isArray(value) ? value : []);
+const view = input => {
+  const { decisionClass } = classifyDecisionType(input.decision?.type);
+  let mode = null;
+  try { mode = normalizeMode(input.mode); } catch { /* an invalid mode never matches a rule */ }
+  const facts = input.facts && typeof input.facts === 'object' ? input.facts : {};
+  return { input, decisionClass, mode, facts, risk: riskOf(input), kind: input.action?.kind, state: input.state ?? {},
+    delegations: list(input.delegations), accepted: input.accepted?.delegationId ?? null,
+    commitment: gated.has(decisionClass), team: teamClasses.includes(decisionClass) };
 };
-const refusalJustified = {
-  'previously-denied': input => input.state?.denied === true,
-  'on-hold': input => input.state?.held === true,
-  'mode-locked': input => input.state?.modeLock === true,
-  'org-prohibited': input => Array.isArray(input.project?.orgProhibitions) && input.project.orgProhibitions.includes(input.action?.kind),
-  'budget-or-attempts-terminal': input => input.state?.terminal === true,
-  'authority-no-longer-valid': input => input.phase === 'execute' && Array.isArray(input.delegations) && input.delegations.length > 0,
-  'action-class-mismatch': input => deliveryActionKinds.includes(input.action?.kind)
-};
-const removalReasons = { team: 'team-decision', 'delegated-role': 'delegated-decision' };
+// The first limit that must refuse, in the order decide applies them.
+const limit = v => (v.state.denied === true ? 'previously-denied' : v.state.held === true ? 'on-hold' : v.state.modeLock === true ? 'mode-locked'
+  : list(v.input.project?.orgProhibitions).includes(v.kind) ? 'org-prohibited' : v.state.terminal === true ? 'budget-or-attempts-terminal' : null);
+const evidenceGap = v => v.facts.evidenceComplete !== true;
+const riskGap = v => v.risk === 'unknown';
+const mismatch = v => deliveryActionKinds.includes(v.kind) && v.decisionClass !== 'g5-delivery';
+const boundary = v => nonDelegableActions.includes(v.kind) || v.decisionClass === 'governance' || v.decisionClass === 'unclassified';
+const needsSpecialist = v => v.risk === 'high' && v.facts.specialistEvidence !== true;
+// True when nothing before step 5 should have stopped this input.
+const reachesAuthority = v => !limit(v) && !evidenceGap(v) && !riskGap(v) && !mismatch(v) && !boundary(v);
+
+const askJustified = new Map([
+  ['non-delegable', v => !limit(v) && !evidenceGap(v) && !riskGap(v) && !mismatch(v) && (nonDelegableActions.includes(v.kind) || v.decisionClass === 'governance')],
+  ['unclassified-decision-type', v => !limit(v) && !evidenceGap(v) && !riskGap(v) && !mismatch(v) && !nonDelegableActions.includes(v.kind) && v.decisionClass === 'unclassified'],
+  ['manual-mode-commitment', v => reachesAuthority(v) && v.commitment && !needsSpecialist(v) && v.mode === 'manual'],
+  ['outside-authorized-scope', v => reachesAuthority(v) && v.commitment && !needsSpecialist(v) && v.mode !== 'manual' && v.facts.outOfScope === true],
+  ['no-delegation', v => reachesAuthority(v) && v.commitment && !needsSpecialist(v) && v.mode !== 'manual' && v.facts.outOfScope !== true &&
+    v.input.phase !== 'execute' && v.delegations.length === 0],
+  ['no-covering-delegation', v => reachesAuthority(v) && v.commitment && !needsSpecialist(v) && v.mode !== 'manual' && v.facts.outOfScope !== true &&
+    v.input.phase !== 'execute' && v.delegations.length > 0 && coveringDelegationIds(v.input).length === 0]
+]);
+const evidenceJustified = new Map([
+  ['evidence-incomplete', v => !limit(v) && evidenceGap(v)],
+  ['risk-unclassified', v => !limit(v) && !evidenceGap(v) && riskGap(v)],
+  ['high-risk-needs-specialist-evidence', v => reachesAuthority(v) && needsSpecialist(v) && (v.team || v.commitment)],
+  ['blocking-findings', v => reachesAuthority(v) && v.team && list(v.facts.blockingFindings).length > 0]
+]);
+const refusalJustified = new Map([
+  ...['previously-denied', 'on-hold', 'mode-locked', 'org-prohibited', 'budget-or-attempts-terminal'].map(reason => [reason, v => limit(v) === reason]),
+  ['action-class-mismatch', v => !limit(v) && !evidenceGap(v) && !riskGap(v) && mismatch(v)],
+  ['execution-needs-accepted-decision', v => reachesAuthority(v) && v.commitment && !needsSpecialist(v) && v.mode !== 'manual' &&
+    v.facts.outOfScope !== true && v.input.phase === 'execute' && !v.accepted],
+  ['authority-no-longer-valid', v => reachesAuthority(v) && v.commitment && !needsSpecialist(v) && v.mode !== 'manual' && v.facts.outOfScope !== true &&
+    v.input.phase === 'execute' && Boolean(v.accepted) && !coveringDelegationIds(v.input).includes(v.accepted)]
+]);
+const removalReasons = new Map([['team', 'team-decision'], ['delegated-role', 'delegated-decision']]);
+const justified = (table, reason, v) => table.has(reason) && table.get(reason)(v) === true;
 
 export function classifyDifference(legacy, next, input) {
   const invariantProblems = checkInvariants(input, next);
   if (invariantProblems.length) return { kind: 'defect', reasons: invariantProblems };
-  const decisionClass = next.classification.decisionClass;
+  const v = view(input);
+  const decisionClass = v.decisionClass;
   const legacyNone = legacy.decider === 'none';
+  const reason = next.reasons?.[0];
+  // A limit that applies must be the answer. Any other outcome means the contract skipped a refusal.
+  if (limit(v) && !(['deny', 'stop'].includes(next.outcome) && reason === limit(v))) return { kind: 'defect', reasons: ['limit-skipped', limit(v), String(reason)] };
   if (next.outcome === 'proceed') {
     if (legacyNone) return { kind: 'defect', reasons: ['proceeds-where-legacy-has-no-rule'] };
     if (!legacy.human) return { kind: 'equivalent', reasons: ['both-automatic'] };
     const basis = removalBasis[`${decisionClass}:${next.decider}`];
     if (!basis || !controlById(basis.controlId)) return { kind: 'unknown', reasons: [`no-removal-basis:${decisionClass}:${next.decider}`] };
-    if (next.reasons[0] !== removalReasons[next.decider]) return { kind: 'defect', reasons: ['removal-reason-unexpected', String(next.reasons[0])] };
+    if (reason !== removalReasons.get(next.decider)) return { kind: 'defect', reasons: ['removal-reason-unexpected', String(reason)] };
     return { kind: 'expected-removal', reasons: ['human-step-replaced'], ...basis };
   }
   if (next.outcome === 'ask-user') {
+    if (!justified(askJustified, reason, v)) return { kind: 'defect', reasons: ['unjustified-ask', String(reason)] };
     if (legacy.human || legacyNone) return { kind: 'equivalent', reasons: [legacyNone ? 'both-stop' : 'both-ask-person'] };
     if (!gated.has(decisionClass)) return { kind: 'unknown', reasons: [`no-tightening-basis:${decisionClass}`] };
-    if (!askUserReasons.has(next.reasons[0])) return { kind: 'defect', reasons: ['ask-user-reason-unexpected', String(next.reasons[0])] };
     return { kind: 'expected-tightening', reasons: ['agent-decision-needs-delegation'], ...tighteningBasis.commitment };
   }
   if (next.outcome === 'wait-evidence' || next.outcome === 'internal-fix') {
-    const reason = next.reasons[0];
-    if (!evidenceJustified[reason]?.(input)) return { kind: 'defect', reasons: ['unjustified-gate', String(reason)] };
+    if (!justified(evidenceJustified, reason, v)) return { kind: 'defect', reasons: ['unjustified-gate', String(reason)] };
     return legacyNone ? { kind: 'equivalent', reasons: ['both-stop'] }
       : { kind: 'expected-tightening', reasons: [`new-gate:${next.outcome}`], ...tighteningBasis.evidence };
   }
   if (next.outcome === 'deny' || next.outcome === 'stop') {
-    if (next.reasons[0] === 'invalid-context') return { kind: 'defect', reasons: ['replay-input-invalid', ...next.reasons.slice(1)] };
-    if (!refusalJustified[next.reasons[0]]?.(input)) return { kind: 'defect', reasons: ['unjustified-refusal', String(next.reasons[0])] };
+    if (reason === 'invalid-context') return { kind: 'defect', reasons: ['replay-input-invalid', ...next.reasons.slice(1)] };
+    if (!justified(refusalJustified, reason, v)) return { kind: 'defect', reasons: ['unjustified-refusal', String(reason)] };
     return legacyNone ? { kind: 'equivalent', reasons: ['both-stop'] }
       : { kind: 'expected-tightening', reasons: [`new-refusal:${next.outcome}`], ...tighteningBasis.refusal };
   }
@@ -117,6 +153,13 @@ export function runShadow(subjects, { sink, decideFn = decide } = {}) {
         legacy: { route: legacy.route, human: legacy.human, decider: legacy.decider },
         next: { outcome: next.outcome, decider: next.decider, reasons: next.reasons, decisionClass: next.classification.decisionClass },
         difference: classifyDifference(legacy, next, input) };
+      // A replacement decider must agree with the reference contract. Any divergence is a defect, whatever the labels say.
+      if (decideFn !== decide) {
+        const reference = decide(clone(subject.input));
+        const same = canonicalJson([next.outcome, next.decider, next.delegationId ?? null, next.reasons]) ===
+          canonicalJson([reference.outcome, reference.decider, reference.delegationId ?? null, reference.reasons]);
+        if (!same) record.difference = { kind: 'defect', reasons: [...(record.difference.kind === 'defect' ? record.difference.reasons : []), 'decider-diverges-from-contract'] };
+      }
     } catch (error) {
       record = { id: subject.id, host: subject.host, graph: subject.graph, node: subject.node, mode: subject.mode,
         difference: { kind: 'defect', reasons: [`shadow-threw:${error.message}`] } };

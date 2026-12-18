@@ -15,7 +15,7 @@ const actionKinds = Object.freeze({
 });
 
 export function actionKindFor(type) {
-  if (actionKinds[type]) return actionKinds[type];
+  if (Object.hasOwn(actionKinds, type)) return actionKinds[type];
   return classifyDecisionType(type).decisionClass === 'g5-delivery' ? 'accept-candidate' : 'decide';
 }
 

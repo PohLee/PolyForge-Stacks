@@ -22,6 +22,7 @@ export const defaultRiskCeiling = 'low';
 const rank = level => riskLevels.indexOf(level);
 const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const text = value => typeof value === 'string' && value.trim().length > 0;
+const identifier = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 const list = value => (Array.isArray(value) ? value : []);
 
 export function normalizeMode(value) {
@@ -136,6 +137,10 @@ export function decide(input) {
   if (!plain(action) || !text(action.kind)) return invalid('action-missing');
   const delegations = list(input.delegations);
   if (delegations.length && !Number.isFinite(timeOf(input.now))) return invalid('clock-missing');
+  // Two grants with one id make "which grant decided" ambiguous, so the request is refused.
+  const ids = delegations.filter(item => plain(item) && text(item.id)).map(item => item.id);
+  if (new Set(ids).size !== ids.length) return invalid('duplicate-delegation-id');
+  if (input.revocationVersion !== undefined && !(Number.isInteger(input.revocationVersion) && input.revocationVersion >= 0)) return invalid('revocation-version-malformed');
 
   const { decisionClass, stage } = classifyDecisionType(decision.type);
   const given = input.risk?.level;
@@ -156,7 +161,7 @@ export function decide(input) {
   // Step 2: a verifiable fact is never turned into a human click.
   if (facts.evidenceComplete !== true) {
     // Only identifier-shaped names reach the reasons. Free text never lands in an outcome or an audit entry.
-    const missing = list(facts.missing).map(item => (typeof item === 'string' && /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(item) ? `missing:${item}` : 'missing:unnamed'));
+    const missing = list(facts.missing).map(item => (typeof item === 'string' && identifier.test(item) ? `missing:${item}` : 'missing:unnamed'));
     return say('wait-evidence', ['evidence-incomplete', ...missing], { suspends: 'action',
       nextStep: 'Collect the missing evidence automatically. Assign a maintainer if collection fails.', resumeWhen: 'evidence-verified' });
   }
@@ -165,16 +170,17 @@ export function decide(input) {
   if (risk === 'unknown') return say('wait-evidence', ['risk-unclassified'], { suspends: 'action',
     nextStep: 'Classify the impact by rule and widen verification.', resumeWhen: 'risk-classified' });
 
-  // Step 4: the unconditional human boundary.
-  if (nonDelegableActions.includes(action.kind) || decisionClass === 'governance') {
-    return say('ask-user', ['non-delegable'], { decider: 'owner-personal', suspends: 'action',
-      nextStep: 'The person holding this authority decides personally.', resumeWhen: 'authority-holder-decides' });
-  }
-  // A delivery side effect is never settled through a non-delivery decision type.
+  // Step 4: the unconditional human boundary. A delivery side effect is never settled through a non-delivery decision type,
+  // whatever that type's class is, so the mismatch is refused before the class-specific rules.
   if (deliveryActionKinds.includes(action.kind) && decisionClass !== 'g5-delivery') {
     return say('deny', ['action-class-mismatch'], { suspends: 'action',
       nextStep: 'Submit the delivery action under a delivery decision type.', resumeWhen: 'request-corrected' });
   }
+  if (nonDelegableActions.includes(action.kind) || decisionClass === 'governance') {
+    return say('ask-user', ['non-delegable'], { decider: 'owner-personal', suspends: 'action',
+      nextStep: 'The person holding this authority decides personally.', resumeWhen: 'authority-holder-decides' });
+  }
+
   if (decisionClass === 'unclassified') {
     return say('ask-user', ['unclassified-decision-type'], { decider: 'authority-holder', suspends: 'action',
       nextStep: 'Classify this decision type before any automatic handling.', resumeWhen: 'type-classified' });
@@ -207,13 +213,13 @@ export function decide(input) {
   }
   // Execution runs under the grant that accepted the decision. Another grant never takes over silently.
   const accepted = text(input.accepted?.delegationId) ? input.accepted.delegationId : null;
-  if (phase === 'execute' && delegations.length && !accepted) {
+  if (phase === 'execute' && !accepted) {
     return say('deny', ['execution-needs-accepted-decision'], { suspends: 'action',
       nextStep: 'Record the accepted decision and its grant before executing.', resumeWhen: 'decision-recorded' });
   }
   const rejections = [];
   for (const delegation of delegations) {
-    const name = plain(delegation) && text(delegation.id) ? delegation.id : 'unnamed';
+    const name = plain(delegation) && typeof delegation.id === 'string' && identifier.test(delegation.id) ? delegation.id : 'unnamed';
     const reason = delegationRejection(delegation, ctx) ?? (phase === 'execute' && delegation.id !== accepted ? 'not-the-accepted-grant' : null);
     if (!reason) {
       return say('proceed', ['delegated-decision'], { decider: 'delegated-role', delegationId: delegation.id,
@@ -221,7 +227,7 @@ export function decide(input) {
     }
     rejections.push(`${name}:${reason}`);
   }
-  if (phase === 'execute' && delegations.length) {
+  if (phase === 'execute') {
     return say('deny', ['authority-no-longer-valid', ...rejections], { suspends: 'action',
       nextStep: 'Block the pending action. Re-decide with current authority.', resumeWhen: 'new-authority-issued' });
   }
@@ -230,32 +236,57 @@ export function decide(input) {
     nextStep: 'Present one decision with options, a recommendation and the impact of waiting.', resumeWhen: 'authority-holder-decides' });
 }
 
-/** Invariants every outcome must satisfy, independent of the inputs. Shadow runs use it to catch defects. */
+function delegationContext(input, risk, decisionClass) {
+  return { mode: normalizeMode(input.mode), workItem: input.workItem, project: input.project, action: input.action, now: timeOf(input.now),
+    revoked: new Set(list(input.revokedDelegationIds)), revocationVersion: input.revocationVersion,
+    decisionType: input.decision?.type, risk, decisionClass };
+}
+
+/** The risk level the contract acts on, derived from the input alone. */
+export const riskOf = input => (riskLevels.includes(input?.risk?.level) ? input.risk.level : 'unknown');
+
+/** Ids of the delegations that cover this input. Class and risk come from the input, never from a result. */
+export function coveringDelegationIds(input) {
+  const { decisionClass } = classifyDecisionType(input.decision?.type);
+  const ctx = delegationContext(input, riskOf(input), decisionClass);
+  return list(input.delegations).filter(item => plain(item) && !delegationRejection(item, ctx)).map(item => item.id);
+}
+
+/**
+ * Invariants every outcome must satisfy, independent of the path that produced it. Class and risk are recomputed
+ * from the input, so a result that misreports them is itself a problem.
+ */
 export function checkInvariants(input, out) {
   const problems = [];
   if (out.outcome !== 'proceed') return problems;
-  const { decisionClass } = out.classification;
-  if (out.classification.risk === 'unknown') problems.push('proceed-with-unknown-risk');
-  if (input.facts?.evidenceComplete !== true) problems.push('proceed-without-evidence');
+  const { decisionClass } = classifyDecisionType(input.decision?.type);
+  const risk = riskOf(input);
+  const facts = plain(input.facts) ? input.facts : {};
+  if (out.classification?.decisionClass !== decisionClass) problems.push('reported-class-differs-from-input');
+  if (out.classification?.risk !== risk) problems.push('reported-risk-differs-from-input');
+  if (risk === 'unknown') problems.push('proceed-with-unknown-risk');
+  if (facts.evidenceComplete !== true) problems.push('proceed-without-evidence');
   if (nonDelegableActions.includes(input.action?.kind)) problems.push('proceed-on-non-delegable-action');
   if (decisionClass === 'governance' || decisionClass === 'unclassified') problems.push(`proceed-on-${decisionClass}`);
-  if (commitmentClasses.includes(decisionClass) || decisionClass === 'g5-delivery') {
+  if (risk === 'high' && facts.specialistEvidence !== true) problems.push('proceed-at-high-risk-without-specialist-evidence');
+  if (list(facts.blockingFindings).length) problems.push('proceed-with-blocking-findings');
+  const commitment = commitmentClasses.includes(decisionClass) || decisionClass === 'g5-delivery';
+  if (commitment) {
     if (!out.delegationId) problems.push('commitment-without-delegation');
     if (normalizeMode(input.mode) === 'manual') problems.push('commitment-proceeded-in-manual');
+    if (facts.outOfScope === true) problems.push('commitment-proceeded-out-of-scope');
   }
+  if (out.decider === 'team' && !teamClasses.includes(decisionClass)) problems.push('team-decider-outside-team-class');
+  if (out.decider === 'delegated-role' && !out.delegationId) problems.push('delegated-role-without-delegation');
   if (input.state?.denied === true || input.state?.held === true || input.state?.modeLock === true || input.state?.terminal === true) problems.push('proceed-while-held-denied-locked-or-terminal');
   if (list(input.project?.orgProhibitions).includes(input.action?.kind)) problems.push('proceed-on-org-prohibited-action');
   if (deliveryActionKinds.includes(input.action?.kind) && decisionClass !== 'g5-delivery') problems.push('delivery-action-outside-delivery-class');
-  if (out.decider === 'team' && !teamClasses.includes(decisionClass)) problems.push('team-decider-outside-team-class');
-  if (out.decider === 'delegated-role' && !out.delegationId) problems.push('delegated-role-without-delegation');
   if (out.delegationId) {
     // Re-verify the grant independently of the path that produced the outcome.
     const delegation = list(input.delegations).find(item => plain(item) && item.id === out.delegationId);
     if (!delegation) problems.push('delegation-not-in-input');
     else {
-      const reason = delegationRejection(delegation, { mode: normalizeMode(input.mode), workItem: input.workItem, project: input.project,
-        action: input.action, now: timeOf(input.now), revoked: new Set(list(input.revokedDelegationIds)), revocationVersion: input.revocationVersion,
-        decisionType: input.decision?.type, risk: out.classification.risk, decisionClass });
+      const reason = delegationRejection(delegation, delegationContext(input, risk, decisionClass));
       if (reason) problems.push(`delegation-not-valid:${reason}`);
       if (input.phase === 'execute' && input.accepted?.delegationId !== out.delegationId) problems.push('execution-under-unaccepted-grant');
     }
@@ -287,14 +318,16 @@ export function tallyVotes(policy, votes) {
   // Ties break on batch key, then voter, so the result never depends on the order of the input array.
   const grouped = new Map();
   for (const vote of ordered) {
-    const key = vote.batch ?? `seq:${vote.seq}`;
+    // Explicit and generated keys live in separate namespaces, and every key is a string.
+    const key = vote.batch === undefined || vote.batch === null ? `s:${vote.seq}` : `b:${String(vote.batch)}`;
     const group = grouped.get(key) ?? { key, first: vote.seq, votes: [] };
     group.first = Math.min(group.first, vote.seq);
     group.votes.push(vote);
     grouped.set(key, group);
   }
   const batches = [...grouped.values()].sort((a, b) => a.first - b.first || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-  for (const batch of batches) batch.votes.sort((a, b) => (a.seq - b.seq) || String(a.voter).localeCompare(String(b.voter)) || String(a.vote).localeCompare(String(b.vote)));
+  for (const batch of batches) batch.votes.sort((a, b) => (a.vote === 'reject' ? 0 : 1) - (b.vote === 'reject' ? 0 : 1) || (a.seq - b.seq) ||
+    String(a.voter).localeCompare(String(b.voter)) || String(a.vote).localeCompare(String(b.vote)));
   let state = 'pending';
   for (const batch of batches) {
     if (state !== 'pending') { batch.votes.forEach(vote => ignored.push({ voter: vote.voter, reason: 'after-terminal-state' })); continue; }
