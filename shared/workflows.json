@@ -236,6 +236,29 @@
           "ticket-planning",
           "development-loop"
         ]
+      },
+      "codebase-grooming": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "codebase-grooming",
+          "engineering-principles",
+          "check-execution",
+          "review-handoff",
+          "sandboxed-execution"
+        ]
+      },
+      "maintenance-change": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "codebase-grooming",
+          "engineering-delivery",
+          "check-execution",
+          "review-handoff"
+        ]
       }
     }
   },

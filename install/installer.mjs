@@ -785,6 +785,7 @@ export async function main(args) {
     'child-start',
     'child-collect',
     'hook',
+    'grooming',
   ];
   if (runtimeCommands.includes(args[0]) || (args[0] === 'recover' && args.includes('--run'))) {
     if (args[0] === 'handoff') {

@@ -58,6 +58,8 @@ import { requiresVisualContractPins, validateContractPins } from '../shared/adlc
 import { isGitObjectId } from '../shared/adlc-creative-team/contracts/git-object-id.mjs';
 import { sameProjectPath } from './project-path.mjs';
 import { observedRequirement } from './host-observation.mjs';
+import { validatePortableGrooming, validatePortableDownstream } from './grooming-host.mjs';
+import { isGroomingGraph } from '../shared/adlc/runtime/grooming-transitions.mjs';
 
 const productValidators = {
   product_spec_basis: validateProductSpecBasis,
@@ -312,6 +314,8 @@ export function validateDomain({
       observedRequirement(graph, node.id, action) && payload.hostObserved !== true)
     errors.push('This step requires facts observed by the host, not attested claims');
   if (councilGraph(graph) || graph.id === prJuries) run(() => validatePortableCouncil(state, node, action, payload));
+  if (definition.id === 'adlc' && isGroomingGraph(graph.id)) run(() => validatePortableGrooming({ state, graph, node, action, payload }));
+  if (definition.id === 'adlc' && !isGroomingGraph(graph.id)) run(() => validatePortableDownstream({ state, graph, node, action, payload }));
   if (state.inputs?.projectReadiness !== undefined || state.inputs?.implementationPrerequisites !== undefined) run(() => {
     const index = readinessIndex(graph, state.inputs);
     if (action === 'start' || action === 'recover') verifyReadinessInventory(state.project, state.inputs.projectReadiness);

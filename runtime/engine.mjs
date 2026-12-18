@@ -50,6 +50,7 @@ import {
   HostEvidenceError, collectClaims, hostObserver, isHostAttestation, mergeClaims, observableClaimKeys,
   observationContext, observationVersion, observedRequirement, observedStartGraphs, observeStart, suppliedClaims,
 } from './host-observation.mjs';
+import { groomingStartClaims, recordArchitectureOffer, recordDownstreamGrooming, syncGroomingLedger, withholdSelfReview } from './grooming-host.mjs';
 
 const defaultRelease = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hash = (data) => createHash('sha256').update(data).digest('hex');
@@ -290,8 +291,33 @@ function mutation(opts, action, fn, proposal) {
     if (receipt && !receipt.accepted()) return receipt.request(opts.replyContext);
     if (c.harnessAttestation && !c.harnessAttestation.accepted()) return c.harnessAttestation.request(opts.replyContext);
     save(opts.project, c.state);
-    return result ?? c.state;
+    return afterGroomingTransition(opts.project, c.state, action, proposal, result ?? c.state);
   });
+}
+// Grooming ledger writes and architecture offers follow a saved transition. A failed write
+// leaves the run applied and reports the idempotent repair command.
+function afterGroomingTransition(project, state, action, proposal, result) {
+  const extra = {};
+  try {
+    if (state.graphId === 'codebase-grooming' && ['submit', 'decide'].includes(action) && proposal?.nodeId) {
+      const decision = action === 'decide' ? state.decisions.at(-1) : undefined;
+      const ledger = syncGroomingLedger(state, { action, nodeId: proposal.nodeId, outcome: decision?.outcome,
+        decisionId: decision?.nodeId === proposal.nodeId ? decision.id : undefined, attempt: state.attempts?.[proposal.nodeId] });
+      if (ledger) extra.groomingLedger = ledger;
+    }
+    if (state.inputs?.grooming_handoff && state.graphId !== 'codebase-grooming' && state.graphId !== 'maintenance-change' && action === 'submit' && proposal?.nodeId) {
+      const ledger = recordDownstreamGrooming(state, { action, nodeId: proposal.nodeId });
+      if (ledger) extra.groomingLedger = ledger;
+    }
+    if (state.graphId === 'architecture-improvement' && !state.active.length) {
+      const offer = recordArchitectureOffer(project, state);
+      if (offer && ['pending', 'later'].includes(offer.status)) extra.groomingOffer = offer;
+    }
+  } catch (error) {
+    extra.groomingLedgerError = { message: error.message, repair: state.graphId === 'architecture-improvement'
+      ? 'polyforge grooming offers' : 'polyforge grooming sync --run ' + state.runId };
+  }
+  return Object.keys(extra).length && result === state ? Object.assign(result, extra) : result;
 }
 function artifactValue(state, key) {
   return state.artifacts[key]?.value ?? state.inputs[key];
@@ -582,6 +608,14 @@ export function start({
     event(state, 'start', {});
     advance({ state, definition, graph });
     save(project, state);
+    if (state.graphId === 'codebase-grooming') {
+      try { const ledger = syncGroomingLedger(state, { action: 'start' }); if (ledger) state.groomingLedger = ledger; }
+      catch (error) { state.groomingLedgerError = { message: error.message, repair: 'polyforge grooming sync --run ' + runId }; }
+    } else if (state.inputs?.grooming_handoff && state.graphId !== 'maintenance-change') {
+      // The receiving run and its PR are recorded so a later run for the PR cannot omit the handoff.
+      try { const ledger = recordDownstreamGrooming(state, { action: 'start', at: state.events[0]?.time }); if (ledger) state.groomingLedger = ledger; }
+      catch (error) { state.groomingLedgerError = { message: error.message, repair: 'polyforge grooming sync --run ' + runId }; }
+    }
     return state;
   });
 }
@@ -626,7 +660,7 @@ function workflowStatus(opts) {
   const c = readCheckpoint(opts);
   requireSchedulingHost(c);
   return {
-    ...c.state,
+    ...withholdSelfReview(c.state),
     ...(delegatedSync.has(c.state) && { syncGrantId: delegatedSync.get(c.state).grant.id }),
     ...(c.state.scheduling ? { scheduler: schedulerStatus({ project: c.state.project, deliveryKey: c.state.runId }) } : {}),
     ...portableReviewSummary(c.state),
@@ -772,6 +806,9 @@ function nextRoute(state, node, opts) {
     return { nodeId, action: 'wait-input', reason: error.message };
   }
   if (node.type === 'workflow') return { nodeId, action: 'child-start' };
+  if (state.graphId === 'codebase-grooming' && nodeId === 'first-assessment')
+    return { nodeId, action: 'dispatch', subagent: { freshContext: true, readOnly: true, withhold: ['le_self_review'],
+      declare: ['actor', 'session', 'isolationEvidence'], inputs: ['grooming_report', 'audit_scope', 'check_manifest'] }, instruction: node.purpose };
   if ((state.graphId === prJuries || (state.graphId === 'implementation' && state.graphVersion === '0.1.14')) && councilSeats.includes(nodeId)) {
     if (!councilStarted(state)) return { nodeId, action: 'wait-juries-start', reason: node.purpose };
     if (state.approvalMode === 'harness' && !personalModels(state) && !state.reviewCatalog) {
@@ -1294,6 +1331,10 @@ function verifyStartAttestation(options) {
   }
 }
 function harnessBaselineClaims(mode, inputs) {
+  // A grooming settings deviation needs the owner to confirm the cited PE decision and, where
+  // the change widens a limit, the human decision too.
+  const grooming = groomingStartClaims(inputs);
+  if (grooming) return grooming;
   const baseline = inputs.initial_contract_baseline;
   if (baseline && (baseline.version === 2 || mode !== 'manual'))
     return { currentContracts: true, initialBaselineReviewed: true,
@@ -1362,6 +1403,9 @@ function decisionBytes(state, node, payload, checkpoint) {
     isolationEvidence: payload.isolationEvidence,
     harnessExecution: payload.authority?.method === 'harness-agent' ? payload.harnessExecution : undefined,
     confirmsClaims: payload.confirmsClaims,
+    // Grooming per-batch decisions are part of what the decider confirms or signs. Absent
+    // fields serialize to nothing, so existing decision bytes are unchanged.
+    grooming: payload.grooming,
     subjects,
     scope: subjects ? { project: state.project, runId: state.runId, definitionDigest: state.definitionDigest } : undefined,
   });

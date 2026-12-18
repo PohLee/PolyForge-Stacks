@@ -474,6 +474,64 @@ Every eligible step must be a proven clean two-parent merge of main. Automatic d
 
 To avoid owner attestations for independent review, the evidence service signs the existing `sign-attestation` message for the exact checkpoint, actor, session, evidence and artifacts. It supplies `reviewIndependence` and, for an agent G5, `currentRisk`, `executionId` and `pullSnapshot.authorAgentId`. Provide its public key as an attestor with role `evidence-attestor` in the protected project authority file. Set `POLYFORGE_AUTHORITY` for verification of those signatures on the existing personal run. Setting it at initial start selects signed mode. The observer still verifies the PR and pins independently. Without the service the delegated path stops for evidence. Automatic successor creation is limited to personal runs. Signed starts require their own authority.
 
+## Codebase grooming
+
+`codebase-grooming@0.1.0` audits a pinned revision. The Lead Engineer submits and an independent Principal Engineer reviews. A run defaults to `audit-only` and ends with a reviewed report. See [Codebase grooming](codebase-grooming.md#implementation-status) for what is enforced.
+
+```json
+{ "grooming_request": { "kind": "grooming-request", "version": 1, "projectId": "orders", "repository": "github.com/acme/orders",
+  "baselineSha": "<full SHA>", "scope": { "kind": "full", "paths": [], "exclusions": [] } } }
+```
+
+```sh
+polyforge start --stack adlc --graph codebase-grooming --mode manual --run groom-1 --inputs inputs.json
+polyforge grooming inspect --run groom-1        # expected host routes, selectable batches, pending approvals
+polyforge grooming offers                       # follow-up offers after architecture-improvement
+polyforge grooming offer-answer --offer ID --data answer.json   # answerId and choice: start-full, start-affected, continue, later or skip
+polyforge grooming ledger --project-id orders --repository github.com/acme/orders
+polyforge grooming due --project-id orders --repository github.com/acme/orders
+polyforge grooming record --data events.json    # observations, exemptions, receipts, delivery and closure
+polyforge grooming sync --run groom-1           # re-append ledger events after an interrupted write
+polyforge grooming check --kind removal|lint|merge|settings --data FILE
+polyforge grooming lint-ci --data scan.json
+polyforge grooming dispatch-due --project-id orders --repository github.com/acme/orders
+```
+
+Host routes such as `entry-route` and `revalidate-approval` accept only the outcome the evidence produces. Put per-batch selections, approvals, owner decisions and revalidations in the decision's `grooming` field. They are part of the confirmed or signed decision. Settings that differ from the defaults need a `settingsChange` record citing an independent PE decision. The local owner confirms the start. To deliver work from a completed report, start a new run with `auditIntent: "audit-and-remediate"` and `linkedReport`.
+
+For subsequent runs, copy the current `settings` from `grooming ledger` into both `previousSettings` and `settings` in the request. To change policy, supply the proposed values in `settings` and bind the approval record to those exact values. The host compares the previous values with the project ledger. Only reviewed findings contribute to the recurrence count. Use `grooming record` with the latest `expectedRevision` for external observations.
+
+### CI checks and scheduled follow-up
+
+Run `polyforge grooming lint-ci --data scan.json` after the approved project linter. Use a trusted runner with the persistent project ledger. Obtain `expectedRevision` from `grooming ledger`. Keep the scanner, rule list, base revision and ledger under host control. Check out the exact head and produce the scan on that runner. Never accept a report or ledger supplied by the PR author.
+
+```json
+{
+  "projectId": "orders", "repository": "github.com/acme/orders", "expectedRevision": 12,
+  "scan": "pr", "ruleIds": ["enum-wire-name"],
+  "headSha": "<checked-out SHA>", "baseSha": "<base SHA>",
+  "baseViolations": [],
+  "violations": [
+    {
+      "ruleId": "enum-wire-name", "fingerprint": "<occurrence fingerprint>",
+      "constructDigest": "sha256:<64 lower-case hex digits>", "renameDisputed": false
+    }
+  ]
+}
+```
+
+Scan the same rules at both revisions. Use the [occurrence fingerprint](../shared/adlc/runtime/grooming-ledger.mjs) for stable identity and hash the normalized source construct separately for detecting edits. Ignore changes in line position. A PR scan must cover every occurrence of each listed rule. Use `partial` for narrower coverage. Missing matches then stay pending. Both modes reject new violations, unresolved renames and edits that still violate an expired exemption. A complete PR scan also rejects stale exemptions. An untouched expired occurrence produces a warning. A nonzero exit fails the CI step.
+
+For a scheduled repository scan use `full` and omit the two base fields. Run it against a trusted checkout with write access to the ledger. It queues cleanup for unused or expired exemptions. No scan installs rules or edits source files.
+
+Have the host scheduler run `polyforge grooming dispatch-due --project-id orders --repository github.com/acme/orders` regularly. Set `POLYFORGE_GROOMING_DISPATCH` in the trusted host environment to an absolute executable path. It receives one JSON request on stdin containing `projectId`, `repository`, `requestId` and `task`. The adapter handles the following kinds.
+
+* `observation-review` requests an authorized scoped audit for the symbol in `recordId`.
+* `exemption-notice` notifies the named owner before expiry.
+* `exemption-cleanup` opens or updates a cleanup item for the Lead Engineer.
+
+Return JSON on stdout with the same `requestId` and a durable `ref` only after acceptance. Deduplicate deliveries by `requestId` across retries, including a crash before the local receipt is saved. Failed requests stay pending in `grooming due`. The scheduler leaves architecture offers for a human and cannot approve remediation or mark findings fixed.
+
 ## Risk decisions
 
 Before asking for a risk downgrade, verification waiver, exception or deferral of technical debt, explain the failure scenario, who could be affected and how. Show the evidence and remaining uncertainty. State which checks would change and why this reviewer has authority. A scheduled engineering review belongs to the assigned engineer. Escalate to the project owner only under an applicable decision rule.

@@ -52,6 +52,10 @@ In Core, configure canonical metadata under `adlcProjects[projectId].modelIdenti
 
 Changing reasoning effort, a role name or an alias provides no new identity. The dispatch record retains the fallback reason. The product council checks the actual heartbeat model against the dispatch, binds the trusted receipt to the opinion and verifies separate reviewers and executions against the same frozen revisions. A reviewer cannot authorize fallback by writing a field in an opinion. Hosts must maintain accurate vendor and family metadata. The planner cannot discover unconfigured providers.
 
+## Codebase grooming
+
+[Codebase grooming](codebase-grooming.md) adds `codebase-grooming@0.1.0` and `maintenance-change@0.1.0`. Their policy, contracts, ledger and delivery checks live in the shared runtime under `shared/adlc/runtime/grooming*.mjs`. The Portable domain hook and `createAdlcHostApi` both call `checkGroomingTransition` before a transition and append `groomingLedgerEvents` after it. The Graph host must supply the services listed in [Graph host interface](codebase-grooming.md#graph-host-interface).
+
 ## Maintain both projections
 
 The package includes standalone copies of Core’s pure evidence and workflow contract modules. Core checks their normalized source bytes before embedding a catalog. Use node scripts/sync-core.mjs /path/to/Core --check to diagnose a mismatch. Inspect upstream changes before using --write, extend positive and negative cases, and review the lock. Host adapters still have distinct responsibilities. Cover any new external requirement with a verified observation or stop the affected transition.

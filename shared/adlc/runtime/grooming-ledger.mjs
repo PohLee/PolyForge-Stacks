@@ -1,0 +1,365 @@
+import {
+  fail, requireThat, present, isObject, stableJson, groomingDigest, time, iso,
+  resolveGroomingSettings, expired, GroomingBlocked,
+} from './grooming-policy.mjs';
+
+// The project grooming ledger outlives a single audit. Every update carries a stable
+// event ID and the revision it was based on. Writers reconcile a conflict before retrying.
+
+const DAY = 86_400_000;
+export const ledgerEventTypes = Object.freeze([
+  'finding-recorded', 'finding-status', 'decision-recorded', 'revalidation', 'observation', 'occurrence',
+  'exemption', 'handoff', 'handoff-receipt', 'delivery', 'closure', 'architecture-offer', 'offer-answer',
+  'settings-change', 'run-link', 'due-work', 'prevention-status', 'incident-referral', 'return',
+  'pr-binding', 'maintenance-admission',
+]);
+
+export function emptyLedger({ projectId, repository }) {
+  requireThat(present(projectId) && present(repository), 'A grooming ledger needs projectId and repository');
+  return { kind: 'grooming-ledger', version: 1, projectId, repository, revision: 0, events: [] };
+}
+
+export function validateLedger(ledger) {
+  requireThat(isObject(ledger) && ledger.kind === 'grooming-ledger' && ledger.version === 1, 'Invalid grooming ledger');
+  requireThat(Number.isSafeInteger(ledger.revision) && ledger.revision === ledger.events.length, 'Ledger revision does not match its events');
+  const ids = new Set();
+  for (const event of ledger.events) {
+    requireThat(!ids.has(event.eventId), 'Duplicate ledger event ' + event.eventId);
+    ids.add(event.eventId);
+  }
+  return ledger;
+}
+
+/**
+ * Append one event. A replay of the same event ID with identical content is a no-op.
+ * Reusing an event ID for different content, or a stale base revision, is a conflict.
+ */
+export function appendLedgerEvent(ledger, event, expectedRevision) {
+  validateLedger(ledger);
+  requireThat(isObject(event) && present(event.eventId) && ledgerEventTypes.includes(event.type), 'Ledger event needs an eventId and known type');
+  time(event.at, 'event at');
+  const prior = ledger.events.find(row => row.eventId === event.eventId);
+  if (prior) {
+    if (!sameLedgerEvent(prior, event))
+      throw new GroomingBlocked('ledger_event_conflict', 'Event ' + event.eventId + ' already exists with different content. Reconcile against the latest record.');
+    return { ledger, appended: false, event: prior };
+  }
+  if (expectedRevision !== undefined && expectedRevision !== ledger.revision)
+    throw new GroomingBlocked('ledger_revision_conflict', 'Ledger moved from revision ' + expectedRevision + ' to ' + ledger.revision + '. Reload and reconcile before retrying.', { revision: ledger.revision });
+  const stored = { ...event, revision: ledger.revision + 1 };
+  return { ledger: { ...ledger, revision: stored.revision, events: [...ledger.events, stored] }, appended: true, event: stored };
+}
+
+// A replay keeps the original event, including its time. The recorded time and revision are
+// not part of the content a retry must reproduce, so a retried append at a later time is a
+// no-op instead of a conflict. Any other difference is a conflict.
+function eventBody(event) {
+  const { revision: _revision, at: _at, ...body } = event;
+  return stableJson(body);
+}
+export const sameLedgerEvent = (stored, event) => eventBody(stored) === eventBody(event);
+
+/**
+ * The events still to append, in order. Replays of stored events (same ID and content) are
+ * dropped; a stored ID with different content throws ledger_event_conflict. Hosts call this
+ * before services.groomingLedger.append so a retried transition never conflicts on its time.
+ */
+export function unrecordedLedgerEvents(ledger, events) {
+  validateLedger(ledger);
+  const stored = new Map(ledger.events.map(e => [e.eventId, e]));
+  const seen = new Map();
+  const pending = [];
+  for (const event of events) {
+    requireThat(isObject(event) && present(event.eventId) && ledgerEventTypes.includes(event.type), 'Ledger event needs an eventId and known type');
+    const prior = stored.get(event.eventId) ?? seen.get(event.eventId);
+    if (prior) {
+      if (!sameLedgerEvent(prior, event))
+        throw new GroomingBlocked('ledger_event_conflict', 'Event ' + event.eventId + ' already exists with different content. Reconcile against the latest record.');
+      continue;
+    }
+    seen.set(event.eventId, event);
+    pending.push(event);
+  }
+  return pending;
+}
+
+/** Fold the append-only events into current records. Earlier revisions stay in the events. */
+export function foldLedger(ledger) {
+  validateLedger(ledger);
+  const state = { findings: {}, observations: {}, occurrences: {}, exemptions: {}, offers: {}, handoffs: {},
+    decisions: {}, revalidations: [], returns: [], settings: [], runs: [], due: {}, prevention: {}, incidents: [], prBindings: {}, admissions: {} };
+  for (const e of ledger.events) {
+    switch (e.type) {
+      case 'finding-recorded': state.findings[e.findingId] = { ...(state.findings[e.findingId] ?? {}), ...e.record, findingId: e.findingId, history: [...(state.findings[e.findingId]?.history ?? []), e.eventId] }; break;
+      case 'finding-status': {
+        const current = state.findings[e.findingId] ?? { findingId: e.findingId, history: [] };
+        if (e.status === 'closed') checkClosure(e.closure, current);
+        state.findings[e.findingId] = { ...current, status: e.status, statusReason: e.reason, history: [...current.history, e.eventId] };
+        break;
+      }
+      case 'decision-recorded': state.decisions[e.decision.id] = e.decision; break;
+      case 'revalidation': state.revalidations.push(e.record); break;
+      case 'observation': state.observations[e.symbolId] = { ...(state.observations[e.symbolId] ?? {}), ...e.record, symbolId: e.symbolId }; break;
+      case 'occurrence': state.occurrences[e.fingerprint] = { ...(state.occurrences[e.fingerprint] ?? {}), ...e.record, fingerprint: e.fingerprint }; break;
+      case 'exemption': state.exemptions[e.exemptionId] = { ...(state.exemptions[e.exemptionId] ?? {}), ...e.record, exemptionId: e.exemptionId }; break;
+      case 'architecture-offer': state.offers[e.offer.offerId] ??= e.offer; break;
+      case 'offer-answer': {
+        const offer = state.offers[e.offerId];
+        requireThat(offer, 'Unknown offer ' + e.offerId);
+        state.offers[e.offerId] = { ...offer, ...e.result };
+        break;
+      }
+      case 'handoff': state.handoffs[e.workRef] ??= { ...e.record, workRef: e.workRef, receipts: [] }; break;
+      case 'handoff-receipt': {
+        const handoff = state.handoffs[e.workRef];
+        requireThat(handoff, 'Receipt for unknown handoff ' + e.workRef);
+        handoff.receipts = [...handoff.receipts, e.receipt];
+        break;
+      }
+      case 'delivery': case 'closure': (state.findings[e.findingId] ??= { findingId: e.findingId, history: [] }).history.push(e.eventId); break;
+      case 'settings-change': state.settings.push(e.record); break;
+      case 'run-link': state.runs.push(e.record); break;
+      case 'due-work': state.due[e.dueKey] ??= e.record; break;
+      case 'prevention-status': state.prevention[e.ruleId] = { ...(state.prevention[e.ruleId] ?? {}), ...e.record }; break;
+      case 'incident-referral': state.incidents.push(e.record); break;
+      case 'return': state.returns.push(e.record); break;
+      // A pull request bound to an approved delivery member. Keyed by repository and PR so a
+      // later run for the same PR finds the grooming origin even when its input omits it.
+      case 'pr-binding': {
+        const key = prBindingKey(e.record.repository, e.record.pullNumber);
+        const prior = state.prBindings[key];
+        requireThat(!prior || prior.workRef === e.record.workRef, 'Pull request ' + key + ' is already bound to another grooming delivery');
+        state.prBindings[key] = prior ?? { ...e.record };
+        break;
+      }
+      case 'maintenance-admission': state.admissions[e.record.receiptId] ??= e.record; break;
+      default: fail('Unknown ledger event ' + e.type);
+    }
+  }
+  return state;
+}
+
+export const prBindingKey = (repository, pullNumber) => repository + '#' + pullNumber;
+
+/** Due work is deduplicated by record and due date. A date alone never closes or removes anything. */
+export const dueKey = (recordId, dueAt) => recordId + '@' + iso(time(dueAt, 'dueAt'));
+
+export function dueWork(state, now) {
+  const at = time(now, 'now');
+  const due = [];
+  for (const o of Object.values(state.observations))
+    if (o.nextReviewAt && time(o.nextReviewAt, 'nextReviewAt') <= at && !['cancelled', 'removed'].includes(o.status))
+      due.push({ dueKey: dueKey(o.symbolId, o.nextReviewAt), kind: 'observation-review', recordId: o.symbolId, dueAt: o.nextReviewAt,
+        action: 'Request a scoped review under an authorized identity. LE refreshes integrations, protections and proof.' });
+  for (const x of Object.values(state.exemptions)) {
+    if (x.status === 'removed') continue;
+    if (x.noticeAt && time(x.noticeAt, 'noticeAt') <= at && !x.noticeSent)
+      due.push({ dueKey: dueKey(x.exemptionId + ':notice', x.noticeAt), kind: 'exemption-notice', recordId: x.exemptionId, dueAt: x.noticeAt, owner: x.owner });
+    if (x.expiresAt && time(x.expiresAt, 'expiresAt') <= at)
+      due.push({ dueKey: dueKey(x.exemptionId + ':expired', x.expiresAt), kind: 'exemption-cleanup', recordId: x.exemptionId, dueAt: x.expiresAt, owner: 'lead-engineer' });
+  }
+  for (const o of Object.values(state.offers))
+    if (['pending', 'later'].includes(o.status))
+      due.push({ dueKey: 'offer:' + o.offerId, kind: 'architecture-offer', recordId: o.offerId, dueAt: o.createdAt });
+  return due.sort((a, b) => a.dueKey.localeCompare(b.dueKey));
+}
+
+/**
+ * PE closes a finding only when the delivered revision is identified, the original check and
+ * affected regressions pass and any agreed observation window has elapsed.
+ */
+export function checkClosure(closure, finding = {}) {
+  requireThat(isObject(closure) && present(closure.deliveredRevision) && present(closure.verificationRef), 'Closing a finding needs the delivered revision and verification results');
+  requireThat((closure.verifiedBy?.roles ?? []).includes('principal-engineer') && present(closure.verifiedBy.id), 'Only the PE verifies closure');
+  requireThat(closure.originalCheck === 'pass' && closure.regressions === 'pass' && closure.compatibility !== 'fail', 'The original check, regressions and compatibility checks must pass');
+  requireThat(closure.observationWindowElapsed !== false, 'Wait for the agreed observation window');
+  requireThat(closure.workaroundStillPrimary !== true, 'A workaround still serving as the primary path keeps the item open');
+  requireThat(!['deferred', 'rejected', 'returned', 'unresolved'].includes(finding.status), 'A ' + finding.status + ' item cannot be marked fixed');
+  return closure;
+}
+
+// ---- Dead code observation -------------------------------------------------
+
+function mergeIntervals(intervals) {
+  const sorted = intervals.map(i => ({ from: time(i.from, 'interval from'), to: time(i.to, 'interval to') }))
+    .sort((a, b) => a.from - b.from);
+  const merged = [];
+  for (const i of sorted) {
+    requireThat(i.to >= i.from, 'Continuity interval ends before it starts');
+    const last = merged.at(-1);
+    if (last && i.from <= last.to) last.to = Math.max(last.to, i.to);
+    else merged.push({ ...i });
+  }
+  return merged;
+}
+
+/** Find the first reliable instant after which coverage is uninterrupted up to `now`. */
+export function continuityGap(intervals, from, now) {
+  const merged = mergeIntervals(intervals);
+  const covering = merged.find(i => i.from <= from && i.to >= now);
+  if (covering) return null;
+  const tail = merged.findLast(i => i.to >= now);
+  return { restartFrom: tail ? iso(tail.from) : null };
+}
+
+/**
+ * Decide the removal status of one candidate. Protection and unknown integration come first,
+ * the clock starts from evidence, and eligibility needs continuous coverage of every
+ * applicable environment and consumer. Shortening grace never accelerates an existing clock.
+ */
+export function assessRemovalCandidate(candidate, { settings, now, previous } = {}) {
+  const s = resolveGroomingSettings(settings);
+  const at = time(now, 'now');
+  requireThat(isObject(candidate) && present(candidate.symbolId), 'Removal candidate needs a stable symbolId');
+  const reasons = [];
+  const activeProtection = (candidate.protections ?? []).find(p => !p.releasedAt);
+  if (candidate.newUseAt && (!previous?.observedFrom || time(candidate.newUseAt, 'newUseAt') >= time(previous.observedFrom, 'observedFrom')))
+    return { symbolId: candidate.symbolId, status: 'cancelled', reasons: ['New use cancels the candidate'] };
+  if (activeProtection) {
+    requireThat(present(activeProtection.owner) && present(activeProtection.purposeRef) && present(activeProtection.reviewAt) && present(activeProtection.releaseCondition),
+      'Protection needs owner, proof of purpose, review date and release condition');
+    return { symbolId: candidate.symbolId, status: 'protected', nextReviewAt: activeProtection.reviewAt, reasons: ['Protected: ' + activeProtection.kind] };
+  }
+  if (!present(candidate.introducedAt)) return { symbolId: candidate.symbolId, status: 'unresolved', reasons: ['Unknown introduction date'] };
+  if ((candidate.possibleConsumers ?? []).some(c => c.status !== 'excluded'))
+    return { symbolId: candidate.symbolId, status: 'unresolved', reasons: ['Possible consumers need investigation'] };
+  if (at - time(candidate.introducedAt, 'introducedAt') < s.newSymbolReviewDays * DAY && candidate.integrationStatus !== 'documented')
+    return { symbolId: candidate.symbolId, status: 'unresolved', reasons: ['Recently introduced without documented integration status'] };
+  if (candidate.materialChangeAt && previous?.observedFrom && time(candidate.materialChangeAt, 'materialChangeAt') > time(previous.observedFrom, 'observedFrom'))
+    reasons.push('Material change restarts observation');
+  // Rescanning an unchanged candidate preserves its start. Otherwise accept a historical
+  // observation only with a dated, verifiable record, or start at the current scan.
+  const historical = candidate.firstNonUseObservedAt && present(candidate.historicalRecordRef) ? candidate.firstNonUseObservedAt : undefined;
+  const initial = previous?.observedFrom && !reasons.length ? previous.observedFrom : historical ?? iso(at);
+  const observedFrom = Math.max(...[initial, candidate.introducedAt, candidate.materialChangeAt, candidate.lastKnownUseAt,
+    ...(candidate.protections ?? []).map(p => p.releasedAt)].filter(Boolean).map(v => time(v, 'observation start')));
+  let eligibleAt = observedFrom + s.deadCodeGraceDays * DAY;
+  // A shorter grace period applies prospectively only.
+  if (previous?.eligibleAt && time(previous.eligibleAt, 'eligibleAt') > eligibleAt && !reasons.length) eligibleAt = time(previous.eligibleAt, 'eligibleAt');
+  const base = { symbolId: candidate.symbolId, observedFrom: iso(observedFrom), eligibleAt: iso(eligibleAt), graceDays: s.deadCodeGraceDays, reasons };
+  if (at < eligibleAt) return { ...base, status: 'observing', nextReviewAt: iso(eligibleAt) };
+  const required = candidate.requiredCoverage ?? [];
+  if (!required.length) return { ...base, status: 'hold', reasons: [...reasons, 'No applicable environments or consumers declared for continuity'] };
+  for (const need of required) {
+    const intervals = (candidate.continuity ?? []).filter(i => i.environment === need.environment && i.consumer === need.consumer);
+    const gap = continuityGap(intervals, observedFrom, at);
+    if (gap) return { ...base, status: 'hold', restartFrom: gap.restartFrom,
+      reasons: [...reasons, 'Coverage gap for ' + need.environment + '/' + need.consumer + '. Backfill or start a new uninterrupted window.'] };
+  }
+  const missing = ['reachabilityReviewRef', 'isolatedRemovalRef', 'recoveryRehearsalRef'].filter(key => !present(candidate[key]));
+  if (missing.length) return { ...base, status: 'hold', reasons: [...reasons, 'Missing ' + missing.join(', ')] };
+  return { ...base, status: 'eligible' };
+}
+
+// ---- Recurring patterns ----------------------------------------------------
+
+export const occurrenceFingerprint = ({ repository, patternId, enclosingSymbol, construct }) => {
+  requireThat([repository, patternId, enclosingSymbol, construct].every(present), 'Occurrence fingerprint needs repository, pattern, enclosing symbol and construct');
+  return groomingDigest({ repository, patternId, enclosingSymbol, construct });
+};
+
+const countable = o => o.peConfirmed === true && !['protected', 'unresolved', 'approved-exception', 'false-positive', 'disputed', 'overturned', 'excluded'].includes(o.status);
+
+/**
+ * Count distinct PE-confirmed occurrences of one pattern across full and scoped audits,
+ * including verified historical cases since fixed. Generated copies collapse to their source.
+ */
+export function countPatternOccurrences(occurrences, patternId) {
+  const seen = new Set();
+  for (const o of Object.values(occurrences)) {
+    if (o.patternId !== patternId || !countable(o)) continue;
+    seen.add(o.sourceFingerprint ?? o.fingerprint);
+  }
+  return seen.size;
+}
+
+export function preventionCandidates(occurrences, settings) {
+  const threshold = resolveGroomingSettings(settings).lintOccurrenceThreshold;
+  const patterns = [...new Set(Object.values(occurrences).map(o => o.patternId))].sort();
+  return patterns.map(patternId => ({ patternId, count: countPatternOccurrences(occurrences, patternId), threshold }))
+    .map(row => ({ ...row, qualifies: row.count >= row.threshold }));
+}
+
+// ---- Lint exemptions -------------------------------------------------------
+
+export function exemptionNoticeAt(exemption, settings) {
+  const s = resolveGroomingSettings(settings);
+  const expires = time(exemption.expiresAt, 'expiresAt'), granted = time(exemption.grantedAt, 'grantedAt');
+  return iso(Math.max(granted, expires - s.lintExemptionNoticeDays * DAY));
+}
+
+/** CI and follow-up for one observed occurrence. Identity is rule, symbol and source construct. */
+export function classifyLintObservation({ violation, exemption, touched, scan = 'pr', removedFromSource = false, now, renameDisputed = false }) {
+  const at = time(now, 'now');
+  const expiredExemption = exemption && time(exemption.expiresAt, 'expiresAt') <= at;
+  if (renameDisputed && violation) return { action: 'block', reason: 'Disputed rename suspends the exemption until PE verifies a one-to-one move' };
+  if (removedFromSource && exemption) {
+    if (scan === 'partial') return { action: 'pending-coverage', reason: 'A partial scan cannot prove the exemption unused' };
+    return { action: 'require-exemption-removal', reason: 'Remove the exemption in the same PR' };
+  }
+  if (!violation) return { action: 'pass' };
+  if (!exemption) return { action: 'block', reason: 'New or reintroduced violation' };
+  if (expiredExemption && touched) return { action: 'block', reason: 'Changed occurrence with an expired exemption still violates the rule' };
+  if (expiredExemption && ['full', 'scheduled'].includes(scan)) return { action: 'cleanup-item', reason: 'Create or update one cleanup item per rule and fingerprint' };
+  if (expiredExemption) return { action: 'warn', reason: 'Expired exemption on unrelated work; link the cleanup item' };
+  return { action: 'pass', reason: 'Exempt occurrence' };
+}
+
+// ---- Architecture follow-up offer -------------------------------------------
+
+export const architectureOfferOutcomes = Object.freeze({
+  'architecture-work-authorized': 'architecture-work-authorized',
+  'architecture-work-held': 'architecture-work-held',
+});
+export const offerChoices = Object.freeze(['start-full', 'start-affected', 'continue', 'later', 'skip']);
+export const architectureOfferId = (projectId, runId) => 'arch-offer-' + groomingDigest({ projectId, runId }).slice(7, 31);
+
+/** One offer per project and completed architecture run. Interrupted, failed or cancelled runs get none. */
+export function planArchitectureOffer({ projectId, repository, run, existing, now }) {
+  if (!run || run.graphId !== 'architecture-improvement') return null;
+  const end = (run.ends ?? []).find(e => Object.hasOwn(architectureOfferOutcomes, e.nodeId));
+  if (!end || run.status === 'cancelled' || run.status === 'failed') return null;
+  const offerId = architectureOfferId(projectId, run.id);
+  if (existing?.offerId === offerId) return existing;
+  return {
+    offerId, projectId, repository, architectureRunId: run.id, outcome: end.nodeId, decisionId: run.decisionId ?? null,
+    decisionLink: run.decisionLink ?? null, status: 'pending', createdAt: iso(time(now, 'now')), answers: [],
+    prompt: 'Architecture review finished for ' + projectId + ' (' + end.nodeId + '). Start a codebase grooming review now?',
+    choices: ['Start full review', 'Review affected areas', 'Later', 'Skip this time'],
+    holdBinding: end.nodeId === 'architecture-work-held' ? 'The architecture hold remains binding.' : undefined,
+  };
+}
+
+/**
+ * Apply an operator answer. Retried answers with the same answerId return the same result.
+ * Starting requires a human operator. Matching active reviews must be resolved explicitly.
+ */
+export function answerArchitectureOffer(offer, answer, { activeReviews = [], derivedScope } = {}) {
+  requireThat(isObject(offer) && isObject(answer) && present(answer.answerId) && offerChoices.includes(answer.choice), 'Offer answer needs answerId and a known choice');
+  const replay = offer.answers.find(a => a.answerId === answer.answerId);
+  if (replay) return { offer, result: replay.result, replay: true };
+  if (['started', 'continued', 'skipped'].includes(offer.status)) return { offer, result: { status: offer.status, runId: offer.runId }, replay: true };
+  requireThat(answer.operator?.kind === 'human', 'Only the human operator can answer a grooming offer');
+  const matching = activeReviews.filter(r => r.projectId === offer.projectId);
+  let result;
+  if (answer.choice === 'later') result = { status: 'later' };
+  else if (answer.choice === 'skip') result = { status: 'skipped' };
+  else if (answer.choice === 'continue') {
+    requireThat(matching.length > 0, 'No matching grooming review is in progress');
+    const pick = matching.length === 1 && !answer.runId ? matching[0] : matching.find(r => r.runId === answer.runId);
+    requireThat(pick, 'Several grooming reviews match. Choose one runId explicitly.');
+    result = { status: 'continued', runId: pick.runId, nextAction: pick.nextAction ?? null };
+  } else {
+    if (matching.length && !answer.startNew)
+      return { offer, result: { status: 'active-review-exists', matching: matching.map(r => ({ runId: r.runId, scope: r.scope, nextAction: r.nextAction })) }, replay: false, unchanged: true };
+    const scope = answer.choice === 'start-full' ? { kind: 'full', paths: [], exclusions: [] }
+      : answer.scope ?? derivedScope;
+    if (!scope || (scope.kind === 'scoped' && !scope.paths?.length))
+      return { offer, result: { status: 'scope-required', reason: 'The architecture evidence does not identify affected paths. Ask the operator for scope.' }, replay: false, unchanged: true };
+    requireThat(present(answer.runId), 'Starting from an offer needs the stable runId that will be created');
+    result = { status: 'started', runId: answer.runId, scope, auditIntent: 'audit-only' };
+  }
+  const next = { ...offer, status: result.status, ...(result.runId && { runId: result.runId }),
+    answers: [...offer.answers, { answerId: answer.answerId, choice: answer.choice, at: answer.at, result }] };
+  return { offer: next, result, replay: false };
+}

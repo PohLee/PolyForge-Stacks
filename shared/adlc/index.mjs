@@ -10,6 +10,8 @@ import { lifecycleGraphs } from './lifecycle-graphs.mjs';
 import { architectureDeliveryGraphs } from './architecture-delivery-graphs.mjs';
 import { designAssuranceGraphs } from './design-assurance-graphs.mjs';
 import { workflowCompositionGraphs } from './workflow-composition-graphs.mjs';
+import { groomingGraphs, groomingStartRoles, groomingDecisionRules } from './grooming-graphs.mjs';
+import { groomingSettingDefaults } from './runtime/grooming-policy.mjs';
 import { roleCatalog } from './roles/catalog.mjs';
 import { skillCatalog } from './skills/catalog.mjs';
 import { memoryInstructions } from './adapters/memory/index.mjs';
@@ -47,6 +49,7 @@ for (const role of ['internal-product-analyst', 'external-product-analyst']) rol
 roleSkills['product-manager'].push('to-spec');
 for (const role of ['cto-caio', 'principal-engineer']) roleSkills[role].push('backlog-github-projects', 'backlog-jira');
 for (const role of ['cto-caio', 'principal-engineer', 'lead-engineer', 'qa-engineer', 'security-engineer']) roleSkills[role].push('engineering-principles');
+for (const role of ['principal-engineer', 'lead-engineer']) roleSkills[role].push('codebase-grooming');
 for (const role of ['cto-caio', 'principal-engineer', 'security-engineer']) roleSkills[role].push('security-audit');
 for (const skillsForRole of Object.values(roleSkills)) skillsForRole.push('technical-writing', 'temporary-agent-snapshot', 'sandboxed-execution');
 const skillIds = [...new Set(Object.values(roleSkills).flat())];
@@ -84,7 +87,7 @@ const packVersion = '1.1.0';
 const kernelDigest = `sha256:${digest(['scheduling', 'continuity', 'efficiency'].flatMap(dir => readdirSync(resolve(root, dir)).filter(name => name.endsWith('.mjs')).sort().map(name => `${dir}/${name}\n${readText(resolve(root, dir, name))}`)).join('\n'))}`;
 // The source templates for intake and discovery lack G1. Only expose their admission-aware forms.
 const otherLifecycleGraphs = lifecycleGraphs.filter(g => !admissionGraphs.some(current => current.id === g.id));
-const graphs = [...admissionGraphs, ...engineeringGraphs, ...otherLifecycleGraphs, ...architectureDeliveryGraphs, ...designAssuranceGraphs, ...workflowCompositionGraphs, ...targetWorkflowGraphs, ...targetTechnicalGraphs];
+const graphs = [...admissionGraphs, ...engineeringGraphs, ...otherLifecycleGraphs, ...architectureDeliveryGraphs, ...designAssuranceGraphs, ...workflowCompositionGraphs, ...targetWorkflowGraphs, ...targetTechnicalGraphs, ...groomingGraphs];
 const operatingPolicies = readText(resolve(root, 'policies/operating.md'));
 const evidenceContracts = readText(resolve(root, 'policies/evidence.md'));
 const decisionRules = Object.values(roles).flatMap(role => role.decisionModel.rules.flatMap(rule =>
@@ -113,7 +116,8 @@ export const pack = {
       { id: 'unresolved-reviews', label: 'Unresolved severe reviews', source: 'reviews.severeOpen' }
     ],
     views: [
-      { id: 'delivery', label: 'Delivery work', kind: 'run-list', graphIds: ['request-triage', 'product-discovery', 'product-experiment', 'requirements-baseline', 'technical-design', 'implementation', 'implementation-continue', 'bug-fast-lane', 'architecture-improvement', 'retro-correct', 'small-change', 'verification', 'design-drift', 'system-architecture', 'code-delivery', 'system-architecture-workflow', 'architecture-review-composed', 'code-delivery-workflow'] },
+      { id: 'delivery', label: 'Delivery work', kind: 'run-list', graphIds: ['request-triage', 'product-discovery', 'product-experiment', 'requirements-baseline', 'technical-design', 'implementation', 'implementation-continue', 'bug-fast-lane', 'architecture-improvement', 'retro-correct', 'small-change', 'verification', 'design-drift', 'system-architecture', 'code-delivery', 'system-architecture-workflow', 'architecture-review-composed', 'code-delivery-workflow', 'maintenance-change'] },
+      { id: 'grooming', label: 'Codebase grooming', kind: 'run-list', graphIds: ['codebase-grooming', 'maintenance-change'] },
       { id: 'product-learning', label: 'Product learning', kind: 'run-list', graphIds: ['product-experiment', 'competitive-watch', 'external-intel-rerank'] },
       { id: 'release', label: 'Release and observation', kind: 'run-list', graphIds: ['release-process', 'release-observation', 'production-monitoring'] },
       { id: 'decisions', label: 'Product decisions and history', kind: 'decision-history' }
@@ -129,7 +133,7 @@ export const pack = {
     { graphId: 'product-experiment', nodeId: 'experiment-gate', validator: 'validateExperimentRoute' },
     { graphId: 'competitive-watch', nodeId: 'watch-route', validator: 'validateCompetitiveRoute' }
   ],
-  graphs, roles, skills, decisionRules: [...decisionRules, ...technicalDecisionRules], productSeats, technicalSeats,
+  graphs, roles, skills, decisionRules: [...decisionRules, ...technicalDecisionRules, ...groomingDecisionRules], productSeats, technicalSeats,
   graphStartRoles: {
     'request-triage': ['product-owner', 'cpo', 'human-owner'],
     'system-architecture': ['principal-engineer', 'cto-caio', 'human-owner'],
@@ -153,7 +157,8 @@ export const pack = {
     'production-monitoring': ['qa-engineer', 'cto-caio', 'human-owner'],
     'system-architecture-workflow': ['principal-engineer', 'cto-caio', 'human-owner'],
     'code-delivery-workflow': ['principal-engineer', 'cto-caio', 'human-owner'],
-    'architecture-review-composed': ['principal-engineer', 'cto-caio', 'human-owner']
+    'architecture-review-composed': ['principal-engineer', 'cto-caio', 'human-owner'],
+    ...groomingStartRoles
   },
   policyDocuments: { operatingPolicies, evidenceContracts },
   policyDocumentDigests: { operatingPolicies: digest(operatingPolicies), evidenceContracts: digest(evidenceContracts) },
@@ -175,6 +180,7 @@ export const pack = {
     shadowVerification: 'Before verification/qa dispatch, the host must review the frozen candidate with the same bound Agent in a separate, fresh Sub-Agent task session. The Sub-Agent may only review one task, with one concurrent session and a deadline within 15 minutes. Only an accepted, closed Sub-Agent result for the exact candidate permits normal QA dispatch; a non-accept result pauses the parent run for recovery. The subsequent QA artifact still receives its distinct supervisor review. This mechanism makes no paid-model quality claim.',
     temporaryAgents: 'For research or analysis, an enabled parent Agent may open a Shadow-Agent in snapshot mode. The host starts a separate session for the same Agent and freezes the parent advisory summary with Core-selected Decision Records and product history at launch. Snapshot provenance and digest identify that boundary; the summary grants no authority. Independent review uses a fresh Sub-Agent. The bundled temporary-agent-snapshot skill supplies the request and evidence rules.',
     improvementGuardrails: 'The host verifies that a graduated improvement blocks a real past error and passes on the corrected path.',
+    codebaseGrooming: 'Route codebase-grooming@0.1.0 and maintenance-change@0.1.0 through createAdlcHostApi with services.groomingLedger, services.groomingObservations and services.groomingCapabilities. The host recomputes every host-route outcome, withholds le_self_review until pe_first_assessment, authenticates the human owner for high risk in every mode, persists one architecture-improvement completion offer per project and run, and blocks maintenance admission and grooming merge delegation until it declares those capabilities. See docs/codebase-grooming.md.',
     productMethods: 'Route ADLC product-method transitions through createAdlcHostApi. The trusted wrapper authenticates actors, validates submitted RequestBrief, evidence ledger, experiment record, requirements handoff, competitive diff, or investment case payloads, and rejects experiment-gate/watch-route outcomes that disagree with the validated current record. Core does not invoke these validators. Investment cases have a callable wrapper validator but no current graph output path. The host authenticates source observations, execution, acceptance Decision IDs and frozen requirement baselines; validator success alone grants no authority.'
   },
   optionalExternalMethods: {
@@ -205,6 +211,7 @@ export const pack = {
     workPlanning: { dependencies: 'acyclic-known-ticket-IDs', frontier: 'completed-blockers-only', completion: 'every-ticket-on-integrated-candidate' },
     applicationVerification: { profile: 'optional-project-local', proof: 'mapped-journey-and-evidence-retained-after-cleanup', execution: 'host' },
     shadowVerification: { graph: 'verification', task: 'qa', trigger: 'before-dispatch', reviewer: 'same-agent', required: true, action: 'review', maxTasks: 1, maxConcurrent: 1, maxDurationSeconds: 900, nonAccept: 'pause-parent-run' },
+    codebaseGrooming: { auditIntentDefault: 'audit-only', settings: groomingSettingDefaults, author: 'lead-engineer', reviewer: 'independent-principal-engineer', highRisk: 'human-owner-every-mode', irreversible: 'blocked', delegation: 'single-low-risk-documentation-sync-only', ledger: 'append-only-with-revision-check' },
     correctionGuardrails: { graduation: 'human-owner-two-interventions-enforcement-proof-negative-control' },
     implementationShape: ['backend', 'frontend', 'fullstack', 'parallel'],
     architecture: { baseline: 'accepted-version-and-decision', invariants: 'stable-INV-IDs', implementationStatus: 'separate-from-acceptance' },
@@ -257,3 +264,4 @@ export { jiraPriorityName, jiraPriorityLevel } from './backlog.mjs';
 export { jiraSignalsBlock, parseJiraSignalsBlock, replaceJiraSignalsBlock } from './backlog.mjs';
 
 export { mergeProducers } from './merge-producers.mjs';
+export * as grooming from './runtime/grooming.mjs';
