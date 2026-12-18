@@ -48,8 +48,10 @@ const adlcPack = { id: 'adlc', min: '1.1.0', below: '2.0.0' };
  *   packRange   the ADLC pack versions the capability was written against: min <= version < below
  *   services    host services a Graph host must provide for the capability
  */
-const row = fields => Object.freeze({ minVersion: capabilityVersion, releaseLevel: 'experimental', dependsOn: {}, services: {}, hosts: hosts('1.2.1'), packRange: adlcPack, ...fields,
-  dependsOn: Object.freeze({ ...fields.dependsOn }), services: Object.freeze({ portable: [], graph: [], ...fields.services }) });
+const row = ({ dependsOn, services, ...fields }) => Object.freeze({
+  minVersion: capabilityVersion, releaseLevel: 'experimental', dependsOn: Object.freeze({ ...dependsOn }),
+  services: Object.freeze({ portable: [], graph: [], ...services }), hosts: hosts('1.2.1'), packRange: adlcPack, ...fields,
+});
 
 export const groomingCapabilityMatrix = Object.freeze({
   'grooming-audit': row({ portableEvidence: ['test/grooming-activation.test.mjs', 'test/grooming-automation.test.mjs', portableTest, 'test/grooming-evidence.test.mjs'], pack: 'adlc@1.1.0', graphs: ['codebase-grooming@0.1.0'], portable: '@polyforge/stacks@1.2.1', graph: 'Paperclip-PolyForge-Graph (unreleased)', tested: false,
