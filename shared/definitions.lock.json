@@ -3,19 +3,19 @@
   "workflowContracts": "f3b9f6ff428408d99df0ff75716d37cd42acfbd08d395cae8f26cb512929f3ce",
   "runtime": {
     "approval-brief.mjs": "abe32bf2f08760850586951618cd44bdcc15667a4c9870d2bb7f1f0a54a57d23",
-    "cli.mjs": "23794a4cae60e2be9a0df4d9b5c100852ff35770a3f26e0b7556b5d3d5ec458f",
+    "cli.mjs": "4ba4f9a4ce6785055cc2ae86a1cea8ecea876c3ccf417872215e2c99c618ec04",
     "code-council.mjs": "ec1de585b6bbed16497ee0b35615cbec0bf1f3639d3838a1e72e1d13a15a9f3c",
     "composition.mjs": "9733808856e70b587cecc70738956eae6bf25cc668e765967963dc038a382a2e",
     "continuity-store.mjs": "ef58cec368e6f8b88914b1fb221e8c0a57051fcf986fddea1eb391ddb94f8ad0",
     "decisions-export.mjs": "e9b7bc0e0e7188097fd02e6fa19b8761174ea7610650a5396be8a483235f2821",
     "delivery-handoff.mjs": "21b7480dac9536dcc2f731be0e522f5e1d8add1517250a9ec570e560c4f7f1b1",
     "domain.mjs": "fd6f3952a0d213ad3f096c24c63d1510718e05a855062bb1cc5d1b435ba995bc",
-    "engine.mjs": "befb84603fd95b6966e4a82ffbe8e5493d95ff74e02d0e3ea5c01c5be3921f17",
+    "engine.mjs": "88854ac852066de01b202ed72334df19c16d8510ba4ed9981c4b6b5e98b30a13",
     "frozen-red-tests.mjs": "ccf559c31484106bea885e0812c78565af0a1c732f9731a0ab97d05786b5245e",
     "generate-locks.mjs": "278731d4987e0460c2f21ffc84339a1af40a0bd966ee1206c3ee822612b1d478",
     "git-facts.mjs": "d04bb49fb4b3bf1c1e07b973f56b8ea3c6e4692d9bd6c0fdd73d8c441770d36d",
     "grooming-automation.mjs": "007730a596782a300ce79d2e95c199205fa0241a7c34370811b021a5fdcafe32",
-    "grooming-host.mjs": "774ba26ebbcdf201057e703c0b7969df59759b30140dfe2fdaeede3bc7996f94",
+    "grooming-host.mjs": "7835df760e4297e10e9d64e35ec6c757dc6eac09bb191a022a22223f75d6f531",
     "handoff.mjs": "61a2ee49b49273592ddd3771525f4f6121413e565ce1aed6e29a95ea38b5b3ba",
     "harness-confirmation.mjs": "5cbc237f56286e7aec5b905bc3351ba638f6d900b14386cec4284679416c4098",
     "harness-context.mjs": "37686785bde4be7a4ba08cbfc33709454d9edd9fdf8e63f796ad1df592b399e4",
@@ -49,7 +49,7 @@
     "status-drift.mjs": "94f7b882c57be9616e2e31a6ec5f0de18b853b446b981fc570ca257cb00e2238",
     "sync-authorization.mjs": "556131c9a79ee3efc667196c94f588159cd7742b5bd13ef57242d79dedbd82ed"
   },
-  "differences": "0a0ea9d1c0270e2162dad2d9640e9561e7705f44bc424df3d24f498632a82ef8",
+  "differences": "253aff6f429647332bbda231aa85d6119bee2ce4a99f5b0562458a2a21da0099",
   "stacks": {
     "adlc": {
       "pack": "adlc",
@@ -138,7 +138,7 @@
         "runtime/code-council.mjs": "a347b2278be64bc8ac83de15581f45a5a3ef3d105cf00c4589abcb83aeb14829",
         "runtime/engineering-principles.mjs": "dcb094ae81a2be079adefb947541e45d635a21c12e91dafa501c44e5ecce2abd",
         "runtime/grooming-contracts.mjs": "da0d13e10174e823da60d7c868ee693bd609e88ccd1f1ca162c6a940927f3992",
-        "runtime/grooming-delivery.mjs": "6f1770c914f997cedc86daa651b96e376e8e099781f7e8d0db41f18d73fbc088",
+        "runtime/grooming-delivery.mjs": "4634e99907674ab2a38b2046ecee810a74adedb9ffca6c1ea7fcb021983dddf9",
         "runtime/grooming-ledger.mjs": "6f31f9cf25bc606209c2404c0ce80e69c2815a8aa084b321e00798283432aa3c",
         "runtime/grooming-policy.mjs": "beb73181fe0ac40140f7a6f9f1a60b0cae1c5be4db2b4777c826b419f0ad99f4",
         "runtime/grooming-transitions.mjs": "094cde57de5811e386fb4a3e4a06a7f7ffc92f53d28d12e18f19c686a9e08df7",
@@ -367,7 +367,7 @@
         "roles/security-engineer/decision_model.md": "1cd460e4b3f8b25efd7e4c730254a99f971a50478e9b3ed475b6eecff347b2a7",
         "policies/operatingPolicies.md": "58f8de00c9ad747475cc402376b5f00ee0a62739ee06abfe77ff929e4cc81373",
         "policies/evidenceContracts.md": "e26c7fc226e24b8b09e431ba5b1286a8aed22627a520e0ee66419786ee7dca91",
-        "policy.md": "1e6a8a1e48fd099eda8dcf831e3f3f4117965b5eeeca8785c2d8be3386d786d2",
+        "policy.md": "b53be5f2e3c99c2133c53fe75d78f460df6041d86cbb229335ecf720178846c0",
         "tools/admission.mjs": "276c1282e6b57815f5123123f4a2c1909e255a829d195f4bdb63e8581a8bff2a",
         "tools/review-diversity.mjs": "c276af54fd41a56031d0db5b4430657a5e86676381257e76d2a4c32fb3549eab",
         "templates/contracts/2026/11/26112607_feat-orders_PRC-687256771405/contract.lock.json": "a9f9d6cb1041e0e2386923a83ec226d6b1df5f17824183704b504b7d54b805c3",
@@ -684,7 +684,7 @@
         "roles/brand-voice-content/decision_model.md": "5b61bfcd554bbec20f8c5ec7a33fb2ae0908fa22972464ac68b474255b891054",
         "policies/authority.md": "5066a09ea10395e07dfb87b7feeba17b9af5ee24499f88e8dd0ab2c8b8fa8a14",
         "policies/runtime-capabilities.md": "1551dbe0cc66caa9c7f29cb7d9b85e5fc120b5ab175ffcc95da4a8b29735bad6",
-        "policy.md": "8b010d10ecd574275d7a4507a04c83fdf77efaca2c9f29cfc6c6a54ff0c96b27",
+        "policy.md": "ae082633e38c86d0da22e1743878eae85679f1357567c4d2837282df5b4f1996",
         "templates/interview/questionnaire.json": "2498e6e92d8223bf6869f86e33e8d86b0e093e63154e8b0c853d0a7e5fe52ac1",
         "README.md": "5a4345050e854501090b632239bf0852a9fa76c82cf384af52f8dbf93ef6cf6f"
       }

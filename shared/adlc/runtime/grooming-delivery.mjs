@@ -18,15 +18,17 @@ const digestRef = value => typeof value === 'string' && /^sha256:[0-9a-f]{64}$/.
  * `portableEvidence` names the automated Portable tests that cover the capability so far.
  */
 const portableTest = 'test/grooming-portable.test.mjs';
+const portableVerificationTest = 'test/grooming-verification.test.mjs';
 export const groomingCapabilityMatrix = Object.freeze({
   'grooming-audit': { portableEvidence: [portableTest], pack: 'adlc@1.1.0', graphs: ['codebase-grooming@0.1.0'], portable: '@polyforge/stacks@1.2.1', graph: 'Paperclip-PolyForge-Graph (unreleased)', tested: false,
     requires: ['startRun and node validation through createAdlcHostApi', 'services.groomingLedger', 'services.groomingObservations'] },
   'grooming-remediation': { portableEvidence: [portableTest], pack: 'adlc@1.1.0', graphs: ['codebase-grooming@0.1.0'], portable: '@polyforge/stacks@1.2.1', graph: 'Paperclip-PolyForge-Graph (unreleased)', tested: false,
     requires: ['grooming-audit', 'authenticated human owner decisions', 'services.groomingObservations for revalidation'] },
-  'downstream-grooming-enforcement': { portableEvidence: [portableTest], pack: 'adlc@1.1.0', graphs: ['implementation', 'verification', 'request-triage', 'bug-fast-lane', 'architecture-improvement', 'technical-design'],
-    portable: '@polyforge/stacks@1.2.1 (start, resume and exact G5 with signed PE receipts and attested observations; ordered groups blocked)', graph: 'Paperclip-PolyForge-Graph (unreleased)', tested: false,
+  'downstream-grooming-enforcement': { portableEvidence: [portableTest, portableVerificationTest], pack: 'adlc@1.1.0', graphs: ['implementation', 'verification', 'request-triage', 'bug-fast-lane', 'architecture-improvement', 'technical-design'],
+    portable: '@polyforge/stacks@1.2.1 (start, resume and exact G5 and request-merge with signed PE receipts and separately attested observations; ordered groups only on a signed group observation)', graph: 'Paperclip-PolyForge-Graph (unreleased)', tested: false,
     requires: ['grooming-remediation', 'source grooming run and services.groomingLedger to verify the handoff', 'services.groomingPrBindings', 'services.resolveGroomingPeReviewReceipt at G5', 'services.groomingObservations at G5 and before the merge write'] },
-  'maintenance-admission': { portableEvidence: [], pack: 'adlc@1.1.0', graphs: ['maintenance-change@0.1.0', 'verification'], portable: 'unsupported', graph: 'Paperclip-PolyForge-Graph (unreleased)', tested: false,
+  'maintenance-admission': { portableEvidence: [portableVerificationTest], pack: 'adlc@1.1.0', graphs: ['maintenance-change@0.1.0', 'verification'],
+    portable: '@polyforge/stacks@1.2.1 (verification@0.1.12 with its ordinary contract pins; implementation does not accept the receipt)', graph: 'Paperclip-PolyForge-Graph (unreleased)', tested: false,
     requires: ['downstream-grooming-enforcement', 'verification start that accepts a host-verified maintenance_admission_receipt', 'verify-maintenance cites that verification run'] },
   'grooming-merge-delegation': { portableEvidence: [], pack: 'adlc@1.1.0', graphs: ['verification'], portable: 'unsupported', graph: 'requires migration 041, branch sync and delegation opt-in', tested: false,
     requires: ['downstream-grooming-enforcement', 'assessGroomingMerge on the delegated path', 'services.resolveGroomingPeReviewReceipt', 'services.observeProtectedInputs', 'services.groomingObservations'] },

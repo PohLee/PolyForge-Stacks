@@ -306,7 +306,7 @@ function afterGroomingTransition(project, state, action, proposal, result) {
         decisionId: decision?.nodeId === proposal.nodeId ? decision.id : undefined, attempt: state.attempts?.[proposal.nodeId] });
       if (ledger) extra.groomingLedger = ledger;
     }
-    if (state.inputs?.grooming_handoff && state.graphId !== 'codebase-grooming' && state.graphId !== 'maintenance-change' && action === 'submit' && proposal?.nodeId) {
+    if (state.inputs?.grooming_handoff && state.graphId !== 'codebase-grooming' && action === 'submit' && proposal?.nodeId) {
       const ledger = recordDownstreamGrooming(state, { action, nodeId: proposal.nodeId });
       if (ledger) extra.groomingLedger = ledger;
     }
@@ -612,7 +612,7 @@ export function start({
     if (state.graphId === 'codebase-grooming') {
       try { const ledger = syncGroomingLedger(state, { action: 'start' }); if (ledger) state.groomingLedger = ledger; }
       catch (error) { state.groomingLedgerError = { message: error.message, repair: 'polyforge grooming sync --run ' + runId }; }
-    } else if (state.inputs?.grooming_handoff && state.graphId !== 'maintenance-change') {
+    } else if (state.inputs?.grooming_handoff) {
       // The receiving run and its PR are recorded so a later run for the PR cannot omit the handoff.
       try { const ledger = recordDownstreamGrooming(state, { action: 'start', at: state.events[0]?.time }); if (ledger) state.groomingLedger = ledger; }
       catch (error) { state.groomingLedgerError = { message: error.message, repair: 'polyforge grooming sync --run ' + runId }; }

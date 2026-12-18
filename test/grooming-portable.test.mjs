@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as f from './helpers/grooming-fixture.mjs';
-import { foldLedger, handoffSourceEventId, validateGroomingRequest, approvalSubjectDigest } from '../shared/adlc/runtime/grooming.mjs';
+import { foldLedger, handoffSourceEventId, validateGroomingRequest, approvalSubjectDigest, checkGroomingTransition } from '../shared/adlc/runtime/grooming.mjs';
 import { portableRun, portableRevalidationFacts } from '../runtime/grooming-host.mjs';
 
 const { art, BASE, groomingDigest } = f;
@@ -575,7 +575,7 @@ test('a later decision for the same batch supersedes an older handoff on resume'
   assert.throws(() => f.engine.recover(env.runner('triage-ok').opts), /superseded/);
 });
 
-test('a private cleanup with a maintenance contract is admitted, scoped and held because Portable verification cannot accept it', t => {
+test('a private cleanup with a maintenance contract is admitted and scoped; it cannot route verification to an unverified run', t => {
   const env = deliver(t, { destination: 'maintenance-change' });
   const m = env.runner('maint');
   m.start('maintenance-change', { grooming_handoff: env.handoff });
@@ -594,8 +594,18 @@ test('a private cleanup with a maintenance contract is admitted, scoped and held
   assert.throws(() => m.submit('implement-maintenance', 'le', { maintenance_candidate: art({ ...candidate, changedPaths: ['src/upload/public/api.mjs'] }) }), /Scope expansion/);
   assert.throws(() => m.submit('implement-maintenance', 'le', { maintenance_candidate: art({ ...candidate, changedPaths: ['src/upload/../billing.mjs'] }) }), /canonical/);
   m.submit('implement-maintenance', 'le', { maintenance_candidate: art(candidate) });
-  assert.throws(() => m.decide('verify-maintenance', 'le', 'verification-requested', ['maintenance_contract'], { verificationRunRef: 'verify-1' }), /maintenance_admission_unsupported/);
-  assert.deepEqual(m.decide('verify-maintenance', 'le', 'held', ['maintenance_contract']).ends.map(e => e.nodeId), ['maintenance-held']);
+  // Portable supports maintenance admission, so the host route is verification. A reference to a
+  // run that does not carry this exact receipt is refused; see grooming-verification.test.mjs.
+  assert.throws(() => m.decide('verify-maintenance', 'le', 'verification-requested', ['maintenance_contract'], { verificationRunRef: 'verify-1' }), /grooming_maintenance_unverified/);
+  assert.throws(() => m.decide('verify-maintenance', 'le', 'held', ['maintenance_contract']), /Request verification for the admitted candidate/);
+  // A host without maintenance-admission must hold the item instead.
+  const run = portableRun(f.readLocalRun(env.project, 'maint'));
+  const route = outcome => checkGroomingTransition(run, { action: 'decide', nodeId: 'verify-maintenance', outcome, capabilities: {},
+    decision: { actor: { id: 'le', session: 's' }, grooming: { verificationRunRef: 'verify-1' } } });
+  assert.throws(() => route('verification-requested'), /maintenance_admission_unsupported/);
+  assert.equal(route('held'), true);
+  // The candidate's pull request is bound to the handoff as soon as it is recorded.
+  assert.equal(foldLedger(f.ledgerOf(env.project)).prBindings['org/shop#7'].handoffId, env.handoff.id);
 });
 
 test('drift returns consume no attempt and a second counted rejection defers the batch', t => {

@@ -26,6 +26,9 @@ export const people = {
   cto: { kind: 'agent', roles: ['cto-caio'] },
   rogue: { kind: 'agent', roles: ['product-owner'] },
   observer: { kind: 'attestor', roles: ['evidence-attestor'] },
+  qa: { kind: 'agent', roles: ['qa-engineer'] },
+  sec: { kind: 'agent', roles: ['security-engineer'] },
+  cpo: { kind: 'agent', roles: ['cpo'] },
 };
 
 export function groomingProject(t, { starterRoles = ['human-owner', 'lead-engineer', 'principal-engineer'] } = {}) {

@@ -77,7 +77,7 @@ const usage = `PolyForge portable runtime
   grooming pe-receipt --data FILE [--project DIR]   (signed grooming_pe_review_receipt for one exact PR head)
   grooming inspect --run ID [--project DIR]   (expected host routes, selectable batches and pending approvals)
   grooming sync --run ID [--project DIR]   (idempotently re-append ledger events of a grooming run or a run carrying grooming work)
-  grooming check --kind removal|lint|merge|settings --data FILE   (read-only evaluation)
+  grooming check --kind removal|lint|merge|group|settings --data FILE   (read-only evaluation; group: plan, receipts, groupRevalidated, failures)
   grooming capabilities
 
 Inputs and data are JSON files. Personal manual reviews and decisions return a chat confirmation request.
@@ -172,7 +172,7 @@ try {
     else if (scheduleCommand === 'sync') { allow('run'); if (!opts.run) throw new Error('--run is required'); result = { synced: resyncRun(project, opts.run) }; }
     else if (scheduleCommand === 'check') {
       allow('kind', 'data');
-      if (!Object.hasOwn(groomingEvaluations, opts.kind ?? '')) throw new Error('--kind must be removal, lint, merge or settings');
+      if (!Object.hasOwn(groomingEvaluations, opts.kind ?? '')) throw new Error('--kind must be removal, lint, merge, group or settings');
       result = groomingEvaluations[opts.kind](data());
     } else if (scheduleCommand === 'capabilities') { allow(); result = groomingCapabilities(); }
     else throw new Error('Unsupported grooming command');

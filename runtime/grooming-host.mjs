@@ -14,26 +14,31 @@ import {
   pendingApprovalBatches, remedyRoutes, revalidationBatches, verifyHandoffSource, checkDownstreamStarter, downstreamReceiptEvents,
   prBindingEvent, checkPrBinding, groomingDestinations, assessRevalidation, checkPeReviewReceipt, highestRisk, ownerPendingBatches,
   approvalSubjectDigest, resolveGroomingSettings, expired, time, prBindingKey,
+  maintenanceAdmissionReceipt, checkMaintenanceAdmissionReceipt, requireGroomingCapability, nextGroupStep, requireThat,
 } from '../shared/adlc/runtime/grooming.mjs';
 
 // Portable host for codebase grooming: the project ledger, architecture follow-up offers and
 // the domain hook. Local records are owner-only files; they are never Paperclip decisions.
 
-// Capabilities this Portable release enables. Maintenance admission and merge delegation stay
-// disabled until implementation and verification accept the maintenance contract and the
-// delegated path can run the grooming checks.
+// Capabilities this Portable release enables. Merge delegation stays disabled because the
+// Portable sync-grant path cannot run the grooming checks.
 export const portableGroomingCapabilities = Object.freeze({
   'grooming-audit': { enabled: true },
   'grooming-remediation': { enabled: true },
   'architecture-grooming-offer': { enabled: true },
   // Start, resume, PR binding and exact G5 verify the carried handoff against the local source
-  // run and ledger. A manual grooming origin needs a human PE receipt per head, which a local
-  // run file cannot authenticate, so that G5 stays blocked here.
+  // run and ledger. G5 and the merge request each need their own signed observation and a
+  // signed PE receipt for the exact head.
   'downstream-grooming-enforcement': { enabled: true, limits: [
     'PE review receipts must be signed by a principal-engineer key in the trust file; manual-origin work needs a human key',
     'revalidation and merge observations come only from a signed evidence-attestor attestation; without one the batch holds',
-    'ordered multi-PR groups block at G5'] },
-  'maintenance-admission': { enabled: false, reason: 'Portable verification does not accept maintenance_admission_receipt' },
+    'ordered multi-PR groups proceed only on a signed group observation of every prior stage; an attested failure blocks the group revision'] },
+  // verification@0.1.12 accepts the receipt only alongside its ordinary product and technical
+  // contract pins and their signed start attestation. The receipt adds checks; it replaces none.
+  'maintenance-admission': { enabled: true, version: '0.1.0', limits: [
+    'only verification accepts maintenance_admission_receipt; implementation is produced by implement-maintenance',
+    'verification still needs current product and technical contract pins with a signed start attestation',
+    'the verification scope must list every admitted acceptance ID and regression check'] },
   'grooming-merge-delegation': { enabled: false, reason: 'the Portable sync-grant path cannot run the grooming checks; grooming work uses exact G5' },
 });
 
@@ -167,6 +172,8 @@ export function validatePortableGrooming({ state, graph, node, action, payload }
   }
   // Resume re-verifies the handoff against the source run and ledger, as for other receivers.
   if (action !== 'start' && graph.id === MAINTENANCE_WORKFLOW) verifyLocalHandoff(state.project, validateGroomingHandoff(state.inputs.grooming_handoff), MAINTENANCE_WORKFLOW);
+  if (graph.id === MAINTENANCE_WORKFLOW && action === 'decide' && node?.id === 'verify-maintenance' && payload.outcome === 'verification-requested')
+    checkVerificationRef(state, payload.grooming?.verificationRunRef);
   if (graph.id === GROOMING_WORKFLOW && action === 'decide' && node?.id === 'revalidate-approval')
     checkPortableRevalidationFacts(state, run, payload);
   if (graph.id === GROOMING_WORKFLOW && action === 'submit' && node?.id === 'load-linked-report')
@@ -397,6 +404,73 @@ const localStarter = state => state.startedBy ? { kind: 'human', ...state.starte
 const pullOf = value => value && typeof value.repository === 'string' && Number.isSafeInteger(value.pullNumber)
   ? { repository: value.repository, pullNumber: value.pullNumber } : undefined;
 
+// ---- Maintenance admission ---------------------------------------------------------------
+
+/**
+ * The admission receipt rebuilt from a local maintenance-change run: its trusted handoff, the
+ * admitted contract, the PE admission decision and the exact candidate. A caller cannot widen it.
+ * While verify-maintenance is open any verification may cite it; once routed, only the run named
+ * by verificationRunRef may. A held or returned maintenance run admits nothing.
+ */
+function localMaintenanceReceipt(maintenance, verificationRunId, { routed = false } = {}) {
+  if (maintenance?.graphId !== MAINTENANCE_WORKFLOW)
+    throw new GroomingBlocked('grooming_maintenance_unverified', 'maintenance_admission_receipt must cite a maintenance-change run in this project');
+  const adapter = portableRun(maintenance);
+  const route = adapter.decision('verify-maintenance');
+  const ended = (maintenance.ends ?? []).map(e => e.nodeId);
+  if (ended.includes('maintenance-held') || ended.includes('maintenance-returned'))
+    throw new GroomingBlocked('grooming_maintenance_inactive', 'Maintenance run ' + maintenance.runId + ' ended in ' + ended.join(', ') + ' and admits no verification');
+  if (route && (route.outcome !== 'verification-requested' || route.grooming?.verificationRunRef !== verificationRunId))
+    throw new GroomingBlocked('grooming_maintenance_inactive', 'Maintenance run ' + maintenance.runId + ' routed verification to ' + (route.grooming?.verificationRunRef ?? route.outcome));
+  if (routed && !route)
+    throw new GroomingBlocked('grooming_maintenance_unrouted', 'Record verify-maintenance with verificationRunRef ' + verificationRunId + ' on ' + maintenance.runId + ' before G5 or the merge request');
+  return maintenanceAdmissionReceipt({ maintenanceRun: { graphId: maintenance.graphId, runId: maintenance.runId },
+    handoff: maintenance.inputs.grooming_handoff, contract: adapter.artifact('maintenance_contract'),
+    admission: adapter.decision('admit-maintenance'), candidate: adapter.artifact('maintenance_candidate') });
+}
+
+function readMaintenanceRun(project, runId) {
+  try { return readLocalRun(project, runId); }
+  catch { throw new GroomingBlocked('grooming_maintenance_unverified', 'maintenance_admission_receipt must cite a maintenance-change run in this project'); }
+}
+
+// verify-maintenance may request verification only for a local verification run that carries
+// exactly the receipt rebuilt from this maintenance run and is still open.
+function checkVerificationRef(state, ref) {
+  const expected = localMaintenanceReceipt(state);
+  let verification;
+  try { verification = typeof ref === 'string' && readLocalRun(state.project, ref); } catch { verification = undefined; }
+  if (!verification || verification.graphId !== 'verification' || verification.ends?.length ||
+      stableJson(verification.inputs?.maintenance_admission_receipt ?? null) !== stableJson(expected) ||
+      groomingDigest(verification.inputs?.grooming_handoff ?? null) !== expected.handoffDigest)
+    throw new GroomingBlocked('grooming_maintenance_unverified', 'verificationRunRef must name an open verification run started with this maintenance admission receipt');
+}
+
+/**
+ * Verify the handoff a downstream run carries. A maintenance handoff names maintenance-change as
+ * its receiver; its verification successor must also carry the admission receipt this host
+ * rebuilds from that run, for the exact candidate and with every admitted check in scope.
+ */
+function verifyDownstreamHandoff(state, graphId, { mergeStep = false } = {}) {
+  const handoff = state.inputs.grooming_handoff;
+  const receipt = state.inputs.maintenance_admission_receipt;
+  if (receipt === undefined) return verifyLocalHandoff(state.project, handoff, graphId);
+  if (graphId !== 'verification') throw new Error('Only verification accepts a maintenance_admission_receipt');
+  requireGroomingCapability(portableGroomingCapabilities, 'maintenance-admission');
+  const verified = verifyLocalHandoff(state.project, handoff, MAINTENANCE_WORKFLOW);
+  const maintenance = readMaintenanceRun(state.project, receipt?.maintenanceRunId);
+  const expected = localMaintenanceReceipt(maintenance, state.runId, { routed: mergeStep });
+  requireThat(expected.handoffDigest === groomingDigest(verified.handoff), 'The maintenance run was admitted under another grooming handoff');
+  checkMaintenanceAdmissionReceipt(receipt, expected, state.inputs.pr_head);
+  const scenarios = state.inputs.verification_scope?.expectedScenarios ?? [];
+  const missing = [...expected.acceptanceIds, ...expected.regressionChecks].filter(id => !scenarios.includes(id));
+  requireThat(!missing.length, 'The verification scope must verify every admitted acceptance ID and regression check: ' + missing.join(', '));
+  const prior = verified.state.admissions[expected.receiptId];
+  if (prior && prior.verificationRunId !== state.runId)
+    throw new GroomingBlocked('grooming_maintenance_admitted', 'Admission ' + expected.receiptId + ' already went to verification run ' + prior.verificationRunId);
+  return { ...verified, maintenance: expected };
+}
+
 /**
  * Domain hook for ordinary ADLC graphs. A run carrying grooming_handoff re-verifies it on start
  * and on every resumed transition; a PR bound to grooming work cannot proceed without it; G5
@@ -418,11 +492,9 @@ export function validatePortableDownstream({ state, graph, node, action, payload
     return;
   }
   if (!groomingDestinations.includes(graph.id)) throw new Error(graph.id + ' does not accept grooming work');
-  if (state.inputs?.maintenance_admission_receipt !== undefined)
-    throw new GroomingBlocked('grooming_capability_missing', 'maintenance-admission is not enabled on Portable');
-  const verified = verifyLocalHandoff(state.project, handoff, graph.id);
+  const verified = verifyDownstreamHandoff(state, graph.id, { mergeStep });
   if (action === 'start') {
-    checkDownstreamStarter(verified.handoff, payload.starter ?? localStarter(state));
+    checkDownstreamStarter(verified.handoff, payload.starter ?? localStarter(state), graph.id);
     checkAdmissionEvidence(verified);
   }
   if (needsBindings) {
@@ -435,27 +507,30 @@ export function validatePortableDownstream({ state, graph, node, action, payload
 /**
  * Exact G5 for grooming work on Portable. Delegation is unavailable. The approvals come from the
  * ledger, the target and external evidence from a signed evidence-attestor attestation for this
- * checkpoint, and the PE review from a signed receipt for the exact head. A human PE receipt is
- * required when the grooming origin was manual. Ordered multi-PR groups stay blocked.
+ * exact checkpoint, and the PE review from a signed receipt for the exact head. G5 and the merge
+ * request each need their own attestation: the merge request never reuses the G5 observation.
+ * A human PE receipt is required when the grooming origin was manual. An ordered group needs a
+ * signed observation of the whole group; this head must be its next authorized stage.
  */
 function checkPortableGroomingMerge(state, verified, node, payload) {
   const { handoff, source } = verified;
   const pr = state.inputs.pr_head;
   const blocked = message => { throw new GroomingBlocked('grooming_merge_blocked', message); };
-  if (handoff.delivery.deliveryGroupMembers.length > 1)
-    throw new GroomingBlocked('grooming_group_observation_missing', 'Portable cannot observe ordered group receipts. Use a host with group revalidation or consolidate the change and obtain fresh review.');
   if (!pr?.headSha || !pr.repository || !Number.isSafeInteger(pr.pullNumber)) blocked('Grooming merge checks need the exact pull request head');
   const g5 = node.id === 'g5' ? payload : (state.decisions ?? []).findLast(d => d.nodeId === 'g5');
   if (!(g5?.kind === 'human' && g5.roles?.includes('human-owner')))
     throw new Error('Grooming work merges only on an exact G5 decision by the human owner; delegation is disabled on Portable');
   const now = new Date().toISOString();
   const settings = validateGroomingRequest(source.inputs.grooming_request).settings;
-  // Observations signed for this step: G5 itself, or a fresh attestation on the merge request.
-  const claims = attestedClaims(state, payload) ?? (node.id === 'g5' ? undefined : attestedClaims(state, g5));
-  const observed = claims?.groomingRevalidation;
-  if (!observed) blocked('A project evidence attestor must sign the current target and external evidence for this head. Owner or operator input is not an observation.');
+  const observed = attestedClaims(state, payload)?.groomingRevalidation;
+  if (!observed) blocked((node.id === 'g5' ? '' : 'The merge request needs its own observation; the G5 attestation is not reused. ') +
+    'A project evidence attestor must sign the current target and external evidence for this head. Owner or operator input is not an observation.');
+  const group = handoff.delivery.deliveryGroupMembers.length > 1;
+  if (group && observed.group === undefined)
+    throw new GroomingBlocked('grooming_group_observation_missing', 'Ordered delivery needs a signed observation of the whole group: its revision, plan, risk, stages and every prior merge receipt with intermediate verification.');
   const ledger = readLedger(state.project, ledgerKey(state));
   const ledgerState = foldLedger(ledger);
+  if (group) checkGroupHistory(state, handoff, ledger, observed.group, now);
   const decisions = handoff.authority.decisions.map(d => {
     const stored = Object.values(ledgerState.decisions).find(x => x.id === d.id);
     return { id: d.id, kind: stored?.kind === 'owner' ? 'owner' : 'remedy', issuedAt: stored?.issuedAt };
@@ -472,9 +547,44 @@ function checkPortableGroomingMerge(state, verified, node, payload) {
       ' with polyforge grooming pe-receipt' + (resolved.errors.length ? ': ' + resolved.errors.join('; ') : ''));
   const level = observed.verificationRisk?.headSha === pr.headSha ? observed.verificationRisk.riskLevel : undefined;
   if (!level) blocked('Verified risk evidence for this head is missing from the attested observation');
-  if (highestRisk(level, handoff.risk.effective) !== handoff.risk.effective)
-    blocked('Risk rose to ' + level + '. Return to remediation approval and repeat routing.');
+  const evidence = observed.externalEvidence ?? {};
+  const path = groomingMergePath({ handoff, peReceipt: resolved.receipt, now, settings, authors, ...pr, group: observed.group,
+    host: { delegation: false }, verification: { status: 'rated', level, headSha: pr.headSha },
+    liveChecks: { ran: true, revalidation: 'retain', externalEvidenceAt: evidence.observedAt, freshBeforeWrite: true,
+      newCaller: (evidence.newCallers ?? []).length > 0, protectionActive: evidence.protectionRestored === true, flagChanged: evidence.flagChanged === true } });
+  if (path.path !== 'exact') blocked(path.reasons.join('; ') + (group ? groupNext(observed.group) : ''));
   return { assessment, receipt: resolved.receipt, effective: handoff.risk.effective };
+}
+
+const groupNext = group => {
+  try {
+    const next = nextGroupStep({ ...group, stages: [...(group?.stages ?? [])].sort((a, b) => a.stage - b.stage) }, group?.receipts ?? [], group ?? {});
+    return '. Next group step: ' + next.action + (next.memberId ? ' for ' + next.memberId : '') + (next.recoveryOrder ? ' in order ' + next.recoveryOrder.join(', ') : '');
+  } catch (error) { return '. ' + error.message; }
+};
+
+/**
+ * An attested failure in an ordered group stops that group revision for good: the host records
+ * it once and later observations cannot clear it. Resume only with a fresh group review, which
+ * produces a new handoff revision through a linked grooming run.
+ */
+function checkGroupHistory(state, handoff, ledger, group, now) {
+  const revision = handoff.delivery.groupRevision ?? handoff.revision;
+  const groupId = handoff.delivery.deliveryGroupId;
+  const failed = ledger.events.find(e => e.type === 'delivery' && e.record?.kind === 'group-failure' &&
+    e.record.groupId === groupId && e.record.groupRevision === revision);
+  if (failed)
+    throw new GroomingBlocked('grooming_group_failed', 'Group ' + groupId + ' revision ' + revision + ' failed at ' + failed.record.observedAt +
+      '. Complete the approved recovery in order ' + failed.record.recoveryOrder.join(', ') + ', record the restored state and obtain fresh group review before resuming.');
+  if (Array.isArray(group?.failures) && group.failures.length && group.groupId === groupId && group.groupRevision === revision) {
+    const recoveryOrder = [...handoff.delivery.deliveryGroupMembers].sort((a, b) => b.stage - a.stage).map(m => m.memberId);
+    appendLedger(state.project, ledgerKey(state), handoff.delivery.deliveryGroupMembers.map(m => ({ type: 'delivery',
+      eventId: 'group-failure:' + groupId + ':' + revision + ':' + m.memberId, at: now, findingId: m.memberId,
+      record: { kind: 'group-failure', groupId, groupRevision: revision, memberId: m.memberId, failures: group.failures, recoveryOrder,
+        observedAt: now, observedBy: 'evidence-attestor', runId: state.runId } })));
+    throw new GroomingBlocked('grooming_group_failed', 'An attested failure stops group ' + groupId + ' revision ' + revision +
+      '. Run the approved recovery in order ' + recoveryOrder.join(', ') + ' and obtain fresh group review before resuming.');
+  }
 }
 
 /**
@@ -495,11 +605,13 @@ function checkAdmissionEvidence(verified, now = new Date().toISOString()) {
 /** Ledger events after a saved downstream transition: the receipt on start and PR bindings. */
 export function recordDownstreamGrooming(state, { action, nodeId, at = new Date().toISOString() }) {
   const handoff = state?.inputs?.grooming_handoff;
-  if (!handoff || isGroomingGraph(state.graphId)) return null;
-  const verified = verifyLocalHandoff(state.project, handoff, state.graphId);
+  if (!handoff || state.graphId === GROOMING_WORKFLOW) return null;
+  const verified = state.graphId === MAINTENANCE_WORKFLOW ? verifyLocalHandoff(state.project, handoff, MAINTENANCE_WORKFLOW) : verifyDownstreamHandoff(state, state.graphId);
   const events = [];
   if (action === 'start') events.push(...downstreamReceiptEvents({ handoff: verified.handoff, workRef: verified.workRef, runId: state.runId,
     graphId: state.graphId, actor: localStarter(state), at, pr: pullOf(state.inputs.pr_head) }));
+  if (action === 'start' && verified.maintenance) events.push({ type: 'maintenance-admission', eventId: 'maintenance-admission:' + verified.maintenance.receiptId + ':' + state.runId,
+    at, record: { ...verified.maintenance, verificationRunId: state.runId } });
   if (action === 'submit' && nodeId) {
     for (const record of Object.values(state.artifacts ?? {}).filter(a => a.nodeId === nodeId)) {
       const pr = pullOf(record.value);
@@ -521,7 +633,7 @@ export function syncGroomingLedger(state, transition) {
 /** Rebuild the ledger events of a run from its checkpoint after an interrupted write. */
 export function resyncRun(project, runId) {
   const state = readLocalRun(project, runId);
-  if (state.graphId !== GROOMING_WORKFLOW && state.inputs?.grooming_handoff && state.graphId !== MAINTENANCE_WORKFLOW) {
+  if (state.graphId !== GROOMING_WORKFLOW && state.inputs?.grooming_handoff) {
     const results = [recordDownstreamGrooming(state, { action: 'start', at: state.events[0]?.time })];
     for (const nodeId of Object.keys(state.completed ?? {})) results.push(recordDownstreamGrooming(state, { action: 'submit', nodeId,
       at: state.events.findLast(e => e.type === 'submit' && e.nodeId === nodeId)?.time }));
@@ -670,6 +782,8 @@ export const evaluations = {
   removal: data => assessRemovalCandidate(data.candidate, { settings: data.settings, now: data.now ?? new Date().toISOString(), previous: data.previous }),
   lint: data => (data.observations ?? []).map(o => ({ fingerprint: o.fingerprint, ...classifyLintObservation({ ...o, now: o.now ?? data.now ?? new Date().toISOString() }) })),
   merge: data => groomingMergePath({ ...data, now: data.now ?? new Date().toISOString(), host: { ...data.host, delegation: portableGroomingCapabilities['grooming-merge-delegation'].enabled } }),
+  // The next step of an ordered delivery group from an observed plan, receipts and failures.
+  group: data => nextGroupStep(data.plan, data.receipts ?? [], { groupRevalidated: data.groupRevalidated, failures: data.failures ?? [] }),
   settings: data => settingsChangeAuthority(data.from, data.to),
 };
 
