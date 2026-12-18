@@ -21,10 +21,11 @@ test('published pack registers with the core validator and has the lifecycle inv
     'external-intel-rerank', 'requirements-baseline', 'requirements-baseline', 'requirements-baseline',
     'technical-design', 'implementation', 'verification', 'code-delivery', 'bug-fast-lane', 'verification',
     'architecture-improvement', 'technical-design', 'retro-correct', 'retro-correct', 'technical-design', 'technical-design', 'implementation', 'verification', 'bug-fast-lane',
-    'technical-design', 'technical-design', 'implementation', 'verification', 'technical-design', 'technical-design', 'implementation', 'implementation', 'technical-design', 'technical-design', 'verification', 'implementation', 'implementation', 'implementation', 'implementation-continue'
+    'technical-design', 'technical-design', 'implementation', 'verification', 'technical-design', 'technical-design', 'implementation', 'implementation', 'technical-design', 'technical-design', 'verification', 'implementation', 'implementation', 'implementation', 'implementation-continue',
+    'codebase-grooming', 'maintenance-change'
   ]);
   assert.equal(Object.keys(pack.roles).length, 10);
-  assert.equal(new Set(pack.graphs.map(graph => `${graph.id}@${graph.version}`)).size, 53);
+  assert.equal(new Set(pack.graphs.map(graph => `${graph.id}@${graph.version}`)).size, 55);
 });
 
 test('all ADLC roles reference the same bundled sandboxed execution skill', () => {
@@ -98,7 +99,7 @@ test('ADLC department heads report to the company CEO without changing review es
     assert.match(role.documents.role, /## Artifact review\n\nDefault review escalation role:/);
     assert.match(role.documents.instruction, /organizational reporting line.*Graph node/s);
   }
-  assert.deepEqual(pack.graphs.filter(graph => graph.id !== 'small-change').map(graph => graph.version), ['0.2.2', '0.2.3', '0.1.7', '0.1.7', '0.1.0', '0.1.0', '0.1.0', '0.1.1', '0.1.0', '0.1.0', '0.1.1', '0.1.0', '0.1.0', '0.1.0', '1.0.1', '1.0.0', '1.0.13', '1.0.14', '0.1.0', '0.1.2', '0.1.3', '0.1.4', '0.1.1', '0.1.8', '0.1.8', '0.1.1', '0.1.0', '0.1.9', '0.1.0', '0.1.2', '0.1.1', '0.1.0', '0.1.3', '0.1.4', '0.1.9', '0.1.10', '0.1.1', '0.1.5', '0.1.6', '0.1.10', '0.1.11', '0.1.7', '0.1.8', '0.1.11', '0.1.12', '0.1.9', '0.1.10', '0.1.12', '0.1.13', '0.1.14', '0.2.0', '0.1.0']);
+  assert.deepEqual(pack.graphs.filter(graph => graph.id !== 'small-change').map(graph => graph.version), ['0.2.2', '0.2.3', '0.1.7', '0.1.7', '0.1.0', '0.1.0', '0.1.0', '0.1.1', '0.1.0', '0.1.0', '0.1.1', '0.1.0', '0.1.0', '0.1.0', '1.0.1', '1.0.0', '1.0.13', '1.0.14', '0.1.0', '0.1.2', '0.1.3', '0.1.4', '0.1.1', '0.1.8', '0.1.8', '0.1.1', '0.1.0', '0.1.9', '0.1.0', '0.1.2', '0.1.1', '0.1.0', '0.1.3', '0.1.4', '0.1.9', '0.1.10', '0.1.1', '0.1.5', '0.1.6', '0.1.10', '0.1.11', '0.1.7', '0.1.8', '0.1.11', '0.1.12', '0.1.9', '0.1.10', '0.1.12', '0.1.13', '0.1.14', '0.2.0', '0.1.0', '0.1.0', '0.1.0']);
   assert.equal(pack.policies.cpoCtoConflict.protocolVersion, 2);
 });
 
@@ -175,6 +176,13 @@ test('important artifact tasks self review and hand off to an independent review
       assert.equal(node.review, undefined, 'Council positions and their publication receipt go directly to implementation acceptance');
       continue;
     }
+    // Grooming artifacts are reviewed by their own independent gates instead of a per-node
+    // supervisor: the PE first assessment, report review and prevention review, the maintenance
+    // admission and the downstream verification route.
+    if (['codebase-grooming', 'maintenance-change'].includes(graph.id)) {
+      assert.equal(node.review, undefined, `${graph.id}/${node.id} is reviewed by an independent grooming gate`);
+      continue;
+    }
     if (node.produces.includes('product_council_opinion') || ['cpo-alignment', 'cto-alignment', 'candidate-a', 'candidate-b', 'judge', 'judge-peer', 'prepare-g2'].includes(node.id)) {
       assert.equal(node.review, undefined, `${node.id} is a signed position rather than an artifact approval`);
       continue;
@@ -182,6 +190,13 @@ test('important artifact tasks self review and hand off to an independent review
     assert.equal(node.review?.maxSelfReviews, graph.id === 'small-change' ? 1 : 5, `${graph.id}/${node.id} has the wrong self-review limit`);
     assert.ok(node.review.supervisorRole !== node.role, `${graph.id}/${node.id} lacks independent reviewer role`);
   }
+  const grooming = pack.graphs.find(item => item.id === 'codebase-grooming');
+  for (const id of ['first-assessment', 'review-report', 'review-prevention'])
+    assert.ok(grooming.nodes.find(item => item.id === id).independentOf?.includes('publish-report'), id + ' reviews the LE report independently');
+  for (const id of ['report-disposition', 'approve-remedy'])
+    assert.equal(grooming.nodes.find(item => item.id === id).role, 'principal-engineer');
+  const maintenance = pack.graphs.find(item => item.id === 'maintenance-change');
+  assert.equal(maintenance.nodes.find(item => item.id === 'admit-maintenance').role, 'principal-engineer');
   for (const id of ['freeze-candidate', 'qa', 'security', 'regression']) {
     assert.ok(pack.graphs.find(item => item.id === 'verification').nodes.find(item => item.id === id).review);
   }

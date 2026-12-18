@@ -408,6 +408,17 @@ export function checkGroomingSubmission(run, nodeId, artifacts, actor, observati
       linked.reviewedReport.reportDigest === groomingDigest(linked.report) && linked.reviewedReport.reviewDigest === groomingDigest(linked.review),
     'Linked run must load the exact reviewed report, original report and PE disposition');
     requireThat(request.linkedReport.selectedIds.every(id => linked.reviewedReport.selectableBatches.includes(id)), 'Select only batches the reviewed report marks selectable');
+    if (linked.preventionReview !== undefined || linked.preventionProposals !== undefined) {
+      requireThat(isObject(linked.preventionReview) && isObject(linked.preventionProposals) &&
+        linked.reviewedReport.preventionDigest === groomingDigest(linked.preventionReview) &&
+        linked.preventionReview.proposalsDigest === groomingDigest(linked.preventionProposals),
+      'Linked prevention proposals must be the ones the reviewed report attached');
+    } else requireThat(linked.reviewedReport.preventionDigest === undefined, 'Load the prevention review the reviewed report attached');
+    const findingIds = new Set(linked.report.findings.map(f => f.id));
+    for (const id of request.linkedReport.selectedIds)
+      for (const member of linked.report.batches.find(b => b.id === id)?.members ?? [])
+        requireThat(findingIds.has(member) || linked.preventionProposals?.patterns?.some(p => p.patternId === member && p.proposal),
+          'Selected batch ' + id + ' member ' + member + ' is not in the loaded report or prevention proposals');
     const reval = new Set(linked.revalidations.map(r => r.batchId));
     requireThat(request.linkedReport.selectedIds.every(id => reval.has(id)), 'Revalidate prior decisions for every selected batch before using them');
   }
@@ -463,6 +474,34 @@ export function batchRouting(run, batchId, peRisk) {
   return { batchId, risk, unproven, irreversible, members: batch.members, groupId: batch.kind === 'group' ? batch.id : null };
 }
 
+/**
+ * The exact subject a PE or owner approval covers: the reviewed report, the batch as LE declared
+ * it (members, grouping, dependencies and delivery plan), the reviewed proposal revision with its
+ * selected remedy, and every member's confirmed finding or prevention proposal. Any change to the
+ * solution or the delivery plan changes the digest, so an approval never carries over to it.
+ */
+export function approvalSubject(run, batchId) {
+  const request = run.request();
+  const linked = run.artifact('linked_selection');
+  const { batch, revision } = batchRecord(run, batchId);
+  requireThat(batch, 'Unknown batch ' + batchId);
+  const report = run.artifact('grooming_report') ?? linked?.report;
+  const proposals = run.artifact('prevention_proposals') ?? linked?.preventionProposals;
+  const reviewed = run.artifact('reviewed_grooming_report');
+  const reportDigest = request.linkedReport?.reportDigest ?? (reviewed ? groomingDigest(reviewed) : undefined);
+  requireThat(digestRef(reportDigest), 'Approve only batches of a published reviewed report');
+  const members = batch.members.map(id => {
+    const finding = report?.findings?.find(f => f.id === id);
+    if (finding) return { id, finding };
+    const pattern = proposals?.patterns?.find(p => p.patternId === id);
+    requireThat(pattern?.proposal, 'Batch ' + batchId + ' member ' + id + ' has no confirmed finding or prevention proposal');
+    return { id, prevention: { patternId: pattern.patternId, count: pattern.count, threshold: pattern.threshold, proposal: pattern.proposal } };
+  });
+  return { kind: 'grooming-approval-subject', version: 1, projectId: request.projectId, repository: request.repository,
+    baselineSha: request.baselineSha, reportDigest, batch, revision: revision ?? null, members };
+}
+export const approvalSubjectDigest = (run, batchId) => groomingDigest(approvalSubject(run, batchId));
+
 const decisionPayload = (d, kind) => { requireThat(isObject(d?.grooming), kind + ' needs the grooming decision payload'); return d.grooming; };
 
 /**
@@ -507,10 +546,16 @@ export function checkGroomingDecision(run, nodeId, outcome, decision) {
         requireThat(remedyDecisions.includes(b.decision) && present(b.reason) && riskLevels.includes(b.peRisk), 'Each batch decision needs decision, reason and PE risk');
         if (b.decision === 'approve') {
           requireThat(digestRef(b.subjectDigest) && b.membershipConfirmed === true, 'Approval binds the subject digest and confirms complete group membership');
+          const subject = approvalSubjectDigest(run, b.batchId);
+          requireThat(b.subjectDigest === subject, 'Approval of ' + b.batchId + ' must bind the reviewed remedy, revision and delivery plan (subject ' + subject + ')');
           requireThat(present(b.issuedAt) && time(b.issuedAt, 'PE approval') <= time(run.now, 'now'), 'PE approval needs a valid issue time');
         }
         if (['defer', 'revise'].includes(b.decision)) requireThat(present(b.owner) && present(b.revisitCondition), 'A deferral or return records owner and revisit condition');
         if (b.decision === 'revise') requireThat([...countedReturnReasons, ...uncountedReturnReasons].includes(b.returnReason), 'A return names its reason');
+        // Drift, holds and expiry consume no attempt. The second counted rejection defers the item.
+        const counted = priorReturns(run).filter(row => row.itemId === b.batchId && countedReturnReasons.includes(row.reason)).length;
+        if (counted >= 2 || (counted === 1 && b.decision === 'revise' && countedReturnReasons.includes(b.returnReason)))
+          requireThat(['defer', 'decline'].includes(b.decision), 'Batch ' + b.batchId + ' has two counted rejections. Defer it with an owner and a revisit condition.');
       }
       const has = d => g.batches.some(b => b.decision === d);
       return expect(has('approve') ? 'route' : has('revise') ? 'revise' : 'closed');
@@ -536,6 +581,7 @@ export function checkGroomingDecision(run, nodeId, outcome, decision) {
           for (const key of ['affectedUsers', 'whatCouldBreak', 'safestAlternative', 'deferralCost', 'residualRisk', 'recoveryRehearsal', 'authorizedScope'])
             requireThat(b.brief?.[key] !== undefined, 'The owner brief must include ' + key);
           const pe = run.decision('approve-remedy').grooming.batches.find(row => row.batchId === b.batchId);
+          requireThat(b.subjectDigest === approvalSubjectDigest(run, b.batchId), 'Owner approval of ' + b.batchId + ' must bind the current reviewed subject');
           requireThat(pe?.decision === 'approve' && b.subjectDigest === pe.subjectDigest && present(b.issuedAt) &&
             time(b.issuedAt, 'owner approval') >= time(pe.issuedAt, 'PE approval') && time(b.issuedAt, 'owner approval') <= time(run.now, 'now'),
           'Owner approval must follow PE approval of the same subject');
@@ -559,7 +605,7 @@ export function checkGroomingDecision(run, nodeId, outcome, decision) {
             const approval = gate?.grooming?.batches?.find(b => b.batchId === r.batchId && b.decision === 'approve');
             if (!approval) continue;
             const kind = node === 'approve-remedy' ? 'remedy' : 'owner';
-            requireThat(r.facts.decisions.some(d => d.id === gate.id + ':' + r.batchId && d.kind === kind) &&
+            requireThat(r.facts.decisions.some(d => d.id === gate.id + ':' + r.batchId && d.kind === kind && d.issuedAt === approval.issuedAt) &&
               !expired(decisionExpiry({ kind: 'remedy', issuedAt: approval.issuedAt }, request.settings), run.now),
             'Revalidation must cover each current, unexpired approval for ' + r.batchId);
           }
@@ -571,6 +617,13 @@ export function checkGroomingDecision(run, nodeId, outcome, decision) {
     }
     default: return true;
   }
+}
+
+/** Returns recorded by earlier PE and owner decisions of this run, for attempt counting. */
+function priorReturns(run) {
+  return (run.decisions ?? []).filter(d => ['approve-remedy', 'owner-approval'].includes(d.nodeId))
+    .flatMap(d => (d.grooming?.batches ?? []).filter(b => ['revise', 'redesign'].includes(b.decision))
+      .map(b => ({ itemId: b.batchId, type: 'return', reason: b.returnReason ?? 'redesign-other' })));
 }
 
 /**
@@ -713,6 +766,16 @@ function checkUnitHandoff(run, batchId, unit) {
   requireThat(batch && stableJson([...(o.subjectIds ?? [])].sort()) === stableJson([...batch.members].sort()), 'Handoff subjects for ' + batchId + ' must equal the approved batch members');
   requireThat(d.batchId === batchId && d.destination === unit.destination, 'Handoff delivery must name batch ' + batchId + ' and destination ' + unit.destination);
   requireThat(route && h.risk.effective === route.risk, 'Handoff effective risk for ' + batchId + ' must equal the host-computed risk ' + route?.risk);
+  // The delivery plan and risk components the receiver relies on must be the approved ones.
+  const routing = batchRouting(run, batchId, approved?.peRisk);
+  const groupMembers = (d.deliveryGroupMembers ?? []).map(m => m.memberId).sort();
+  requireThat(stableJson(groupMembers) === stableJson([...batch.members].sort()), 'Handoff delivery members for ' + batchId + ' must equal the approved batch members');
+  if (batch.kind === 'group') requireThat(d.deliveryGroupId === batch.id, 'Handoff delivery group for ' + batchId + ' must name the approved group');
+  requireThat(routing.risk.status === 'rated' && h.risk.policyFloor === routing.risk.policyFloor && h.risk.leRating === routing.risk.leRating &&
+    h.risk.peRating === routing.risk.peRating, 'Handoff risk components for ' + batchId + ' must equal the recorded policy floor, LE and PE ratings');
+  // A linked run has no audit_scope of its own; its host compares the digest with the source run.
+  const inventory = run.artifact('audit_scope')?.protectedInputs;
+  if (inventory) requireThat(h.risk.protectedInputDigest === inventory.digest, 'Handoff protectedInputDigest for ' + batchId + ' must equal the audited protected input inventory');
   requireThat(approved && present(approval.id), 'Batch ' + batchId + ' has no current PE approval');
   const expected = [{ id: approval.id + ':' + batchId, subjectDigest: approved.subjectDigest,
     expiresAt: decisionExpiry({ kind: 'remedy', issuedAt: approved.issuedAt }, request.settings) }];

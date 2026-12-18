@@ -14,7 +14,7 @@ import { createOpenCodeDispatcher } from './opencode-dispatch.mjs';
 import { dispatchAndStart } from './scheduler-dispatch.mjs';
 import { previewSchedule, requestSchedule, checkpointSchedule, resumeSchedule } from './scheduler-host.mjs';
 import { answerOffer, capabilities as groomingCapabilities, evaluations as groomingEvaluations, listOffers,
-  recordLedgerEvents, resyncRun, inspectRun } from './grooming-host.mjs';
+  recordLedgerEvents, resyncRun, inspectRun, recordPeReviewReceipt } from './grooming-host.mjs';
 import { dispatchGroomingDue, ledgerView, lintCi } from './grooming-automation.mjs';
 import {
   start,
@@ -74,6 +74,7 @@ const usage = `PolyForge portable runtime
   grooming dispatch-due --project-id ID --repository REPO [--project DIR]   (requires POLYFORGE_GROOMING_DISPATCH)
   grooming lint-ci --data FILE [--project DIR]   (CI diagnostics, nonzero exit on violations)
   grooming record --data FILE [--project DIR]   (data: projectId, repository, expectedRevision, events)
+  grooming pe-receipt --data FILE [--project DIR]   (signed grooming_pe_review_receipt for one exact PR head)
   grooming inspect --run ID [--project DIR]   (expected host routes, selectable batches and pending approvals)
   grooming sync --run ID [--project DIR]   (idempotently re-append ledger events of a grooming run or a run carrying grooming work)
   grooming check --kind removal|lint|merge|settings --data FILE   (read-only evaluation)
@@ -166,6 +167,7 @@ try {
       const view = ledgerView(project, { projectId: opts['project-id'], repository: opts.repository });
       result = scheduleCommand === 'due' ? { revision: view.revision, due: view.due } : view;
     } else if (scheduleCommand === 'record') { allow('data'); result = recordLedgerEvents(project, data()); }
+    else if (scheduleCommand === 'pe-receipt') { allow('data'); result = recordPeReviewReceipt(project, data()); }
     else if (scheduleCommand === 'inspect') { allow('run'); if (!opts.run) throw new Error('--run is required'); result = inspectRun(project, opts.run); }
     else if (scheduleCommand === 'sync') { allow('run'); if (!opts.run) throw new Error('--run is required'); result = { synced: resyncRun(project, opts.run) }; }
     else if (scheduleCommand === 'check') {

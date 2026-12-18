@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, verify as verifySignature } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -13,6 +13,7 @@ import {
   validateGroomingHandoff, settingsChangeAuthority, exemptionNoticeAt, expectedHostRoute, selectableBatches, selectedBatchIds,
   pendingApprovalBatches, remedyRoutes, revalidationBatches, verifyHandoffSource, checkDownstreamStarter, downstreamReceiptEvents,
   prBindingEvent, checkPrBinding, groomingDestinations, assessRevalidation, checkPeReviewReceipt, highestRisk, ownerPendingBatches,
+  approvalSubjectDigest, resolveGroomingSettings, expired, time, prBindingKey,
 } from '../shared/adlc/runtime/grooming.mjs';
 
 // Portable host for codebase grooming: the project ledger, architecture follow-up offers and
@@ -28,7 +29,10 @@ export const portableGroomingCapabilities = Object.freeze({
   // Start, resume, PR binding and exact G5 verify the carried handoff against the local source
   // run and ledger. A manual grooming origin needs a human PE receipt per head, which a local
   // run file cannot authenticate, so that G5 stays blocked here.
-  'downstream-grooming-enforcement': { enabled: true, limits: ['human PE review receipts are unsupported; manual-origin work blocks at G5'] },
+  'downstream-grooming-enforcement': { enabled: true, limits: [
+    'PE review receipts must be signed by a principal-engineer key in the trust file; manual-origin work needs a human key',
+    'revalidation and merge observations come only from a signed evidence-attestor attestation; without one the batch holds',
+    'ordered multi-PR groups block at G5'] },
   'maintenance-admission': { enabled: false, reason: 'Portable verification does not accept maintenance_admission_receipt' },
   'grooming-merge-delegation': { enabled: false, reason: 'the Portable sync-grant path cannot run the grooming checks; grooming work uses exact G5' },
 });
@@ -142,7 +146,10 @@ const ledgerKey = state => {
 /** Domain hook called from runtime/domain.mjs before a transition is applied. */
 export function validatePortableGrooming({ state, graph, node, action, payload }) {
   if (!isGroomingGraph(graph.id)) return;
-  if (action === 'recover') return;
+  if (action === 'recover') {
+    if (graph.id === MAINTENANCE_WORKFLOW) verifyLocalHandoff(state.project, validateGroomingHandoff(state.inputs.grooming_handoff), MAINTENANCE_WORKFLOW);
+    return;
+  }
   const artifacts = action === 'submit' ? Object.fromEntries(Object.entries(payload.artifacts ?? {}).map(([k, a]) => [k, a?.value])) : {};
   const run = portableRun(state, { pendingArtifacts: artifacts });
   if (action === 'start' && graph.id === GROOMING_WORKFLOW) {
@@ -153,7 +160,19 @@ export function validatePortableGrooming({ state, graph, node, action, payload }
     if (request.linkedReport) checkLinkedSource(state.project, request);
     if (request.source?.kind === 'architecture-offer') checkOfferSource(state.project, request, state.runId);
   }
-  if (action === 'start' && graph.id === MAINTENANCE_WORKFLOW) checkMaintenanceSource(state.project, validateGroomingHandoff(state.inputs.grooming_handoff));
+  if (action === 'start' && graph.id === MAINTENANCE_WORKFLOW) {
+    const verified = verifyLocalHandoff(state.project, validateGroomingHandoff(state.inputs.grooming_handoff), MAINTENANCE_WORKFLOW);
+    checkDownstreamStarter(verified.handoff, localStarter(state));
+    checkAdmissionEvidence(verified);
+  }
+  // Resume re-verifies the handoff against the source run and ledger, as for other receivers.
+  if (action !== 'start' && graph.id === MAINTENANCE_WORKFLOW) verifyLocalHandoff(state.project, validateGroomingHandoff(state.inputs.grooming_handoff), MAINTENANCE_WORKFLOW);
+  if (graph.id === GROOMING_WORKFLOW && action === 'decide' && node?.id === 'revalidate-approval')
+    checkPortableRevalidationFacts(state, run, payload);
+  if (graph.id === GROOMING_WORKFLOW && action === 'submit' && node?.id === 'load-linked-report')
+    checkLinkedSelection(state.project, validateGroomingRequest(state.inputs.grooming_request), artifacts.linked_selection);
+  if (graph.id === GROOMING_WORKFLOW && action === 'submit' && node?.id === 'handoff')
+    checkLinkedInventory(state.project, validateGroomingRequest(state.inputs.grooming_request), artifacts.grooming_handoffs);
   const key = ledgerKey(state);
   const needsLedger = (action === 'start' && graph.id === GROOMING_WORKFLOW) ||
     (action === 'submit' && ['confirm', 'prevent-recurrence', 'load-linked-report'].includes(node?.id));
@@ -177,6 +196,166 @@ function checkLinkedSource(project, request) {
     throw new Error('Linked selection must preserve the original mode and intent');
 }
 
+// A linked run must load exactly the source run's reviewed report, PE disposition and
+// prevention records, so nothing it relies on comes from the caller.
+function checkLinkedSelection(project, request, linked) {
+  const source = readLocalRun(project, request.linkedReport.runId);
+  const value = kind => source.artifacts?.[kind]?.value;
+  const same = (a, b) => stableJson(a ?? null) === stableJson(b ?? null);
+  if (!same(linked.reviewedReport, value('reviewed_grooming_report')) || !same(linked.report, value('grooming_report')) ||
+      !same(linked.review, value('pe_report_review')) || !same(linked.preventionReview, value('prevention_review')) ||
+      // Proposals matter only when the PE reviewed them; a run without proposals has none to load.
+      (value('prevention_review') !== undefined && !same(linked.preventionProposals, value('prevention_proposals'))))
+    throw new Error('linked_selection must load the source run reviewed report, original report, PE disposition and prevention records unchanged');
+}
+
+// A linked run hands off against the protected input inventory the source run audited.
+function checkLinkedInventory(project, request, handoffs) {
+  if (!request.linkedReport) return;
+  const inventory = readLocalRun(project, request.linkedReport.runId).artifacts?.audit_scope?.value?.protectedInputs;
+  for (const unit of handoffs?.units ?? [])
+    if (['handed-off', 'pending'].includes(unit.status) && unit.handoff?.risk?.protectedInputDigest !== inventory?.digest)
+      throw new Error('Handoff protectedInputDigest for ' + unit.batchId + ' must equal the source run protected input inventory');
+}
+
+// ---- Trusted observations and signed receipts ------------------------------------------------
+// Portable has no live observer of flags, deployments or open PRs. A project evidence attestor
+// key (kind attestor, role evidence-attestor) in the protected trust file is the only source of
+// those facts. Decisions and their times always come from the run's own records. An operator
+// or decider can never supply observations as JSON.
+
+function trustConfig(project) {
+  const file = process.env.POLYFORGE_AUTHORITY;
+  if (!file || !path.isAbsolute(file)) return null;
+  let config;
+  try { config = JSON.parse(readFileSync(file, 'utf8')); } catch { return null; }
+  if (!config?.project || projectPath(config.project) !== projectPath(project) || !Array.isArray(config.keys)) return null;
+  return config;
+}
+
+/** Claims signed by a project evidence attestor over this exact checkpoint, or undefined. */
+function attestedClaims(state, payload) {
+  if (state.approvalMode === 'harness' || !payload?.attestation?.keyId || payload.attestationVerified !== true ||
+      !(payload.attestorRoles ?? []).includes('evidence-attestor')) return undefined;
+  return payload.verifiedClaims;
+}
+
+const observedFactKeys = ['currentSha', 'currentShaObserved', 'comparisons', 'equivalenceProven', 'externalEvidence', 'claimFactsChanged',
+  'scopeChanged', 'recoveryPlanChanged', 'dependencyAssumptionChanged', 'riskIncreased', 'group'];
+const pick = (value, keys) => Object.fromEntries(keys.filter(k => value?.[k] !== undefined).map(k => [k, value[k]]));
+const eventTime = (state, decisionId) => {
+  const record = (state.decisions ?? []).find(d => d.id === decisionId);
+  const index = (state.decisions ?? []).indexOf(record);
+  return (state.events ?? []).filter(e => e.type === 'decision' && e.nodeId === record?.nodeId)[
+    (state.decisions ?? []).slice(0, index + 1).filter(d => d.nodeId === record?.nodeId).length - 1]?.time;
+};
+
+/** Decision facts for one batch, read from this run (and a linked source run) only. */
+function hostDecisionFacts(state, run, batchId) {
+  const rows = [];
+  const request = run.request();
+  const disposition = (source, adapter) => {
+    const decision = adapter.decision('report-disposition');
+    const members = adapter.artifact('grooming_report')?.batches?.find(b => b.id === batchId)?.members ?? [];
+    const confirmed = new Set((adapter.artifact('pe_report_review')?.findingDecisions ?? []).filter(d => d.decision === 'confirm').map(d => d.findingId));
+    if (decision?.outcome !== 'continue') return;
+    const issuedAt = eventTime(source, decision.id);
+    for (const id of members.filter(m => confirmed.has(m))) rows.push({ id: decision.id + ':' + id, kind: 'finding', issuedAt });
+  };
+  if (request.linkedReport) {
+    const source = readLocalRun(state.project, request.linkedReport.runId);
+    disposition(source, portableRun(source));
+  } else disposition(state, run);
+  for (const [node, kind] of [['approve-remedy', 'remedy'], ['owner-approval', 'owner']]) {
+    const gate = run.decision(node);
+    const approval = gate?.grooming?.batches?.find(b => b.batchId === batchId && b.decision === 'approve');
+    if (approval) rows.push({ id: gate.id + ':' + batchId, kind, issuedAt: approval.issuedAt });
+  }
+  return rows;
+}
+
+/**
+ * The facts revalidate-approval must record on Portable for each due batch: the run's own
+ * decisions and, only when a project evidence attestor signed them for this checkpoint, the
+ * observed target and external evidence. Without an attestation the target is unobserved and
+ * the batch holds.
+ */
+export function portableRevalidationFacts(state, observations) {
+  const run = portableRun(state);
+  const request = run.request();
+  return Object.fromEntries(revalidationBatches(run).map(batchId => {
+    const observed = observations?.[batchId];
+    const facts = observed
+      ? { ...pick(observed, observedFactKeys), baselineSha: request.baselineSha, decisions: hostDecisionFacts(state, run, batchId) }
+      : { baselineSha: request.baselineSha, currentSha: request.baselineSha, currentShaObserved: false, decisions: hostDecisionFacts(state, run, batchId) };
+    return [batchId, facts];
+  }));
+}
+
+function checkPortableRevalidationFacts(state, run, payload) {
+  const expected = portableRevalidationFacts(state, attestedClaims(state, payload)?.groomingObservations);
+  for (const row of payload.grooming?.revalidations ?? [])
+    if (stableJson(row.facts) !== stableJson(expected[row.batchId]))
+      throw new GroomingBlocked('grooming_facts_untrusted', 'Revalidation of ' + row.batchId + ' must record the facts this host derives: its own decision records and ' +
+        'observations signed by a project evidence attestor. Read them with polyforge grooming inspect --run ' + state.runId + '.', { expected: expected[row.batchId] });
+}
+
+export const peReceiptPurpose = 'polyforge-grooming-pe-review-receipt-v1';
+const receiptBody = receipt => { const { signature: _signature, ...body } = receipt ?? {}; return JSON.parse(stableJson(body)); };
+/** Bytes a PE key signs for one exact pull request head. */
+export function peReceiptSigningMessage(project, receipt) {
+  return JSON.stringify({ purpose: peReceiptPurpose, project: projectPath(project), receipt: receiptBody(receipt) });
+}
+
+/** The signer must be a trust-file key whose kind and principal-engineer role match the receipt. */
+function verifyReceiptSignature(project, receipt) {
+  const config = trustConfig(project);
+  const key = config?.keys.find(k => k.id === receipt?.reviewer?.id && ['human', 'agent'].includes(k.kind) && Array.isArray(k.roles));
+  if (!key || !key.roles.includes('principal-engineer') || receipt.reviewer.kind !== key.kind ||
+      !Array.isArray(receipt.reviewer.roles) || !receipt.reviewer.roles.every(role => key.roles.includes(role)) || typeof receipt.signature !== 'string')
+    return false;
+  try { return verifySignature(null, Buffer.from(peReceiptSigningMessage(project, receipt)), key.publicKey, Buffer.from(receipt.signature, 'base64')); }
+  catch { return false; }
+}
+
+function sourceHandoff(project, handoffId) {
+  for (const run of localRuns(project).filter(r => r.graphId === GROOMING_WORKFLOW)) {
+    const unit = (run.artifacts?.grooming_handoffs?.value?.units ?? []).find(u => u.handoff?.id === handoffId);
+    if (unit) return { source: run, handoff: unit.handoff };
+  }
+  return undefined;
+}
+
+/**
+ * Record a signed PE review of one exact head. The receipt must verify against the trust file and
+ * bind the recorded handoff, its approved subject and group revision. Authors are checked again
+ * at G5, where the pull request author is known.
+ */
+export function recordPeReviewReceipt(project, receipt, now = new Date().toISOString()) {
+  if (!verifyReceiptSignature(project, receipt))
+    throw new GroomingBlocked('grooming_pe_receipt_unverified', 'The receipt must be signed by its reviewer, a principal-engineer key in the trust file');
+  const found = sourceHandoff(project, receipt.handoffId);
+  if (!found) throw new GroomingBlocked('grooming_handoff_unverified', 'No local grooming run handed off ' + receipt.handoffId);
+  const { handoff, source } = found;
+  const settings = validateGroomingRequest(source.inputs.grooming_request).settings;
+  checkPeReviewReceipt(receipt, { handoff, repository: receipt.repository, pullNumber: receipt.pullNumber, headSha: receipt.headSha, now, settings });
+  const event = { type: 'pe-review-receipt', at: now, receipt,
+    eventId: 'pe-receipt:' + prBindingKey(receipt.repository, receipt.pullNumber) + ':' + receipt.headSha + ':' + receipt.reviewer.id + ':' + receipt.executionId };
+  return appendLedger(project, { projectId: handoff.origin.projectId, repository: handoff.origin.repository }, [event]);
+}
+
+/** The latest stored receipt for this exact head that still verifies and passes the receipt checks. */
+function resolvePeReceipt(project, ledgerState, { handoff, pr, now, settings, authors }) {
+  const errors = [];
+  const rows = ledgerState.peReceipts.filter(r => r.repository === pr.repository && r.pullNumber === pr.pullNumber && r.headSha === pr.headSha && r.handoffId === handoff.id);
+  for (const receipt of rows.reverse()) {
+    if (!verifyReceiptSignature(project, receipt)) { errors.push('signature no longer verifies for ' + receipt.reviewer?.id); continue; }
+    try { return { receipt: checkPeReviewReceipt(receipt, { handoff, repository: pr.repository, pullNumber: pr.pullNumber, headSha: pr.headSha, now, settings, authors }) }; }
+    catch (error) { errors.push(error.message); }
+  }
+  return { errors };
+}
+
 // start() validates synchronously. Only offer-answer may start the requested
 // run before its successful launch has been recorded in the ledger.
 const launchingOffers = new Map();
@@ -187,10 +366,6 @@ function checkOfferSource(project, request, runId) {
       request.auditIntent !== 'audit-only' || request.source.decisionId !== offer.decisionId ||
       !(launchingOffers.get(offer.offerId) === runId || (offer.status === 'started' && offer.runId === runId)))
     throw new Error('Start from an offer only through polyforge grooming offer-answer');
-}
-
-function checkMaintenanceSource(project, handoff) {
-  verifyLocalHandoff(project, handoff, MAINTENANCE_WORKFLOW);
 }
 
 /** Verify a carried handoff against the local source run and the project ledger. */
@@ -214,6 +389,10 @@ function localPrBindings(project) {
     return Object.values(foldLedger(ledger).prBindings);
   });
 }
+
+// The configured local operator who started the run. The trust file grants the operator's roles;
+// a personal harness run is started by the local owner.
+const localStarter = state => state.startedBy ? { kind: 'human', ...state.startedBy } : { id: 'local-owner', kind: 'human', roles: ['human-owner'] };
 
 const pullOf = value => value && typeof value.repository === 'string' && Number.isSafeInteger(value.pullNumber)
   ? { repository: value.repository, pullNumber: value.pullNumber } : undefined;
@@ -242,7 +421,10 @@ export function validatePortableDownstream({ state, graph, node, action, payload
   if (state.inputs?.maintenance_admission_receipt !== undefined)
     throw new GroomingBlocked('grooming_capability_missing', 'maintenance-admission is not enabled on Portable');
   const verified = verifyLocalHandoff(state.project, handoff, graph.id);
-  if (action === 'start') checkDownstreamStarter(verified.handoff, payload.starter ?? { id: 'local-owner', kind: 'human', roles: ['human-owner'] });
+  if (action === 'start') {
+    checkDownstreamStarter(verified.handoff, payload.starter ?? localStarter(state));
+    checkAdmissionEvidence(verified);
+  }
   if (needsBindings) {
     const bindings = localPrBindings(state.project);
     for (const pr of [pullOf(prHead), ...submitted].filter(Boolean)) checkPrBinding(bindings, { ...pr, handoff: verified.handoff });
@@ -251,44 +433,63 @@ export function validatePortableDownstream({ state, graph, node, action, payload
 }
 
 /**
- * Exact G5 for grooming work on Portable. Delegation is unavailable. The human owner records
- * the revalidation facts in the signed decision; a manual origin's per-head human PE receipt
- * cannot be authenticated locally and blocks.
+ * Exact G5 for grooming work on Portable. Delegation is unavailable. The approvals come from the
+ * ledger, the target and external evidence from a signed evidence-attestor attestation for this
+ * checkpoint, and the PE review from a signed receipt for the exact head. A human PE receipt is
+ * required when the grooming origin was manual. Ordered multi-PR groups stay blocked.
  */
 function checkPortableGroomingMerge(state, verified, node, payload) {
   const { handoff, source } = verified;
   const pr = state.inputs.pr_head;
+  const blocked = message => { throw new GroomingBlocked('grooming_merge_blocked', message); };
   if (handoff.delivery.deliveryGroupMembers.length > 1)
-    throw new GroomingBlocked('grooming_group_observation_missing', 'Portable cannot authenticate ordered group receipts. Use a host with group revalidation or consolidate the change and obtain fresh review.');
-  if (handoff.origin.humanPeReviewRequired)
-    throw new GroomingBlocked('grooming_human_pe_receipt_unsupported', 'Manual grooming needs a fresh human PE review receipt for head ' + pr?.headSha +
-      '. Portable cannot authenticate one; merge this work on a host that provides services.resolveGroomingPeReviewReceipt.');
+    throw new GroomingBlocked('grooming_group_observation_missing', 'Portable cannot observe ordered group receipts. Use a host with group revalidation or consolidate the change and obtain fresh review.');
+  if (!pr?.headSha || !pr.repository || !Number.isSafeInteger(pr.pullNumber)) blocked('Grooming merge checks need the exact pull request head');
   const g5 = node.id === 'g5' ? payload : (state.decisions ?? []).findLast(d => d.nodeId === 'g5');
   if (!(g5?.kind === 'human' && g5.roles?.includes('human-owner')))
     throw new Error('Grooming work merges only on an exact G5 decision by the human owner; delegation is disabled on Portable');
   const now = new Date().toISOString();
-  const facts = g5.grooming?.revalidation;
   const settings = validateGroomingRequest(source.inputs.grooming_request).settings;
+  // Observations signed for this step: G5 itself, or a fresh attestation on the merge request.
+  const claims = attestedClaims(state, payload) ?? (node.id === 'g5' ? undefined : attestedClaims(state, g5));
+  const observed = claims?.groomingRevalidation;
+  if (!observed) blocked('A project evidence attestor must sign the current target and external evidence for this head. Owner or operator input is not an observation.');
+  const ledger = readLedger(state.project, ledgerKey(state));
+  const ledgerState = foldLedger(ledger);
+  const decisions = handoff.authority.decisions.map(d => {
+    const stored = Object.values(ledgerState.decisions).find(x => x.id === d.id);
+    return { id: d.id, kind: stored?.kind === 'owner' ? 'owner' : 'remedy', issuedAt: stored?.issuedAt };
+  });
+  const facts = { ...pick(observed, observedFactKeys), baselineSha: source.inputs.grooming_request.baselineSha, decisions };
   const assessment = assessRevalidation(facts, { settings, now });
-  if (assessment.outcome !== 'retain') throw new GroomingBlocked('grooming_merge_blocked', 'Revalidation before the merge recorded ' + assessment.outcome + ': ' + assessment.reasons.join('; '));
-  const reviews = state.artifacts?.pr_reviews;
-  const reviewer = state.assignments?.['review-head'];
+  if (assessment.outcome !== 'retain') blocked('Revalidation before the merge recorded ' + assessment.outcome + ': ' + assessment.reasons.join('; '));
   const context = state.artifacts?.merge_context?.value;
-  if (!reviews || reviews.nodeId !== 'review-head' || reviews.value?.headSha !== pr.headSha || !reviewer)
-    throw new GroomingBlocked('grooming_merge_blocked', 'The PE review of head ' + pr.headSha + ' is missing');
-  checkPeReviewReceipt({ kind: 'grooming_pe_review_receipt', handoffId: handoff.id, handoffRevision: handoff.revision,
-    repository: pr.repository, pullNumber: pr.pullNumber, headSha: pr.headSha, groomingRunId: handoff.origin.sourceRunId,
-    subjectDigest: handoff.authority.decisions[0].subjectDigest, groupRevision: handoff.delivery.groupRevision ?? handoff.revision,
-    outcome: 'approve', reviewer: { id: reviewer.actor, kind: 'agent', roles: ['principal-engineer'] }, executionId: reviewer.session,
-    evidenceRef: 'run:' + state.runId + ':review-head',
-    reviewedAt: (state.events ?? []).findLast(e => e.type === 'submit' && e.nodeId === 'review-head')?.time },
-  { handoff, repository: pr.repository, pullNumber: pr.pullNumber, headSha: pr.headSha, now, settings,
-    authors: [context?.authorAgentId ?? context?.risk?.authorAgentId].filter(Boolean).map(id => ({ id })) });
-  const level = context?.riskLevel ?? context?.risk?.riskLevel;
-  if (!level) throw new GroomingBlocked('grooming_merge_blocked', 'Verified risk evidence is missing');
+  const authors = [context?.authorAgentId ?? context?.risk?.authorAgentId].filter(Boolean).map(id => ({ id }));
+  const resolved = resolvePeReceipt(state.project, ledgerState, { handoff, pr, now, settings, authors });
+  if (!resolved.receipt)
+    throw new GroomingBlocked(handoff.origin.humanPeReviewRequired ? 'grooming_human_pe_receipt_missing' : 'grooming_pe_receipt_missing',
+      'Record a signed ' + (handoff.origin.humanPeReviewRequired ? 'human ' : '') + 'PE review of ' + pr.repository + '#' + pr.pullNumber + ' at ' + pr.headSha +
+      ' with polyforge grooming pe-receipt' + (resolved.errors.length ? ': ' + resolved.errors.join('; ') : ''));
+  const level = observed.verificationRisk?.headSha === pr.headSha ? observed.verificationRisk.riskLevel : undefined;
+  if (!level) blocked('Verified risk evidence for this head is missing from the attested observation');
   if (highestRisk(level, handoff.risk.effective) !== handoff.risk.effective)
-    throw new GroomingBlocked('grooming_merge_blocked', 'Risk rose to ' + level + '. Return to remediation approval and repeat routing.');
-  return true;
+    blocked('Risk rose to ' + level + '. Return to remediation approval and repeat routing.');
+  return { assessment, receipt: resolved.receipt, effective: handoff.risk.effective };
+}
+
+/**
+ * Downstream admission on Portable relies on the retained revalidation the grooming run recorded.
+ * Its attested external evidence must still be within externalEvidenceMaxAgeHours; otherwise the
+ * receiver holds until a linked grooming run refreshes it.
+ */
+function checkAdmissionEvidence(verified, now = new Date().toISOString()) {
+  const { handoff, source, state } = verified;
+  const record = state.revalidations.find(r => r.batchId === handoff.delivery.batchId && r.decisionId === handoff.authority.latestRevalidation);
+  const observedAt = record?.facts?.externalEvidence?.observedAt;
+  const settings = validateGroomingRequest(source.inputs.grooming_request).settings;
+  if (!observedAt || expired(new Date(time(observedAt, 'observedAt') + resolveGroomingSettings(settings).externalEvidenceMaxAgeHours * 3_600_000).toISOString(), now))
+    throw new GroomingBlocked('grooming_evidence_stale', 'The external evidence behind ' + handoff.delivery.batchId + ' is older than ' +
+      settings.externalEvidenceMaxAgeHours + ' hours. Refresh it through a linked grooming run before admission.');
 }
 
 /** Ledger events after a saved downstream transition: the receipt on start and PR bindings. */
@@ -298,7 +499,7 @@ export function recordDownstreamGrooming(state, { action, nodeId, at = new Date(
   const verified = verifyLocalHandoff(state.project, handoff, state.graphId);
   const events = [];
   if (action === 'start') events.push(...downstreamReceiptEvents({ handoff: verified.handoff, workRef: verified.workRef, runId: state.runId,
-    graphId: state.graphId, actor: { id: 'local-owner', kind: 'human', roles: ['human-owner'] }, at, pr: pullOf(state.inputs.pr_head) }));
+    graphId: state.graphId, actor: localStarter(state), at, pr: pullOf(state.inputs.pr_head) }));
   if (action === 'submit' && nodeId) {
     for (const record of Object.values(state.artifacts ?? {}).filter(a => a.nodeId === nodeId)) {
       const pr = pullOf(record.value);
@@ -483,6 +684,9 @@ export function inspectRun(project, runId) {
     selectableBatches: safe(() => selectableBatches(run)), selectedBatches: safe(() => selectedBatchIds(run)),
     pendingApproval: safe(() => pendingApprovalBatches(run)), remedyRoutes: safe(() => remedyRoutes(run)),
     revalidationBatches: safe(() => revalidationBatches(run)), awaitingOwner: safe(() => ownerPendingBatches(run)),
+    approvalSubjects: safe(() => Object.fromEntries(pendingApprovalBatches(run).map(id => [id, approvalSubjectDigest(run, id)]))),
+    // Unobserved facts. Add only observations a project evidence attestor signs for the decision.
+    revalidationFacts: safe(() => portableRevalidationFacts(state)),
     reportDigest: state.artifacts?.reviewed_grooming_report ? groomingDigest(state.artifacts.reviewed_grooming_report.value) : undefined };
 }
 

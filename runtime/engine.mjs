@@ -291,7 +291,8 @@ function mutation(opts, action, fn, proposal) {
     if (receipt && !receipt.accepted()) return receipt.request(opts.replyContext);
     if (c.harnessAttestation && !c.harnessAttestation.accepted()) return c.harnessAttestation.request(opts.replyContext);
     save(opts.project, c.state);
-    return afterGroomingTransition(opts.project, c.state, action, proposal, result ?? c.state);
+    // submit has no harness proposal, so it names its node for the grooming ledger here.
+    return afterGroomingTransition(opts.project, c.state, action, proposal ?? (c.submittedNode && { nodeId: c.submittedNode }), result ?? c.state);
   });
 }
 // Grooming ledger writes and architecture offers follow a saved transition. A failed write
@@ -926,6 +927,7 @@ function retainLegacySubmissionAttestation(state, nodeId) {
 export function submit(opts, payload) {
   return mutation(opts, 'submit', (c) => {
     const n = current(c, payload.nodeId, 'task');
+    c.submittedNode = n.id;
     if (n.id === 'request-merge') {
       const record = c.state.decisions.findLast(d => d.nodeId === 'g5');
       if (record?.syncAuthorization || (c.state.syncPredecessor && c.state.mode === 'manual' && record?.kind === 'agent')) {

@@ -122,8 +122,16 @@ export function checkPreventionAgainstLedger(run, proposals, ledger) {
   requireThat(proposals.ledgerRevision === ledger.revision, 'Recompute counts against ledger revision ' + ledger.revision);
   const state = foldLedger(ledger);
   const settings = run.request().settings;
-  for (const p of proposals.patterns)
+  for (const p of proposals.patterns) {
     requireThat(p.count === countPatternOccurrences(state.occurrences, p.patternId), 'Ledger count differs for ' + p.patternId);
+    // Each listed occurrence must be the ledger's record of it, so counts cannot be padded
+    // with invented fingerprints or with a confirmation the ledger does not hold.
+    for (const o of p.occurrences) {
+      const stored = state.occurrences[o.fingerprint];
+      requireThat(stored && stored.patternId === p.patternId && stored.peConfirmed === o.peConfirmed && (stored.status ?? undefined) === (o.status ?? stored.status),
+        'Occurrence ' + o.fingerprint + ' of ' + p.patternId + ' is not the ledger record');
+    }
+  }
   for (const c of preventionCandidates(state.occurrences, settings).filter(c => c.qualifies))
     requireThat(proposals.patterns.some(p => p.patternId === c.patternId && (p.proposal || present(p.activeRuleRef))),
       'Pattern ' + c.patternId + ' reached the threshold. Prepare and prove a proposal or cite the active rule.');
@@ -156,14 +164,24 @@ export function groomingLedgerEvents(run, { action, nodeId, outcome, decisionId,
       events.push({ ...base('finding-recorded'), eventId: id('finding:' + d.findingId), findingId: d.findingId,
         record: { runId: run.runId, status, category: finding?.category, priority: finding?.priority, owner: 'lead-engineer', baselineSha: request.baselineSha,
           reportDigest: groomingDigest(report), symbols: finding?.symbols ?? [], decision: { by: decisionId, reason: d.reason } } });
-      const occurrence = finding?.occurrence;
-      if (occurrence) {
-        const fingerprint = occurrenceFingerprint({ repository: request.repository, ...occurrence });
-        events.push({ ...base('occurrence'), eventId: id('occurrence:' + fingerprint), fingerprint,
-          record: { patternId: occurrence.patternId, findingId: d.findingId, runId: run.runId, peConfirmed: d.decision === 'confirm',
-            status: d.decision === 'confirm' ? 'confirmed' : d.decision === 'reject' ? 'false-positive' : 'unresolved',
-            language: occurrence.language, sourceFingerprint: occurrence.sourceFingerprint } });
-      }
+    }
+    // Repeated diagnostics of one occurrence count once: one event per fingerprint, confirmed
+    // when the PE confirmed any of them and a false positive only when every one was rejected.
+    const byFingerprint = new Map();
+    for (const d of review.findingDecisions) {
+      const occurrence = report.findings.find(f => f.id === d.findingId)?.occurrence;
+      if (!occurrence) continue;
+      const fingerprint = occurrenceFingerprint({ repository: request.repository, ...occurrence });
+      const row = byFingerprint.get(fingerprint) ?? { occurrence, findingIds: [], decisions: [] };
+      row.findingIds.push(d.findingId); row.decisions.push(d.decision);
+      byFingerprint.set(fingerprint, row);
+    }
+    for (const [fingerprint, { occurrence, findingIds, decisions }] of byFingerprint) {
+      const confirmed = decisions.includes('confirm');
+      const status = confirmed ? 'confirmed' : decisions.every(x => x === 'reject') ? 'false-positive' : 'unresolved';
+      events.push({ ...base('occurrence'), eventId: id('occurrence:' + fingerprint), fingerprint,
+        record: { patternId: occurrence.patternId, findingId: findingIds[0], findingIds, runId: run.runId, peConfirmed: confirmed, status,
+          language: occurrence.language, sourceFingerprint: occurrence.sourceFingerprint } });
     }
     for (const o of confirmation.observing)
       events.push({ ...base('observation'), eventId: id('observation:' + o.id), symbolId: o.symbolId ?? o.id,

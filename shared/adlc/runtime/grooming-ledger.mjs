@@ -11,7 +11,7 @@ export const ledgerEventTypes = Object.freeze([
   'finding-recorded', 'finding-status', 'decision-recorded', 'revalidation', 'observation', 'occurrence',
   'exemption', 'handoff', 'handoff-receipt', 'delivery', 'closure', 'architecture-offer', 'offer-answer',
   'settings-change', 'run-link', 'due-work', 'prevention-status', 'incident-referral', 'return',
-  'pr-binding', 'maintenance-admission',
+  'pr-binding', 'maintenance-admission', 'pe-review-receipt',
 ]);
 
 export function emptyLedger({ projectId, repository }) {
@@ -87,7 +87,7 @@ export function unrecordedLedgerEvents(ledger, events) {
 export function foldLedger(ledger) {
   validateLedger(ledger);
   const state = { findings: {}, observations: {}, occurrences: {}, exemptions: {}, offers: {}, handoffs: {},
-    decisions: {}, revalidations: [], returns: [], settings: [], runs: [], due: {}, prevention: {}, incidents: [], prBindings: {}, admissions: {} };
+    decisions: {}, revalidations: [], returns: [], settings: [], runs: [], due: {}, prevention: {}, incidents: [], prBindings: {}, admissions: {}, peReceipts: [] };
   for (const e of ledger.events) {
     switch (e.type) {
       case 'finding-recorded': state.findings[e.findingId] = { ...(state.findings[e.findingId] ?? {}), ...e.record, findingId: e.findingId, history: [...(state.findings[e.findingId]?.history ?? []), e.eventId] }; break;
@@ -100,7 +100,16 @@ export function foldLedger(ledger) {
       case 'decision-recorded': state.decisions[e.decision.id] = e.decision; break;
       case 'revalidation': state.revalidations.push(e.record); break;
       case 'observation': state.observations[e.symbolId] = { ...(state.observations[e.symbolId] ?? {}), ...e.record, symbolId: e.symbolId }; break;
-      case 'occurrence': state.occurrences[e.fingerprint] = { ...(state.occurrences[e.fingerprint] ?? {}), ...e.record, fingerprint: e.fingerprint }; break;
+      case 'occurrence': {
+        // A later return or unresolved review does not erase a verified PE-confirmed occurrence;
+        // only an explicit disposition (false positive, overturn, exclusion) changes it.
+        const prior = state.occurrences[e.fingerprint];
+        const keeps = prior?.peConfirmed === true && prior.status === 'confirmed' && e.record?.peConfirmed !== true && e.record?.status === 'unresolved';
+        state.occurrences[e.fingerprint] = keeps
+          ? { ...prior, runs: [...new Set([...(prior.runs ?? [prior.runId]), e.record.runId].filter(Boolean))] }
+          : { ...(prior ?? {}), ...e.record, fingerprint: e.fingerprint, runs: [...new Set([...(prior?.runs ?? (prior?.runId ? [prior.runId] : [])), e.record?.runId].filter(Boolean))] };
+        break;
+      }
       case 'exemption': state.exemptions[e.exemptionId] = { ...(state.exemptions[e.exemptionId] ?? {}), ...e.record, exemptionId: e.exemptionId }; break;
       case 'architecture-offer': state.offers[e.offer.offerId] ??= e.offer; break;
       case 'offer-answer': {
@@ -133,6 +142,9 @@ export function foldLedger(ledger) {
         break;
       }
       case 'maintenance-admission': state.admissions[e.record.receiptId] ??= e.record; break;
+      // A signed PE review of one exact pull request head. The host verifies the signature
+      // before appending and again before relying on it.
+      case 'pe-review-receipt': state.peReceipts.push(e.receipt); break;
       default: fail('Unknown ledger event ' + e.type);
     }
   }

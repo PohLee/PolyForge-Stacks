@@ -491,6 +491,7 @@ polyforge grooming offer-answer --offer ID --data answer.json   # answerId and c
 polyforge grooming ledger --project-id orders --repository github.com/acme/orders
 polyforge grooming due --project-id orders --repository github.com/acme/orders
 polyforge grooming record --data events.json    # observations, exemptions, receipts, delivery and closure
+polyforge grooming pe-receipt --data receipt.json  # a signed PE review of one exact pull request head
 polyforge grooming sync --run groom-1           # re-append ledger events after an interrupted write
 polyforge grooming check --kind removal|lint|merge|settings --data FILE
 polyforge grooming lint-ci --data scan.json
@@ -498,6 +499,12 @@ polyforge grooming dispatch-due --project-id orders --repository github.com/acme
 ```
 
 Host routes such as `entry-route` and `revalidate-approval` accept only the outcome the evidence produces. Put per-batch selections, approvals, owner decisions and revalidations in the decision's `grooming` field. They are part of the confirmed or signed decision. Settings that differ from the defaults need a `settingsChange` record citing an independent PE decision. The local owner confirms the start. To deliver work from a completed report, start a new run with `auditIntent: "audit-and-remediate"` and `linkedReport`.
+
+PE approvals bind the exact subject: the reviewed report, the batch with its grouping and delivery plan, the pinned remedy revision and each member's finding or prevention proposal. `grooming inspect` lists the digest for each batch awaiting approval as `approvalSubjects`. Any revision produces a new digest, so an earlier approval never covers it.
+
+`revalidate-approval` records only facts the host derives. `grooming inspect` shows them as `revalidationFacts`: the run's own decisions with their issue times and an unobserved target. Current target, external evidence and comparisons count only when a project evidence attestor key (kind `attestor`, role `evidence-attestor`) signs them as `groomingObservations` keyed by batch ID in the decision's attestation. Without that signature the batch must be recorded as `hold`. A personal harness run has no such attestor, so its batches hold.
+
+Grooming work merges on Portable only through an exact G5 decision by the human owner. The G5 decision or the merge request carries an attestor-signed `groomingRevalidation` observation including `verificationRisk` for the head. A Principal Engineer key from the trust file signs one `grooming_pe_review_receipt` per pull request head. The reviewer signs the bytes returned by `peReceiptSigningMessage` in [grooming-host.mjs](../runtime/grooming-host.mjs) and puts the base64 signature in the receipt's `signature` field. A manual grooming origin needs a `human` key. Receipts for other heads, other handoffs or unsigned receipts do not count. Ordered multi-PR groups stay blocked on Portable.
 
 For subsequent runs, copy the current `settings` from `grooming ledger` into both `previousSettings` and `settings` in the request. To change policy, supply the proposed values in `settings` and bind the approval record to those exact values. The host compares the previous values with the project ledger. Only reviewed findings contribute to the recurrence count. Use `grooming record` with the latest `expectedRevision` for external observations.
 
