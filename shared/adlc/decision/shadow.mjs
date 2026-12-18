@@ -1,7 +1,7 @@
 // Shadow comparison for P0-3. The legacy router keeps exclusive execution authority.
 // This module only classifies how the new contract differs from it. It performs no I/O.
 // Inputs are deep-frozen first, so any write to them throws and is reported as a defect.
-import { decide, checkInvariants } from './contract.mjs';
+import { decide, checkInvariants, deliveryActionKinds } from './contract.mjs';
 import { controlById } from './controls.mjs';
 
 export const differenceKinds = Object.freeze(['equivalent', 'expected-removal', 'expected-tightening', 'defect', 'unknown']);
@@ -47,6 +47,26 @@ const tighteningBasis = Object.freeze({
 
 const gated = new Set(['g1-commitment', 'g2-behavior', 'g3-visual', 'g4-architecture', 'g5-delivery']);
 
+// Each expected difference must be justified by the input itself, not by what the contract claims. A reason the
+// input does not support is a defect, so a contract that refuses or waits without cause cannot hide as a tightening.
+const askUserReasons = new Set(['no-delegation', 'no-covering-delegation', 'manual-mode-commitment', 'outside-authorized-scope']);
+const evidenceJustified = {
+  'evidence-incomplete': input => input.facts?.evidenceComplete !== true,
+  'risk-unclassified': input => !['low', 'medium', 'high'].includes(input.risk?.level),
+  'high-risk-needs-specialist-evidence': input => input.risk?.level === 'high' && input.facts?.specialistEvidence !== true,
+  'blocking-findings': input => Array.isArray(input.facts?.blockingFindings) && input.facts.blockingFindings.length > 0
+};
+const refusalJustified = {
+  'previously-denied': input => input.state?.denied === true,
+  'on-hold': input => input.state?.held === true,
+  'mode-locked': input => input.state?.modeLock === true,
+  'org-prohibited': input => Array.isArray(input.project?.orgProhibitions) && input.project.orgProhibitions.includes(input.action?.kind),
+  'budget-or-attempts-terminal': input => input.state?.terminal === true,
+  'authority-no-longer-valid': input => input.phase === 'execute' && Array.isArray(input.delegations) && input.delegations.length > 0,
+  'action-class-mismatch': input => deliveryActionKinds.includes(input.action?.kind)
+};
+const removalReasons = { team: 'team-decision', 'delegated-role': 'delegated-decision' };
+
 export function classifyDifference(legacy, next, input) {
   const invariantProblems = checkInvariants(input, next);
   if (invariantProblems.length) return { kind: 'defect', reasons: invariantProblems };
@@ -57,19 +77,24 @@ export function classifyDifference(legacy, next, input) {
     if (!legacy.human) return { kind: 'equivalent', reasons: ['both-automatic'] };
     const basis = removalBasis[`${decisionClass}:${next.decider}`];
     if (!basis || !controlById(basis.controlId)) return { kind: 'unknown', reasons: [`no-removal-basis:${decisionClass}:${next.decider}`] };
+    if (next.reasons[0] !== removalReasons[next.decider]) return { kind: 'defect', reasons: ['removal-reason-unexpected', String(next.reasons[0])] };
     return { kind: 'expected-removal', reasons: ['human-step-replaced'], ...basis };
   }
   if (next.outcome === 'ask-user') {
     if (legacy.human || legacyNone) return { kind: 'equivalent', reasons: [legacyNone ? 'both-stop' : 'both-ask-person'] };
     if (!gated.has(decisionClass)) return { kind: 'unknown', reasons: [`no-tightening-basis:${decisionClass}`] };
+    if (!askUserReasons.has(next.reasons[0])) return { kind: 'defect', reasons: ['ask-user-reason-unexpected', String(next.reasons[0])] };
     return { kind: 'expected-tightening', reasons: ['agent-decision-needs-delegation'], ...tighteningBasis.commitment };
   }
   if (next.outcome === 'wait-evidence' || next.outcome === 'internal-fix') {
+    const reason = next.reasons[0];
+    if (!evidenceJustified[reason]?.(input)) return { kind: 'defect', reasons: ['unjustified-gate', String(reason)] };
     return legacyNone ? { kind: 'equivalent', reasons: ['both-stop'] }
       : { kind: 'expected-tightening', reasons: [`new-gate:${next.outcome}`], ...tighteningBasis.evidence };
   }
   if (next.outcome === 'deny' || next.outcome === 'stop') {
     if (next.reasons[0] === 'invalid-context') return { kind: 'defect', reasons: ['replay-input-invalid', ...next.reasons.slice(1)] };
+    if (!refusalJustified[next.reasons[0]]?.(input)) return { kind: 'defect', reasons: ['unjustified-refusal', String(next.reasons[0])] };
     return legacyNone ? { kind: 'equivalent', reasons: ['both-stop'] }
       : { kind: 'expected-tightening', reasons: [`new-refusal:${next.outcome}`], ...tighteningBasis.refusal };
   }
@@ -108,17 +133,33 @@ export function summarize(records) {
   return { total: records.length, counts, exitCriteria: { unknownIsZero: counts.unknown === 0, defectIsZero: counts.defect === 0 } };
 }
 
-/** Compare two hosts' conclusions for equal inputs. Any mismatch is an unexplained cross-host difference. */
+/**
+ * Compare two hosts' conclusions for equal inputs. Coverage must be one to one: a missing, extra or duplicate
+ * subject, or a record from a failed subject, is reported as a mismatch rather than skipped.
+ */
 export function compareHosts(portableRecords, graphRecords) {
   const key = record => `${record.graph}|${record.node}|${record.mode}|${record.profile}`;
-  const graph = new Map(graphRecords.map(record => [key(record), record]));
-  const mismatches = [];
-  for (const record of portableRecords) {
-    const peer = graph.get(key(record));
-    if (!peer) continue;
+  const index = records => {
+    const map = new Map(), duplicates = [];
+    for (const record of records) {
+      const id = key(record);
+      if (map.has(id)) duplicates.push(id); else map.set(id, record);
+    }
+    return { map, duplicates };
+  };
+  const portable = index(portableRecords), graph = index(graphRecords);
+  const mismatches = [
+    ...portable.duplicates.map(id => ({ key: id, problem: 'duplicate-portable-subject' })),
+    ...graph.duplicates.map(id => ({ key: id, problem: 'duplicate-graph-subject' }))
+  ];
+  for (const [id, record] of portable.map) {
+    const peer = graph.map.get(id);
+    if (!peer) { mismatches.push({ key: id, problem: 'missing-in-graph' }); continue; }
+    if (!record.next || !peer.next) { mismatches.push({ key: id, problem: 'record-without-conclusion' }); continue; }
     if (record.next.outcome !== peer.next.outcome || record.next.decider !== peer.next.decider) {
-      mismatches.push({ key: key(record), portable: record.next, graph: peer.next });
+      mismatches.push({ key: id, problem: 'conclusion-differs', portable: record.next, graph: peer.next });
     }
   }
+  for (const id of graph.map.keys()) if (!portable.map.has(id)) mismatches.push({ key: id, problem: 'missing-in-portable' });
   return mismatches;
 }

@@ -2,7 +2,9 @@
 // They mirror the host code paths and are verified against the real engines in tests.
 // The new contract is compared with these functions in shadow mode. They never change.
 
+// Graph treats a missing allowedKinds list as "any kind". Portable's harness path requires `agent` to be listed (harnessAgentRole).
 const kindAllowed = (rule, kind) => !rule.allowedKinds || rule.allowedKinds.includes(kind);
+const harnessAgentAllowed = rule => rule.allowedKinds?.includes('agent') === true;
 
 /**
  * Portable route for one decision node, mirroring nextRoute and harnessAgentRole in runtime/engine.mjs.
@@ -13,7 +15,7 @@ export function legacyPortableRoute({ approvalMode, node, escalated = false }) {
   if (!rules.length) return { route: 'wait-rule', human: false, decider: 'none' };
   const role = node.role;
   if (approvalMode === 'harness' && !escalated && role &&
-      rules.every(rule => !rule.requiresHuman && kindAllowed(rule, 'agent') && (!rule.allowedRoles || rule.allowedRoles.includes(role)))) {
+      rules.every(rule => !rule.requiresHuman && harnessAgentAllowed(rule) && (!rule.allowedRoles || rule.allowedRoles.includes(role)))) {
     return { route: 'decide', human: false, decider: 'agent', role };
   }
   const human = approvalMode === 'harness' || escalated === true ||

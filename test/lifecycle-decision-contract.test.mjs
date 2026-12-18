@@ -69,7 +69,8 @@ test('no combination of modes, risks, actions and delegations breaks an invarian
           mode, decision: { type }, risk: { level }, action: { kind }, facts: { evidenceComplete: evidence, specialistEvidence: level === 'high' },
           delegations: delegated ? [{ ...vectors.delegationTemplates.project, riskCeiling: 'high', exact: true,
             allowedClasses: ['g1-commitment', 'g2-behavior', 'g3-visual', 'g4-architecture', 'g5-delivery'],
-            allowedActions: kinds, workItemId: 'w1', scope: mode === 'autonomous' || mode === 'full-auto' ? 'project' : 'task' }] : []
+            allowedActions: kinds, workItemId: 'w1', scope: mode === 'autonomous' || mode === 'full-auto' ? 'project' : 'task',
+            boundTo: { target: 'prd', environment: 'none', candidateSha: 'a'.repeat(40) } }] : []
         });
         const out = decide(input);
         assert.deepEqual(checkInvariants(input, out), [], JSON.stringify({ type, mode, level, kind, evidence, delegated, out }));
@@ -161,6 +162,7 @@ test('frozen Portable legacy router equals the real engine for every rule shape'
     ['agent-without-role', { allowedKinds: ['agent'] }, undefined],
     ['agent-only', { allowedKinds: ['agent'], allowedRoles: ['cpo'] }, 'cpo'],
     ['human-kind-only', { allowedKinds: ['human'] }, 'cpo'],
+    ['no-allowedKinds', { allowedRoles: ['cpo'] }, 'cpo'],
     ['no-rule', null, 'cpo']
   ];
   const previous = process.env.POLYFORGE_AUTHORITY;
@@ -243,9 +245,101 @@ test('compareHosts flags a conclusion that differs between hosts for equal input
   assert.equal(compareHosts([rec('a', 'proceed')], [rec('a', 'ask-user')]).length, 1);
 });
 
-test('the committed human touchpoint matrix is current', () => {
-  const matrix = path.join(root, 'docs/delivery-optimization/lifecycle-p0/human-touchpoint-matrix.json');
-  const out = execFileSync(process.execPath, [path.join(root, 'scripts/lifecycle-inventory.mjs'), '--check', '--matrix', matrix], { encoding: 'utf8' });
+test('compareHosts needs one-to-one coverage and a conclusion on every record', () => {
+  const rec = (graph, next = { outcome: 'proceed', decider: 'team' }) => ({ graph, node: 'n', mode: 'manual', profile: 'p', ...(next && { next }) });
+  assert.deepEqual(compareHosts([rec('a')], []).map(item => item.problem), ['missing-in-graph']);
+  assert.deepEqual(compareHosts([], [rec('a')]).map(item => item.problem), ['missing-in-portable']);
+  assert.deepEqual(compareHosts([rec('a'), rec('a')], [rec('a')]).map(item => item.problem), ['duplicate-portable-subject']);
+  assert.deepEqual(compareHosts([rec('a', null)], [rec('a')]).map(item => item.problem), ['record-without-conclusion']);
+});
+
+// A decider that lies must not be able to hide behind the expected-difference labels.
+const lyingSubject = (patch, legacy = { route: 'decide', human: false, decider: 'agent' }) => ({ id: 'z', host: 'portable', graph: 'g@1', node: 'n',
+  mode: 'assisted', profile: 'no-delegation', legacy, input: expandVector({ patch }) });
+const withDecider = (outcome, extra) => input => ({ ...decide(input), outcome, ...extra });
+
+test('shadow classification rejects a refusal, gate or delegation the input does not justify', () => {
+  const kindOf = (subject, decideFn) => runShadow([subject], { decideFn }).records[0].difference;
+  const deny = withDecider('deny', { reasons: ['invented-reason'], decider: 'none' });
+  assert.equal(kindOf(lyingSubject({}), deny).kind, 'defect');
+  assert.equal(kindOf(lyingSubject({}), withDecider('deny', { reasons: ['on-hold'], decider: 'none' })).kind, 'defect', 'on-hold without state.held');
+  assert.equal(kindOf(lyingSubject({ state: { held: true } }), withDecider('deny', { reasons: ['on-hold'], decider: 'none' })).kind, 'expected-tightening');
+  assert.equal(kindOf(lyingSubject({}), withDecider('wait-evidence', { reasons: ['evidence-incomplete'], decider: 'none' })).kind, 'defect', 'evidence is complete');
+  assert.equal(kindOf(lyingSubject({ facts: { evidenceComplete: false } }), withDecider('wait-evidence', { reasons: ['evidence-incomplete'], decider: 'none' })).kind, 'expected-tightening');
+  const fakeGrant = withDecider('proceed', { reasons: ['delegated-decision'], decider: 'delegated-role', delegationId: 'not-present' });
+  const human = { route: 'wait-human', human: true, decider: 'human' };
+  assert.equal(kindOf(lyingSubject({}, human), fakeGrant).kind, 'defect');
+  assert.match(kindOf(lyingSubject({}, human), fakeGrant).reasons.join(), /delegation-not-in-input/);
+  const denyEverything = runShadow(buildReplaySubjects({ packs: [adlc], host: 'portable', legacyFor: portableLegacy }).slice(0, 400), { decideFn: deny });
+  assert.ok(denyEverything.summary.counts.defect > 0, 'a decider that refuses everything must be visible');
+});
+
+test('shadow classification catches a team decider that settles a commitment', () => {
+  const human = { route: 'wait-human', human: true, decider: 'human' };
+  const wrongTeam = withDecider('proceed', { reasons: ['team-decision'], decider: 'team' });
+  const difference = runShadow([lyingSubject({}, human)], { decideFn: wrongTeam }).records[0].difference;
+  assert.equal(difference.kind, 'defect');
+  assert.ok(difference.reasons.includes('team-decider-outside-team-class'));
+});
+
+test('authority predicates fail closed on unbound, mismatched or malformed grants', () => {
+  const run = patch => decide(expandVector({ patch }));
+  const bound = { target: 'prd', candidateSha: 'a'.repeat(40) };
+  assert.equal(run({ risk: { level: 'high' }, facts: { specialistEvidence: true }, delegations: [{ $from: 'task', riskCeiling: 'high', exact: true, boundTo: bound }] }).outcome, 'proceed');
+  assert.equal(run({ delegations: [{ $from: 'task', allowedActions: ['merge'] }] }).outcome, 'ask-user', 'a grant for merge does not cover a decide action');
+  assert.equal(run({ mode: 'autonomous', delegations: [{ $from: 'project', scope: 'taks', workItemId: 'other' }] }).outcome, 'ask-user');
+  assert.equal(run({ mode: 'autonomous', delegations: [{ $from: 'task' }] }).outcome, 'proceed', 'a task grant for this item still works in Autonomous');
+  assert.equal(run({ mode: 'full-auto', delegations: [{ $from: 'task', workItemId: 'other' }] }).outcome, 'ask-user');
+  // Merge through a delegation that lacks any one of target, environment or candidate.
+  for (const missing of ['target', 'environment', 'candidateSha']) {
+    const boundTo = { target: 'pr-1', environment: 'main', candidateSha: 'a'.repeat(40) };
+    delete boundTo[missing];
+    const out = run({ decision: { type: 'implementation-merge-approval' }, action: { kind: 'merge', target: 'pr-1', environment: 'main' }, delegations: [{ $from: 'merge', boundTo }] });
+    assert.equal(out.outcome, 'ask-user', missing);
+    assert.ok(out.reasons.some(reason => reason.endsWith('binding-incomplete')), missing);
+  }
+});
+
+test('malformed input fails closed instead of throwing', () => {
+  assert.doesNotThrow(() => decide(expandVector({ patch: { decision: { type: 'constructor' } } })));
+  assert.equal(decide(expandVector({ patch: { decision: { type: 'constructor' } } })).outcome, 'ask-user');
+  assert.equal(decide(expandVector({ patch: { decision: { type: '__proto__' } } })).classification.decisionClass, 'unclassified');
+  const out = decide({ ...expandVector({ patch: {} }), delegations: [null, 'x', { id: 7 }] });
+  assert.equal(out.outcome, 'ask-user');
+  assert.ok(out.reasons.some(reason => reason.includes('malformed')));
+});
+
+test('free-text evidence names never reach reasons', () => {
+  const out = decide(expandVector({ patch: { facts: { evidenceComplete: false, missing: ['ci-green', 'the CEO said so, see my email'] } } }));
+  assert.deepEqual(out.reasons, ['evidence-incomplete', 'missing:ci-green', 'missing:unnamed']);
+});
+
+test('the audit digest commits to the input, the time and the normalized mode', () => {
+  const one = expandVector({ patch: { decision: { type: 'review-disposition' } } });
+  const two = structuredClone(one); two.workItem = { id: 'w2' };
+  const a = auditRecord(one, decide(one), { at: 't1' }), b = auditRecord(two, decide(two), { at: 't1' });
+  assert.notEqual(a.inputDigest, b.inputDigest);
+  assert.notEqual(a.digest, b.digest);
+  assert.notEqual(a.digest, auditRecord(one, decide(one), { at: 't2' }).digest);
+  const alias = structuredClone(one); alias.mode = 'full-auto';
+  const canonical = structuredClone(one); canonical.mode = 'autonomous';
+  assert.equal(auditRecord(alias, decide(alias), { at: 't' }).subject.mode, 'autonomous');
+  assert.equal(auditRecord(canonical, decide(canonical), { at: 't' }).subject.mode, 'autonomous');
+});
+
+test('vote tally gives the same answer for every ordering of the same votes', () => {
+  const policy = { kind: 'joint', quorum: 2, eligible: ['a', 'b', 'c'] };
+  const votes = [{ voter: 'a', vote: 'approve', seq: 1, batch: 'x' }, { voter: 'b', vote: 'reject', seq: 1, batch: 'y' }, { voter: 'c', vote: 'approve', seq: 2, batch: 'x' }];
+  const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+  const states = new Set(orders.map(order => canonicalJson(tallyVotes(policy, order.map(i => votes[i])))));
+  assert.equal(states.size, 1);
+});
+
+test('the committed human touchpoint matrix and shadow report are current', () => {
+  const dir = path.join(root, 'docs/delivery-optimization/lifecycle-p0');
+  const matrix = path.join(dir, 'human-touchpoint-matrix.json');
+  const shadow = path.join(dir, 'portable-shadow-report.json');
+  const out = execFileSync(process.execPath, [path.join(root, 'scripts/lifecycle-inventory.mjs'), '--check', '--matrix', matrix, '--shadow', shadow], { encoding: 'utf8' });
   const report = JSON.parse(out);
   assert.equal(report.unclassified.length, 0);
   assert.equal(report.shadow.exitCriteria.unknownIsZero, true);

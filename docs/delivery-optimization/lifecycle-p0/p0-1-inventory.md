@@ -35,16 +35,16 @@ Human steps by decision class and mode (signed approval path; Graph gives the sa
 | Class | Nodes | Manual | Assisted | Autonomous |
 |---|---:|---:|---:|---:|
 | internal-process | 346 | 250 | 0 | 0 |
-| routine-engineering | 14 | 9 | 0 | 0 |
+| routine-engineering | 25 | 9 | 0 | 0 |
 | g1-commitment | 5 | 5 | 5 | 5 |
 | g2-behavior | 4 | 4 | 4 | 4 |
 | g3-visual | 21 | 21 | 4 | 4 |
-| g4-architecture | 17 | 6 | 4 | 2 |
+| g4-architecture | 6 | 6 | 4 | 2 |
 | g5-delivery | 23 | 23 | 18 | 2 |
 | governance | 7 | 7 | 7 | 7 |
 | **Total** | **437** | **325** | **42** | **24** |
 
-Reading the table: in Manual, 259 of 325 human steps (80%) sit on decision types that the proposed classification treats as team-internal work (review dispositions, routing, scheduling, evidence receipts). That is the population the lifecycle plan targets. In Assisted and Autonomous the remaining human steps are commitments, deliveries and governance. G2 `requirements-acceptance` needs a person in all three modes today, including Autonomous.
+Reading the table: in Manual, 259 of 325 human steps (80%) sit on decision types that the proposed classification treats as team-internal work (review dispositions, routing, scheduling, evidence receipts). That is the population the lifecycle plan targets. The classification is a proposal until product and QA ratify it. In Assisted and Autonomous the remaining human steps are commitments, deliveries and governance. G2 `requirements-acceptance` needs a person in all three modes today, including Autonomous.
 
 The classification is a proposal. It becomes binding only after product and QA ratify it (P0-2 exit).
 

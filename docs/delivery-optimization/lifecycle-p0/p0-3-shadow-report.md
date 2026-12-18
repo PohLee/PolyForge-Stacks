@@ -15,8 +15,8 @@ Zero side effects is enforced, not promised: the replay deep-freezes its inputs,
 
 ## Classification rules
 
-- `expected-removal` needs a named proposed control (`C-HUMAN-PROOF`) and a vector that exercises that class and decider. Without both the pair is `unknown`.
-- `expected-tightening` needs the rule that causes it, who is affected and the migration. These strings are in the report.
+- `expected-removal` needs a named proposed control (`C-HUMAN-PROOF`) and a vector that exercises that class and decider. Without both the pair is `unknown`. The cited reason must also be the one the decider uses (`team-decision`, `delegated-decision`), and a delegated removal must name a grant that is present in the input and still valid when re-verified independently.
+- `expected-tightening` needs the rule that causes it, who is affected and the migration. These strings are in the report. The refusal or gate it cites must also be justified by the input itself: `on-hold` needs `state.held`, `evidence-incomplete` needs incomplete evidence, `no-delegation` needs a gated class, and so on. A refusal, evidence wait or ask the input does not explain is a `defect`. A test replays a decider that refuses everything and a decider that invents a grant, and both are reported as defects.
 - `defect` is anything that violates an invariant (proceeding without evidence, with unknown risk, on a non-delegable action, on a governance or unclassified type, in Manual for a commitment, while held, denied or locked) or proceeds where the legacy router has no rule.
 - `unknown` is a pair no rule explains.
 
@@ -42,7 +42,9 @@ Profiles. `no-delegation` is today's reality: no delegation can exist yet. `dele
 | routine-engineering | Manual | 18 per profile | `C-HUMAN-PROOF`, `V-TEAM-ROUTINE` |
 | g1 to g5 commitments and deliveries | Assisted, Autonomous | 104 total | `C-HUMAN-PROOF`, a valid delegation, `V-DELEGATED-G1` to `V-DELEGATED-G5`. Only in the hypothetical profile |
 
-So the removals that need no new authority are the 259 Manual nodes that sit on team-internal decisions. Everything in Assisted and Autonomous depends on delegations that do not exist yet.
+So the removals that need no new delegation are the 259 Manual nodes that sit on team-internal decisions. They still depend on `C-HUMAN-PROOF`, whose verdict is `pending`, and on product and QA ratifying the class assignment. Everything in Assisted and Autonomous also depends on delegations that do not exist yet.
+
+**What the zero counts prove.** The classes in `classes.mjs` decide which types count as team-internal, and a removal is labeled expected for every type in those classes. "0 defects, 0 unknown" therefore proves that the contract and the labels are consistent and that the invariants hold. It does not prove that each class assignment is right. The committed `portable-shadow-report.json` lists the decision types behind every removal signature, `--check --shadow` (run by a test) fails when it goes stale, and so moving a type between classes shows up as a reviewed diff. In Manual, team classes also proceed at high risk once specialist evidence exists. Today a person decides there, so this is the largest change to the meaning of Manual, and it is on the ratification list.
 
 **Tightenings** (an agent decides today, a delegation would be required):
 
@@ -59,7 +61,7 @@ Every tightening applies only after the new path is enabled. The legacy path kee
 
 ## Hosts agree
 
-The same inputs give the same conclusion on Portable and Graph on every shipped node (`compareHosts` returns no mismatches) and the legacy permission routes agree (see P0-1). Graph's own replay over the same packs also ends with zero unknown and zero defect (tested). Its counts differ because Graph has one approval path, not two.
+Both hosts call the same `decide()` with the same replay input, so equal conclusions hold by construction; the only host-specific input is the mode lock derived from each host's legacy rule lookup. The evidence that matters is that the legacy permission routes agree (see P0-1) and that `compareHosts` reports no mismatch, missing, extra or duplicate subject. Graph's own replay over the same packs also ends with zero unknown and zero defect (tested). Its counts differ because Graph has one approval path, not two.
 
 ## Exit criteria
 

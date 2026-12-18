@@ -41,7 +41,7 @@ Canonical source: `shared/adlc/decision/`. Graph imports the same module through
 |---|---|---|---|
 | Team-internal and routine engineering | team | team | team |
 | G1 to G4 commitments | ask the authority holder | needs a task delegation | needs a task or project delegation |
-| G5 merge, release, external action | ask, per exact object | needs a delegation naming the action, target, environment and candidate | same |
+| G5 merge, release, external action | ask, per exact object | needs a delegation naming the action, target, environment and candidate. An empty binding covers nothing (`binding-incomplete`) | same |
 | Non-delegable actions and governance | personal | personal | personal |
 
 `full-auto` is read as `autonomous`. An unknown mode is `invalid-context`.
@@ -50,27 +50,28 @@ Canonical source: `shared/adlc/decision/`. Graph imports the same module through
 
 A delegation covers an action only if all of these hold. The first failing check is reported as `<delegationId>:<reason>` in `reasons`.
 
-`malformed`, `not-human-issued`, `issuer-unverified`, `revoked`, `no-validity-window`, `not-yet-valid`, `expired`, `project-mismatch`, `assisted-requires-task-scope`, `work-item-mismatch`, `action-forbidden`, `class-not-covered`, `action-not-covered` (G5 only), `environment-not-covered`, `non-delegable`, `risk-exceeds-delegation`, `target-mismatch`, `environment-mismatch`, `candidate-changed`, `decision-version-changed`, `high-risk-needs-exact-decision`, `quota-exhausted`.
+`malformed`, `not-human-issued`, `issuer-unverified`, `revoked`, `no-validity-window`, `not-yet-valid`, `expired`, `project-mismatch`, `assisted-requires-task-scope`, `invalid-scope`, `work-item-mismatch`, `action-forbidden`, `class-not-covered`, `action-not-covered` (every class), `environment-not-covered`, `non-delegable`, `risk-exceeds-delegation`, `binding-incomplete`, `target-mismatch`, `environment-mismatch`, `candidate-changed`, `decision-version-changed`, `high-risk-needs-exact-decision`, `quota-exhausted`.
 
 Rules worth stating plainly:
 
-- No delegation never creates authority. The default risk ceiling is **low**. Medium must be listed. High needs `exact: true`, a matching bound object and specialist evidence.
-- A delegation must be issued by a person through a trusted channel (`humanIssued` plus an `authorityRef`). The channel itself is built in P1-1. Until then no real delegation exists, and the vectors use test data.
-- Assisted delegations are task-scoped and tied to one work item. Project scope is accepted only in Autonomous.
+- No delegation never creates authority. The default risk ceiling is **low**. Medium must be listed. High needs `exact: true`, a bound object naming at least the target and the candidate, and specialist evidence. G5 deliveries always need target, environment and candidate. Every delegation must list the action it covers (`allowedActions`), in every class.
+- A delegation must be issued by a person through a trusted channel (`humanIssued` plus an `authorityRef`). The channel itself is built in P1-1. Until then no real delegation exists, and the vectors use test data. **`decide` checks the shape of these fields only; it cannot tell a real issuer from an invented one.** A host must pass only delegations that its own verifier produced, and must never forward delegation objects that came from an agent. A host-side verifier and a vector that proves an unverified grant is refused are P1-1 exit criteria. Do not activate any control before that.
+- Assisted delegations are task-scoped and tied to one work item. Autonomous accepts `task` (for this work item) or `project`. Any other scope value, or none, is `invalid-scope`.
 - A new head SHA, target or environment never reuses an older approval. The old one-merge sync grant therefore cannot be used for a release (vector `V-OLD-MERGE-GRANT-CROSS-ACTION`).
-- Revocation is checked by id and by a revocation version. Execution rechecks everything and returns `deny` if authority changed.
+- Revocation is checked by id and by a revocation version. When the host reports a revocation version, a delegation without a version at least that new counts as revoked. Execution rechecks everything and returns `deny` if authority changed. Execution also needs `accepted.delegationId`: it runs only under the grant that accepted the decision, and another valid grant never takes over silently.
+- A delivery action (`merge`, `release`, `deploy`, `deploy-production`, `publish`, `accept-candidate`) submitted under a non-delivery decision type is `deny` / `action-class-mismatch`. The decision type alone cannot launder a delivery side effect.
 
 Non-delegable actions: `payment`, `grant-permission`, `expand-permission`, `destructive-production`, `unverified-baseline-claim`, `change-governance`, `approve-control-exception`. An organization prohibition outranks every delegation.
 
 ## Multi-person decisions
 
-`tallyVotes(policy, votes)` implements: single, any-qualified, and joint with quorum; one vote per eligible voter; order by commit sequence; the first terminal state wins; later votes are ignored with a reason; a reject in the same atomic batch as approvals wins; revoked votes do not count. Replay order does not matter (tested). Policy errors return `pending` with `error: 'invalid-policy'`.
+`tallyVotes(policy, votes)` implements: single (exactly one eligible voter), any-qualified, and joint with quorum; one vote per eligible voter; order by commit sequence; the first terminal state wins; later votes are ignored with a reason; a reject in the same atomic batch as approvals wins; revoked votes do not count. A batch is atomic and sits at its earliest sequence number, ties break on batch key then voter, and a vote without a finite sequence number never counts. The order of the input array does not matter (tested, including tied sequences and interleaved batches). Policy errors return `pending` with `error: 'invalid-policy'`.
 
 ## Versions, legacy and audit
 
 - `negotiateContract(producer, consumer)` returns the highest common supported version or `{ route: 'legacy' }`. A host that does not know the contract keeps today's behavior.
-- Legacy behavior is frozen in `legacy.mjs` and checked against the real engines: real Portable runs (harness and signed) and real `GraphEngine` runs for seven rule shapes. The existing sync-authorization adapters (`runtime/sync-authorization.mjs`, `src/plugin/sync-authorization.mjs`) and the one-merge clause are untouched.
-- `auditRecord(input, result, { at, supersedes })` returns a deterministic record (`polyforge.decision-audit/1`) holding identifiers, the outcome, reasons and two digests. It never stores evidence text. A superseding decision links the older digest, so history is append-only by construction.
+- Legacy behavior is frozen in `legacy.mjs`. The parity test runs the real Portable engine (harness and signed) over eight synthetic rule shapes on a one-node pack in Manual mode; the Graph side is covered by the Graph repository tests. The 1,311-row matrix comes from the frozen routers, not from the engines. Not modeled: the delegated sync grant's successor mode, escalation, and review tasks (review nodes are approximated with the decision-node formula, so "human" in the matrix means "needs a person to hold the authority", not an exact route name). The existing sync-authorization adapters (`runtime/sync-authorization.mjs`, `src/plugin/sync-authorization.mjs`) and the one-merge clause are untouched.
+- `auditRecord(input, result, { at, supersedes })` returns a deterministic record (`polyforge.decision-audit/1`) holding identifiers, the outcome, reasons and two digests. The record digest commits to the input digest, the time, the contract version and the normalized mode. Reasons carry identifiers only; free-text evidence names become `missing:unnamed`. A superseding decision links the older digest. **Append-only storage is not enforced by this module** (`supersedes` is a field); storage must enforce it.
 - Graph is pinned to the exact vector file by digest (`decisionContractPin`). A test fails if the vectors change on one side only. `contract-pin.json` holds the Portable side.
 
 ## Control map (plan section 2.4)

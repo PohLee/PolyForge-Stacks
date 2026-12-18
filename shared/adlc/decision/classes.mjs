@@ -54,7 +54,7 @@ export const decisionTypeClasses = Object.freeze({
 });
 
 export function classifyDecisionType(type) {
-  const decisionClass = decisionTypeClasses[type];
+  const decisionClass = Object.hasOwn(decisionTypeClasses, type) ? decisionTypeClasses[type] : undefined;
   return decisionClass
     ? { decisionClass, stage: decisionClasses[decisionClass].stage }
     : { decisionClass: 'unclassified', stage: null };

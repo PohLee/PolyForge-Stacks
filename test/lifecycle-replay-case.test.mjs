@@ -36,12 +36,13 @@ test('the case records only what is known and marks everything else unknown', ()
 // not the workflow, so it proves nothing about the earlier twelve versions.
 const baselineInput = (mode, risk, delegation) => ({
   contractVersion: 1, mode, phase: 'decide', now: 1000, project: { id: 'servexa', policyVersion: 'replay-1' }, workItem: { id: 'e11' },
-  decision: { type: 'requirements-acceptance' }, action: { kind: 'decide', target: 'e11-prd-v13' }, risk: { level: risk },
+  decision: { type: 'requirements-acceptance' }, action: { kind: 'decide', target: 'e11-prd-v13', candidate: { sha: 'e'.repeat(40) } }, risk: { level: risk },
   facts: { evidenceComplete: true, specialistEvidence: true }, delegations: delegation ? [delegation] : []
 });
 const delegation = (riskCeiling, exact = false) => ({ id: 'e11-delegation', humanIssued: true, issuer: { id: 'owner', authorityRef: 'roster:owner' },
   scope: 'task', projectId: 'servexa', workItemId: 'e11', issuedAt: 0, expiresAt: 10000, riskCeiling, exact,
-  allowedClasses: ['g2-behavior'], allowedActions: [], boundTo: {} });
+  allowedClasses: ['g2-behavior'], allowedActions: ['decide'],
+  boundTo: { target: 'e11-prd-v13', candidateSha: 'e'.repeat(40) } });
 
 test('contract-level V13 baseline decision: one interruption in Manual, none in Assisted with enough delegation', () => {
   const [manual, assistedMedium, assistedLow, assistedHighLoose, assistedHighExact] = [

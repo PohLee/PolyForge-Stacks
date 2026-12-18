@@ -14,6 +14,8 @@ export const nonDelegableActions = Object.freeze([
   'payment', 'grant-permission', 'expand-permission', 'destructive-production',
   'unverified-baseline-claim', 'change-governance', 'approve-control-exception'
 ]);
+// Side effects that deliver or publish a candidate. They belong to g5-delivery decisions only.
+export const deliveryActionKinds = Object.freeze(['merge', 'release', 'deploy', 'deploy-production', 'publish', 'accept-candidate']);
 // Default ceiling when a delegation names none. Absence of a delegation never creates authority.
 export const defaultRiskCeiling = 'low';
 
@@ -56,8 +58,9 @@ export function delegationRejection(delegation, ctx) {
   if (!plain(delegation) || !text(delegation.id)) return 'malformed';
   if (delegation.humanIssued !== true) return 'not-human-issued';
   if (!text(delegation.issuer?.id) || !text(delegation.issuer?.authorityRef)) return 'issuer-unverified';
-  if (revoked.has(delegation.id) || (Number.isInteger(delegation.revocationVersion) &&
-      Number.isInteger(ctx.revocationVersion) && ctx.revocationVersion > delegation.revocationVersion)) return 'revoked';
+  // When the host reports a revocation version, a grant that does not carry a version at least that new is treated as revoked.
+  if (revoked.has(delegation.id) || (Number.isInteger(ctx.revocationVersion) &&
+      !(Number.isInteger(delegation.revocationVersion) && delegation.revocationVersion >= ctx.revocationVersion))) return 'revoked';
   const issued = timeOf(delegation.issuedAt), expires = timeOf(delegation.expiresAt);
   if (!Number.isFinite(issued) || !Number.isFinite(expires)) return 'no-validity-window';
   if (now < issued) return 'not-yet-valid';
@@ -66,16 +69,24 @@ export function delegationRejection(delegation, ctx) {
   if (mode === 'assisted' && !(delegation.scope === 'task' && delegation.workItemId === workItem.id)) {
     return delegation.scope === 'task' ? 'work-item-mismatch' : 'assisted-requires-task-scope';
   }
-  if (mode === 'autonomous' && delegation.scope === 'task' && delegation.workItemId !== workItem.id) return 'work-item-mismatch';
+  if (!['task', 'project'].includes(delegation.scope)) return 'invalid-scope';
+  if (delegation.scope === 'task' && delegation.workItemId !== workItem.id) return 'work-item-mismatch';
   const forbidden = list(delegation.forbiddenActions);
   if (forbidden.includes(action.kind)) return 'action-forbidden';
   const allowedClasses = list(delegation.allowedClasses), allowedTypes = list(delegation.allowedDecisionTypes);
   if (!allowedClasses.includes(decisionClass) && !allowedTypes.includes(decisionType)) return 'class-not-covered';
-  if (decisionClass === 'g5-delivery' && !list(delegation.allowedActions).includes(action.kind)) return 'action-not-covered';
+  // Every class needs the action named. A grant for one action never covers another side effect.
+  if (!list(delegation.allowedActions).includes(action.kind)) return 'action-not-covered';
   if (list(delegation.environments).length && !list(delegation.environments).includes(action.environment)) return 'environment-not-covered';
   if (nonDelegableActions.includes(action.kind)) return 'non-delegable';
   const ceiling = delegation.riskCeiling ?? defaultRiskCeiling;
   if (rank(ceiling) < 0 || rank(risk) > rank(ceiling)) return 'risk-exceeds-delegation';
+  // Deliveries and exact (high risk) grants must name the object they cover. An empty binding covers nothing.
+  const needsBinding = decisionClass === 'g5-delivery' || delegation.exact === true;
+  if (needsBinding) {
+    const bound = delegation.boundTo ?? {};
+    if (!text(bound.target) || !text(bound.candidateSha) || (decisionClass === 'g5-delivery' && !text(bound.environment))) return 'binding-incomplete';
+  }
   const mismatch = matchesObject(delegation, action);
   if (mismatch) return mismatch;
   if (rank(risk) === rank('high') && delegation.exact !== true) return 'high-risk-needs-exact-decision';
@@ -144,7 +155,9 @@ export function decide(input) {
 
   // Step 2: a verifiable fact is never turned into a human click.
   if (facts.evidenceComplete !== true) {
-    return say('wait-evidence', ['evidence-incomplete', ...list(facts.missing).map(item => `missing:${item}`)], { suspends: 'action',
+    // Only identifier-shaped names reach the reasons. Free text never lands in an outcome or an audit entry.
+    const missing = list(facts.missing).map(item => (typeof item === 'string' && /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(item) ? `missing:${item}` : 'missing:unnamed'));
+    return say('wait-evidence', ['evidence-incomplete', ...missing], { suspends: 'action',
       nextStep: 'Collect the missing evidence automatically. Assign a maintainer if collection fails.', resumeWhen: 'evidence-verified' });
   }
 
@@ -156,6 +169,11 @@ export function decide(input) {
   if (nonDelegableActions.includes(action.kind) || decisionClass === 'governance') {
     return say('ask-user', ['non-delegable'], { decider: 'owner-personal', suspends: 'action',
       nextStep: 'The person holding this authority decides personally.', resumeWhen: 'authority-holder-decides' });
+  }
+  // A delivery side effect is never settled through a non-delivery decision type.
+  if (deliveryActionKinds.includes(action.kind) && decisionClass !== 'g5-delivery') {
+    return say('deny', ['action-class-mismatch'], { suspends: 'action',
+      nextStep: 'Submit the delivery action under a delivery decision type.', resumeWhen: 'request-corrected' });
   }
   if (decisionClass === 'unclassified') {
     return say('ask-user', ['unclassified-decision-type'], { decider: 'authority-holder', suspends: 'action',
@@ -187,14 +205,21 @@ export function decide(input) {
     return say('ask-user', ['outside-authorized-scope'], { decider: 'authority-holder', suspends: 'action',
       nextStep: 'Suspend the affected action only and hand it to the authority holder.', resumeWhen: 'authority-holder-decides' });
   }
+  // Execution runs under the grant that accepted the decision. Another grant never takes over silently.
+  const accepted = text(input.accepted?.delegationId) ? input.accepted.delegationId : null;
+  if (phase === 'execute' && delegations.length && !accepted) {
+    return say('deny', ['execution-needs-accepted-decision'], { suspends: 'action',
+      nextStep: 'Record the accepted decision and its grant before executing.', resumeWhen: 'decision-recorded' });
+  }
   const rejections = [];
   for (const delegation of delegations) {
-    const reason = delegationRejection(delegation, ctx);
+    const name = plain(delegation) && text(delegation.id) ? delegation.id : 'unnamed';
+    const reason = delegationRejection(delegation, ctx) ?? (phase === 'execute' && delegation.id !== accepted ? 'not-the-accepted-grant' : null);
     if (!reason) {
       return say('proceed', ['delegated-decision'], { decider: 'delegated-role', delegationId: delegation.id,
         nextStep: phase === 'execute' ? 'Execute. Recheck state again immediately before the side effect.' : 'Continue and record the audit entry.' });
     }
-    rejections.push(`${delegation.id ?? 'unnamed'}:${reason}`);
+    rejections.push(`${name}:${reason}`);
   }
   if (phase === 'execute' && delegations.length) {
     return say('deny', ['authority-no-longer-valid', ...rejections], { suspends: 'action',
@@ -218,7 +243,23 @@ export function checkInvariants(input, out) {
     if (!out.delegationId) problems.push('commitment-without-delegation');
     if (normalizeMode(input.mode) === 'manual') problems.push('commitment-proceeded-in-manual');
   }
-  if (input.state?.denied === true || input.state?.held === true || input.state?.modeLock === true) problems.push('proceed-while-held-denied-or-locked');
+  if (input.state?.denied === true || input.state?.held === true || input.state?.modeLock === true || input.state?.terminal === true) problems.push('proceed-while-held-denied-locked-or-terminal');
+  if (list(input.project?.orgProhibitions).includes(input.action?.kind)) problems.push('proceed-on-org-prohibited-action');
+  if (deliveryActionKinds.includes(input.action?.kind) && decisionClass !== 'g5-delivery') problems.push('delivery-action-outside-delivery-class');
+  if (out.decider === 'team' && !teamClasses.includes(decisionClass)) problems.push('team-decider-outside-team-class');
+  if (out.decider === 'delegated-role' && !out.delegationId) problems.push('delegated-role-without-delegation');
+  if (out.delegationId) {
+    // Re-verify the grant independently of the path that produced the outcome.
+    const delegation = list(input.delegations).find(item => plain(item) && item.id === out.delegationId);
+    if (!delegation) problems.push('delegation-not-in-input');
+    else {
+      const reason = delegationRejection(delegation, { mode: normalizeMode(input.mode), workItem: input.workItem, project: input.project,
+        action: input.action, now: timeOf(input.now), revoked: new Set(list(input.revokedDelegationIds)), revocationVersion: input.revocationVersion,
+        decisionType: input.decision?.type, risk: out.classification.risk, decisionClass });
+      if (reason) problems.push(`delegation-not-valid:${reason}`);
+      if (input.phase === 'execute' && input.accepted?.delegationId !== out.delegationId) problems.push('execution-under-unaccepted-grant');
+    }
+  }
   return problems;
 }
 
@@ -233,17 +274,27 @@ export function tallyVotes(policy, votes) {
   const kind = policy?.kind ?? 'single';
   const quorum = kind === 'joint' ? policy.quorum : 1;
   if (!['single', 'any', 'joint'].includes(kind) || !Number.isInteger(quorum) || quorum < 1 || !eligible.size ||
-      (kind === 'joint' && quorum > eligible.size)) {
+      (kind === 'joint' && quorum > eligible.size) || (kind === 'single' && eligible.size !== 1)) {
     return { state: 'pending', counted: [], ignored: [], error: 'invalid-policy' };
   }
-  const ordered = [...list(votes)].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
-  const batches = [];
+  const counted = [], ignored = [], approvers = new Set(), seen = new Set();
+  // A vote without a finite sequence number has no place in the order, so it never counts.
+  const ordered = [];
+  for (const vote of list(votes)) {
+    if (plain(vote) && Number.isFinite(vote.seq)) ordered.push(vote); else ignored.push({ voter: plain(vote) ? vote.voter : null, reason: 'invalid-seq' });
+  }
+  // A batch is atomic: every vote with the same batch key forms one unit, placed at its earliest sequence number.
+  // Ties break on batch key, then voter, so the result never depends on the order of the input array.
+  const grouped = new Map();
   for (const vote of ordered) {
     const key = vote.batch ?? `seq:${vote.seq}`;
-    const last = batches[batches.length - 1];
-    if (last && last.key === key) last.votes.push(vote); else batches.push({ key, votes: [vote] });
+    const group = grouped.get(key) ?? { key, first: vote.seq, votes: [] };
+    group.first = Math.min(group.first, vote.seq);
+    group.votes.push(vote);
+    grouped.set(key, group);
   }
-  const counted = [], ignored = [], approvers = new Set(), seen = new Set();
+  const batches = [...grouped.values()].sort((a, b) => a.first - b.first || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  for (const batch of batches) batch.votes.sort((a, b) => (a.seq - b.seq) || String(a.voter).localeCompare(String(b.voter)) || String(a.vote).localeCompare(String(b.vote)));
   let state = 'pending';
   for (const batch of batches) {
     if (state !== 'pending') { batch.votes.forEach(vote => ignored.push({ voter: vote.voter, reason: 'after-terminal-state' })); continue; }
@@ -280,18 +331,21 @@ export function negotiateContract(producerVersions, consumerVersions) {
 
 /** Deterministic audit entry. It stores identifiers and digests, never raw evidence text. */
 export function auditRecord(input, out, { at, supersedes = null } = {}) {
-  const subject = { mode: input.mode, project: input.project?.id, workItem: input.workItem?.id,
+  let mode = input.mode;
+  try { mode = normalizeMode(input.mode); } catch { /* keep the raw value so a bad input stays visible */ }
+  const subject = { mode, project: input.project?.id, workItem: input.workItem?.id,
     decisionType: input.decision?.type, action: input.action?.kind, target: input.action?.target ?? null,
     environment: input.action?.environment ?? null, candidateSha: input.action?.candidate?.sha ?? null,
     risk: out.classification?.risk ?? null, policyVersion: out.policyVersion };
-  return {
+  const body = {
     schema: 'polyforge.decision-audit/1',
     contractVersion: DECISION_CONTRACT_VERSION,
     at: at ?? null,
     subject,
     inputDigest: digestOf(input),
     outcome: out.outcome, decider: out.decider, reasons: out.reasons, delegationId: out.delegationId,
-    supersedes,
-    digest: digestOf({ subject, outcome: out.outcome, decider: out.decider, reasons: out.reasons, delegationId: out.delegationId, supersedes })
+    supersedes
   };
+  // The record digest commits to every field above, so two records for different inputs never share an identity.
+  return { ...body, digest: digestOf(body) };
 }

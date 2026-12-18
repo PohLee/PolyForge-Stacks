@@ -109,13 +109,15 @@ const stable = value => (Array.isArray(value?.rows)
   : JSON.stringify(value, null, 1)) + '\n';
 const digest = value => `sha256:${createHash('sha256').update(stable(value)).digest('hex')}`;
 
-if (matrixPath) {
+// --check compares each artifact it is given with a fresh run and fails when one is stale. It needs at least one.
+if (check && !matrixPath && !shadowPath) { console.error('--check needs --matrix and/or --shadow so there is something to compare.'); process.exit(1); }
+for (const [path, value, label, flag] of [[matrixPath, matrix, 'Human touchpoint matrix', '--matrix'], [shadowPath, shadow, 'Shadow report', '--shadow']]) {
+  if (!path) continue;
   if (check) {
-    const current = readFileSync(resolve(matrixPath), 'utf8').replace(/\r\n/g, '\n');
-    if (current !== stable(matrix)) { console.error('Human touchpoint matrix is stale. Regenerate it with --matrix.'); process.exit(1); }
-  } else { mkdirSync(dirname(resolve(matrixPath)), { recursive: true }); writeFileSync(resolve(matrixPath), stable(matrix)); }
+    const current = readFileSync(resolve(path), 'utf8').replace(/\r\n/g, '\n');
+    if (current !== stable(value)) { console.error(`${label} is stale. Regenerate it with ${flag}.`); process.exit(1); }
+  } else { mkdirSync(dirname(resolve(path)), { recursive: true }); writeFileSync(resolve(path), stable(value)); }
 }
-if (shadowPath && !check) { mkdirSync(dirname(resolve(shadowPath)), { recursive: true }); writeFileSync(resolve(shadowPath), stable(shadow)); }
 
 console.log(JSON.stringify({ root, matrixDigest: digest(matrix), counts: matrix.counts, unclassified: matrix.unclassifiedDecisionTypes,
   signedVersusGraphDifferences: matrix.signedVersusGraphDifferences.length, shadow: shadow.summary }, null, 1));
