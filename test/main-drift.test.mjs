@@ -5,7 +5,7 @@ import {
   checkObservation, collectClaims, HostEvidenceError, mergeClaims, observationContext, observeContractPins, observedRequirement,
   observePullRequest, verifierId,
 } from '../runtime/host-observation.mjs';
-import { normalizeChecks, normalizePull, RepositoryAdapterError, resolveBranchWriter, resolveRepositoryAdapter } from '../runtime/repository-adapter.mjs';
+import { createGhRepositoryAdapter, normalizeChecks, normalizePull, RepositoryAdapterError, resolveBranchWriter, resolveRepositoryAdapter } from '../runtime/repository-adapter.mjs';
 import {
   claim, clearEscalation, decideDisposition, failureKey, impactOf, maxRaceLosses, maxRepairAttempts, recordFailure, recordRaceLoss,
   refreshStore, release, scopeDigest, successorRunId, verifySyncChain,
@@ -147,6 +147,8 @@ test('refresh bookkeeping: one active refresh, fenced epochs, backoff and a boun
   assert.equal(first.ok, true);
   const second = store.update(subject, (record, log) => claim(record, log, { now, runId: 'r2', headSha: head, targetSha: target }));
   assert.deepEqual([second.ok, second.reason], [false, 'in-progress'], 'one active refresh per PR');
+  const moved = store.update(subject, (record, log) => claim(record, log, { now, runId: 'r1', headSha: head, targetSha: 'f'.repeat(40) }));
+  assert.equal(moved.reason, 'in-progress');
   clock = at(11);
   const taken = store.update(subject, (record, log) => claim(record, log, { now, runId: 'r2', headSha: head, targetSha: target }));
   assert.equal(taken.ok, true, 'an expired lease can be taken over');
@@ -173,7 +175,7 @@ test('refresh bookkeeping: one active refresh, fenced epochs, backoff and a boun
   assert.equal(closed.reason, 'escalated', 'identical attempts stop at the limit');
   assert.equal(closed.escalation.owner, 'integration-owner');
   assert.throws(() => store.update(subject, (record, log) => clearEscalation(record, log, { reason: ' ', at: now() })), /reason/);
-  store.update(subject, (record, log) => clearEscalation(record, log, { reason: 'Owner fixed the generator', at: now() }));
+  store.update(subject, (record, log) => clearEscalation(record, log, { reason: 'Owner fixed the generator', at: now(), by: 'local-owner', confirmationDigest: 'a'.repeat(64) }));
   const reopened = store.update(subject, (record, log) => claim(record, log, { now, runId: 'r5', headSha: head, targetSha: target }));
   assert.equal(reopened.ok, true);
 });
@@ -309,6 +311,66 @@ test('a missing capability is a blocker naming what is missing and who can suppl
   const ctx = observationContext({ project: missingCommits.project, hostFacts: { repository: missingCommits.adapter, fetch: false } });
   assert.throws(() => observePullRequest(ctx, { repository, pullNumber: 7, headSha: missingCommits.facts.head }),
     error => error.blocker?.code === 'commits-unavailable');
+});
+
+test('verification and merge submission recheck the live target, readiness and compatibility basis', t => {
+  const repo = driftRepo(t);
+  const headSha = repo.pull();
+  const pr = { repository, pullNumber: 7, headSha };
+  const state = { inputs: { contract_pins: repo.pins(repo.pin), pr_head: pr }, artifacts: {} };
+  const read = (patch = {}, node = 'request-merge') => {
+    const adapter = { ...repo.adapter, pull: input => ({ ...repo.adapter.pull(input), ...patch }) };
+    const ctx = observationContext({ project: repo.project, hostFacts: { repository: adapter } });
+    return collectClaims(ctx, state, { id: 'verification', version: '0.1.12' }, node, node === 'g5' ? 'decide' : 'submit');
+  };
+  assert.equal(read({}, 'g5').claims.pullSnapshot.checksPassed, true);
+  for (const checks of ['failing', 'pending', 'none']) {
+    repo.facts.checks = checks;
+    assert.throws(() => read(), /merge-not-ready/);
+  }
+  repo.facts.checks = 'passing';
+  assert.throws(() => read({ draft: true }), /merge-not-ready/);
+  assert.throws(() => read({ baseRef: 'release' }), /target-mismatch/);
+  assert.throws(() => read({ baseRef: 'release' }, 'g5'), /target-mismatch/);
+  state.artifacts.modernize_report = { value: { headSha, baseBranch: 'main', baseSha: headSha, mergeBaseSha: headSha } };
+  assert.throws(() => read(), /basis-changed/);
+});
+
+test('delivery requires independently verified decision and QA identifiers as well as current pins', t => {
+  const repo = driftRepo(t);
+  const headSha = repo.pull();
+  repo.git('merge', '--ff-only', headSha);
+  Object.assign(repo.facts, { open: false, merged: true, mergeCommit: headSha, target: headSha });
+  const ctx = observationContext({ project: repo.project, hostFacts: { repository: repo.adapter } });
+  const request = { repository, pullNumber: 7, headSha, decisionId: 'approved', manifest: { id: 'qa', revisionId: '1' } };
+  const state = { inputs: { contract_pins: repo.pins(repo.pin), implementation_merge_request: request } };
+  const receipt = { repository, pullNumber: 7, headSha, decisionId: 'approved', manifestId: 'qa', revisionId: '1', mergeCommitSha: headSha };
+  const read = proof => collectClaims(ctx, state, { id: 'code-delivery', version: '0.1.1' }, 'collect-delivery-evidence', 'submit', proof);
+  assert.throws(() => read(), /receipt-binding-missing/);
+  assert.throws(() => read({ ...receipt, revisionId: '2' }), /receipt-binding-missing/);
+  assert.equal(read(receipt).claims.mergeReceiptVerified, true);
+  repo.advance('New contract', { [repo.folder + '/technical/design.md']: 'v2' });
+  assert.throws(() => read(receipt), /contracts-changed/);
+});
+
+test('an environment-selected executable cannot attest to repository facts', () => {
+  const ctx = observationContext({ project: process.cwd(), env: { POLYFORGE_REPOSITORY_ADAPTER: 'command',
+    POLYFORGE_REPOSITORY_COMMAND: process.execPath } });
+  assert.throws(() => ctx.adapter('live PR'), /untrusted-observer/);
+});
+
+test('GitHub status pagination cannot hide a failure beyond the first page', () => {
+  const sha = 'a'.repeat(40);
+  const run = (_, args) => {
+    const url = args.at(-1);
+    const reply = url.includes('check-runs') ? { check_runs: [], total_count: 0 }
+      : { sha, total_count: 101, state: 'failure', statuses: url.endsWith('page=1')
+        ? Array.from({ length: 100 }, (_, i) => ({ context: String(i), state: 'success' }))
+        : [{ context: 'late', state: 'failure' }] };
+    return { status: 0, stdout: JSON.stringify(reply) };
+  };
+  const result = createGhRepositoryAdapter('.', { run }).checks({ repository, sha });
+  assert.deepEqual([result.state, result.total, result.failing], ['failing', 101, ['late']]);
 });
 
 test('adapters normalize provider answers conservatively', () => {

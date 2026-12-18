@@ -40,7 +40,7 @@ const blocked = (code, fields) => new HostEvidenceError({ status: 'evidence-bloc
 const stale = (code, disposition, fields) => new HostEvidenceError({ status: 'stale-subject', code, disposition, ...fields });
 
 const adapterHelp = {
-  'adapter-unavailable': ['a read-only repository adapter', 'Install the GitHub CLI or set POLYFORGE_REPOSITORY_ADAPTER=command with POLYFORGE_REPOSITORY_COMMAND'],
+  'adapter-unavailable': ['a read-only repository adapter', 'Install and authenticate the GitHub CLI, then retry'],
   unauthenticated: ['an authenticated read-only repository session', 'Run gh auth login for github.com with read access, then retry'],
   forbidden: ['read access to the repository, pull request and checks', 'Grant the repository adapter read access to pull requests, branches and check runs, then retry'],
   'not-found': ['visibility of the repository, PR or branch', 'Confirm the repository and PR number and that the adapter can see them, then retry'],
@@ -73,6 +73,10 @@ export function observationContext({ project, hostFacts = {}, env = process.env 
     contractsRoot: hostFacts.contractsRoot ?? defaultContractsRoot,
     adapter(fact) {
       if (!resolved) {
+        if (!hostFacts.repository && env.POLYFORGE_REPOSITORY_ADAPTER === 'command')
+          throw blocked('untrusted-observer', { fact, capability: 'a trusted repository reader', operator: 'project operator',
+            detail: 'An environment-selected command cannot certify repository facts',
+            resume: 'Use the GitHub CLI or have a trusted host supply the repository reader' });
         try { adapter = resolveRepositoryAdapter(project, { adapter: hostFacts.repository, env }); }
         catch (error) { throw adapterBlocker(fact, error); }
         resolved = true;
@@ -116,6 +120,13 @@ function requireCommits(ctx, fact, ids) {
       resume: 'Fetch the PR head and target branch into this checkout, then retry' });
 }
 
+function requireMain(pull, repository, fact) {
+  if (pull.baseRef !== 'main' || pull.baseRepository?.toLowerCase() !== repository.toLowerCase())
+    throw blocked('target-mismatch', { fact, capability: 'a PR targeting main in the recorded repository',
+      operator: 'run owner', detail: 'The observed target does not match the authorized repository and branch',
+      resume: 'Check the PR target before starting verification again' });
+}
+
 /** Live PR, target tip and check facts, bound to the exact PR subject. */
 export function observePullRequest(ctx, { repository, pullNumber, headSha }) {
   const fact = 'live pull request ' + repository + '#' + pullNumber;
@@ -124,7 +135,11 @@ export function observePullRequest(ctx, { repository, pullNumber, headSha }) {
   if (pull.baseRepository && pull.baseRepository.toLowerCase() !== repository.toLowerCase())
     throw blocked('repository-mismatch', { fact, capability: 'a PR in the recorded repository', operator: 'project operator',
       detail: 'The PR belongs to ' + pull.baseRepository, resume: 'Start the run from the repository that owns the PR' });
+  requireMain(pull, repository, fact);
   const target = call(fact, () => adapter.branch({ repository, branch: pull.baseRef }));
+  if (pull.baseSha && pull.baseSha !== target.sha)
+    throw blocked('target-moved', { fact, capability: 'a consistent PR and target snapshot', operator: 'run owner',
+      detail: 'The target changed during observation', resume: 'Retry to read the new target' });
   const checks = call(fact, () => adapter.checks({ repository, sha: pull.headSha }));
   requireCommits(ctx, fact, [pull.headSha, target.sha, ...(isGitObjectId(headSha) ? [headSha] : [])]);
   const upToDate = call(fact, () => ctx.git.isAncestor(target.sha, pull.headSha));
@@ -143,6 +158,7 @@ function targetTip(ctx, fact, pr) {
   if (pr?.repository && pr.pullNumber) {
     const adapter = ctx.adapter(fact);
     const pull = call(fact, () => adapter.pull({ repository: pr.repository, pullNumber: pr.pullNumber }));
+    requireMain(pull, pr.repository, fact);
     const branch = call(fact, () => adapter.branch({ repository: pr.repository, branch: pull.baseRef }));
     return { sha: branch.sha, ref: pull.baseRef, source: { type: 'repository', adapter: adapter.name, adapterVersion: adapter.version } };
   }
@@ -278,6 +294,16 @@ function verificationClaims(ctx, state, rule) {
   if (rule.upToDate && !live.upToDate)
     throw stale('main-advanced', 'replace-candidate', { fact, detail: `${live.pull.baseRef} advanced to ${live.target.sha.slice(0, 12)} after this head`,
       operator: 'run owner', resume: 'Run polyforge refresh --run ' + state.runId + ' to synchronize and verify in a successor run' });
+  if (rule.upToDate) {
+    const basis = state.artifacts?.modernize_report?.value;
+    if (basis && (basis.baseBranch !== 'main' || basis.baseSha !== live.target.sha ||
+        basis.mergeBaseSha !== live.target.sha || basis.headSha !== live.pull.headSha))
+      throw stale('basis-changed', 'reopen-decision', { fact, operator: 'principal engineer',
+        detail: 'The live target or head differs from the tested basis', resume: 'Repeat verification against the current main branch' });
+    if (live.pull.draft || live.pull.mergeable === false || live.checks.state !== 'passing' || !(live.checks.total > 0))
+      throw blocked('merge-not-ready', { fact, capability: 'a ready PR with passing checks', operator: 'principal engineer',
+        detail: 'The PR is a draft, conflicts with main or lacks passing checks', resume: 'Restore merge readiness and repeat verification' });
+  }
   const pins = observeContractPins(ctx, state.inputs.contract_pins, { sha: live.target.sha, ref: live.pull.baseRef,
     source: live.records[0].source }, { head: pr.headSha });
   if (!pins.current)
@@ -294,7 +320,7 @@ function verificationClaims(ctx, state, rule) {
   return { claims, records: [...live.records, pins.record] };
 }
 
-function deliveryClaims(ctx, state) {
+function deliveryClaims(ctx, state, signedReceipt) {
   const request = state.inputs?.implementation_merge_request;
   const fact = 'merge receipt';
   if (!request?.repository || !request.pullNumber)
@@ -302,6 +328,7 @@ function deliveryClaims(ctx, state) {
       resume: 'Start code delivery with the exact merge request' });
   const adapter = ctx.adapter(fact);
   const pull = call(fact, () => adapter.pull({ repository: request.repository, pullNumber: request.pullNumber }));
+  requireMain(pull, request.repository, fact);
   if (!pull.merged || !pull.mergeCommitSha || pull.headSha !== request.headSha)
     throw blocked('merge-not-observed', { fact, capability: 'a merged PR whose merge commit and head match the request', operator: 'merge executor',
       detail: pull.merged ? 'The merged head differs from the requested head' : 'The PR is not merged',
@@ -315,21 +342,27 @@ function deliveryClaims(ctx, state) {
   const pins = observeContractPins(ctx, state.inputs.contract_pins, tip);
   if (!pins.published) throw blocked('contracts-unpublished', { fact: 'contract pins', capability: 'pinned contracts merged into ' + pull.baseRef,
     operator: 'contract owner', detail: 'A pinned contract is not merged', resume: 'Merge the contract change' });
+  if (!pins.current)
+    throw stale('contracts-changed', 'reopen-decision', { fact, operator: 'contract owner',
+      detail: 'The merged contracts are no longer current', resume: 'Reconcile the delivery against the current contracts' });
+  // GitHub proves the merge but cannot attest to an internal decision or QA revision.
+  const receipt = { repository: request.repository, pullNumber: request.pullNumber, headSha: request.headSha,
+    decisionId: request.decisionId, manifestId: request.manifest.id, revisionId: request.manifest.revisionId, mergeCommitSha: pull.mergeCommitSha };
+  if (!isDeepStrictEqual(signedReceipt, receipt))
+    throw blocked('receipt-binding-missing', { fact, capability: 'an independently signed merge receipt', operator: 'merge executor',
+      detail: 'The provider cannot verify the decision and QA revision for this merge',
+      resume: 'Supply the exact mergeReceipt signed by a project evidence attestor' });
   return {
-    claims: {
-      mergeReceiptVerified: true, currentContracts: true,
-      mergeReceipt: { repository: request.repository, pullNumber: request.pullNumber, headSha: request.headSha, decisionId: request.decisionId,
-        manifestId: request.manifest.id, revisionId: request.manifest.revisionId, mergeCommitSha: pull.mergeCommitSha },
-    },
+    claims: { mergeReceiptVerified: true, currentContracts: true, mergeReceipt: receipt },
     records: [observed(ctx, 'repository-pull', tip.source, { repository: request.repository, pullNumber: request.pullNumber }, pull), pins.record],
   };
 }
 
 /** Collect the observed claims for one step. Throws a HostEvidenceError when a fact cannot be established. */
-export function collectClaims(ctx, state, graph, nodeId, action) {
+export function collectClaims(ctx, state, graph, nodeId, action, signedReceipt) {
   const rule = observedRequirement(graph, nodeId, action);
   if (!rule) return null;
-  return graph.id === 'code-delivery' ? deliveryClaims(ctx, state) : verificationClaims(ctx, state, rule);
+  return graph.id === 'code-delivery' ? deliveryClaims(ctx, state, signedReceipt) : verificationClaims(ctx, state, rule);
 }
 
 export const observedStartGraphs = ['implementation', 'verification', 'code-delivery'];

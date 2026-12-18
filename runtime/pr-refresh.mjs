@@ -1,6 +1,8 @@
 import { ownerCopy } from './owner-language.mjs';
 import { buildStatusNotice, renderApprovalBrief } from './approval-brief.mjs';
-import { readCheckpoint, startRefreshSuccessor } from './engine.mjs';
+import { createHash } from 'node:crypto';
+import { readCheckpoint, startRefreshSuccessor, withRefreshSource } from './engine.mjs';
+import { confirmation, localOwner } from './harness-confirmation.mjs';
 import { gitFacts } from './git-facts.mjs';
 import { RepositoryAdapterError, resolveBranchWriter } from './repository-adapter.mjs';
 import {
@@ -85,15 +87,16 @@ function writerBlocker(runId, detail, code = 'branch-writer-not-configured') {
 function finish(opts, g, store, token, newHead, impact) {
   const { state, pr, ctx, live } = g;
   const subject = { repository: pr.repository, pullNumber: pr.pullNumber };
-  const started = startRefreshSuccessor(opts, { predecessorRunId: state.runId, kind: g.kind ?? 'sync', headSha: newHead,
-    targetTip: g.targetTip ?? live.target.sha, generation: token.generation, impact, repair: g.repair });
-  store.update(subject, (record, log) => {
+  const started = store.update(subject, (record, log) => {
+    const successor = startRefreshSuccessor(opts, { predecessor: state, kind: g.kind ?? 'sync', headSha: newHead,
+      targetTip: g.targetTip ?? live.target.sha, generation: token.generation, impact, repair: g.repair });
     record.pendingWrite = null;
     record.nextAttemptAt = null;
     record.raceLosses = 0;
     for (const key of Object.keys(record.attempts)) delete record.attempts[key];
     if (holdsLease(record, token)) record.active = null;
-    log(record, { event: 'successor-started', runId: started.runId, kind: started.kind, headSha: newHead });
+    log(record, { event: 'successor-started', runId: successor.runId, kind: successor.kind, headSha: newHead });
+    return successor;
   });
   return { status: 'successor-started', ...summary(g), successor: started,
     notice: 'The PR was synchronized or repaired. A new verification run repeats every check. No owner action is needed for this step.' };
@@ -176,7 +179,10 @@ function synchronize(opts, g, store, token, data) {
     log(record, { event: 'write-intent', expectedHead: pr.headSha, targetSha: live.target.sha });
   });
   let result;
-  try { result = writer.updateBranch({ repository: pr.repository, pullNumber: pr.pullNumber, expectedHeadSha: pr.headSha }); }
+  try {
+    result = store.update(subject, () => withRefreshSource(opts, state, () =>
+      writer.updateBranch({ repository: pr.repository, pullNumber: pr.pullNumber, expectedHeadSha: pr.headSha })));
+  }
   catch (error) {
     // The outcome is unknown. Keep the intent so the next call reconciles instead of repeating the write.
     store.update(subject, (record, log) => { if (holdsLease(record, token)) record.active = null; log(record, { event: 'write-unknown', detail: error.message }); });
@@ -220,7 +226,21 @@ export function refreshPullRequest(opts, data = {}) {
   const now = opts.hostFacts?.now ?? (() => new Date());
   const store = refreshStore(state.project, { now });
   const subject = { repository: pr.repository, pullNumber: pr.pullNumber };
-  if (data.resume) store.update(subject, (record, log) => clearEscalation(record, log, { reason: data.resume.reason, at: now() }));
+  if (data.resume) {
+    const reason = data.resume.reason;
+    if (typeof reason !== 'string' || !reason.trim()) fail('Resuming an escalated refresh requires a reason');
+    const pending = store.update(subject, (record, log) => withRefreshSource(opts, state, () => {
+      if (!record.escalation) fail('There is no active escalation to resume');
+      const message = JSON.stringify({ purpose: 'polyforge-refresh-resume-v1', nodeId: 'resume-refresh',
+        checkpoint: createHash('sha256').update(JSON.stringify(state)).digest('hex'),
+        runId: state.runId, actor: localOwner.id, outcome: 'resume', subject, epoch: record.epoch,
+        escalation: record.escalation, reason: reason.trim() });
+      const receipt = confirmation(state, message, { replay: false });
+      if (!receipt.accepted()) return receipt.request();
+      clearEscalation(record, log, { reason, at: now(), by: localOwner.id, confirmationDigest: receipt.digest });
+    }));
+    if (pending) return pending;
+  }
   const g = gather(opts);
   if (g.blocker) return { ...blockerStatus(g.blocker), ...summary(g) };
   const { decision } = g;
@@ -236,10 +256,20 @@ export function refreshPullRequest(opts, data = {}) {
     if (claimed.reason === 'backoff') return { status: 'backoff', ...view, retryAt: claimed.retryAt };
     return { status: 'coalesced', ...view, since: claimed.active.claimedAt, notice: 'Another refresh of this PR is active. The newest target is used when it finishes.' };
   }
+  // Every mutation after the claim (including writer dispatch and successor
+  // creation) must still own the epoch under the per-PR lock.
+  const fenced = {
+    peek: store.peek.bind(store),
+    update: (key, fn) => store.update(key, (record, log) => {
+      if (!holdsLease(record, claimed.token) || Date.parse(record.active.expiresAt) <= now().getTime())
+        fail('Refresh lease expired. Retry to reconcile the latest PR state.');
+      return fn(record, log);
+    }),
+  };
   try {
     return decision.code === 'head-changed'
-      ? adopt(opts, g, store, claimed.token, g.live.pull.headSha, data)
-      : synchronize(opts, g, store, claimed.token, data);
+      ? adopt(opts, g, fenced, claimed.token, g.live.pull.headSha, data)
+      : synchronize(opts, g, fenced, claimed.token, data);
   } catch (error) {
     // The branch may already have moved. The next call adopts it instead of writing again.
     if (error instanceof HostEvidenceError) return { ...blockerStatus(error.blocker), ...view };

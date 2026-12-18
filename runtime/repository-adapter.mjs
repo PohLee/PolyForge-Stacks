@@ -107,14 +107,34 @@ export function createGhRepositoryAdapter(project, { run } = {}) {
     checks({ repository, sha }) {
       subject({ repository });
       if (!isGitObjectId(sha)) throw new RepositoryAdapterError('invalid-subject', 'Expected a commit ID');
-      const runs = [];
-      for (let page = 1; page <= 10; page++) {
-        const json = get(`repos/${repository}/commits/${sha}/check-runs?per_page=100&page=${page}`);
-        runs.push(...(json.check_runs ?? []));
-        if ((json.check_runs ?? []).length < 100 || runs.length >= (json.total_count ?? 0)) break;
-        if (page === 10) throw new RepositoryAdapterError('incomplete', 'The check list exceeds the supported size');
-      }
-      return { repository, sha, ...normalizeChecks(runs, get(`repos/${repository}/commits/${sha}/status`)) };
+      const pages = (endpoint, field, identity) => {
+        const rows = [], seen = new Set();
+        let total, combined;
+        for (let page = 1; page <= 10; page++) {
+          const result = get(`repos/${repository}/commits/${sha}/${endpoint}?per_page=100&page=${page}`);
+          total ??= result.total_count;
+          combined ??= result.state;
+          if (!Number.isSafeInteger(total) || total !== result.total_count || !Array.isArray(result[field]) ||
+              (endpoint === 'status' && (result.sha !== sha || combined !== result.state)))
+            break;
+          for (const row of result[field]) {
+            const key = row[identity];
+            if (key == null || seen.has(key))
+              throw new RepositoryAdapterError('incomplete', 'The check list changed during pagination');
+            seen.add(key);
+            rows.push(row);
+          }
+          if (rows.length === total) return { rows, combined };
+          if (!result[field].length || rows.length > total) break;
+        }
+        throw new RepositoryAdapterError('incomplete', 'The provider did not return a complete, consistent check list');
+      };
+      const runs = pages('check-runs', 'check_runs', 'id');
+      const { rows: statuses, combined } = pages('status', 'statuses', 'context');
+      const checks = normalizeChecks(runs.rows, { statuses });
+      if (statuses.length && combined !== 'success' && checks.state === 'passing')
+        throw new RepositoryAdapterError('incomplete', 'The combined commit status does not agree with the listed checks');
+      return { repository, sha, ...checks };
     },
   };
 }

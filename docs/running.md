@@ -460,6 +460,12 @@ New personal verification runs with a PR, required contract pins and no legacy a
 2. With explicit permission to update the PR branch, configure `POLYFORGE_BRANCH_WRITER=gh` or the trusted command writer. Run `polyforge refresh --run ID`. A stale submit or decision also attempts refresh when a writer is configured. Exit 2 with `applied: false` means the original action did not execute. Inspect the refresh result and continue with the returned successor. Never resubmit a stale decision on a new head.
 3. The successor starts verification again. A manual resolution, code repair or changed contract needs separate evidence. Do not edit frozen acceptance tests to clear a failure.
 
+Personal verification needs an authenticated GitHub CLI with read access to the repository, PR and checks. Missing access blocks verification. An executable selected by an environment variable cannot attest to repository facts. A trusted embedding host may provide its own read-only adapter. The PR must target main. The merge decision and merge request each require a fresh passing check result and a matching verification basis.
+
+If repeated failures stop refresh, pass a file containing `{"resume":{"reason":"Describe the fix"}}` to `refresh --data`. The local owner must confirm this escalation and reason. Retry the same command after confirmation. This restores the retry budget and permits branch synchronization under the existing writer settings. It grants no merge permission.
+
+For host-observed delivery, GitHub establishes the merged head and merge commit. A project evidence attestor must sign the exact `mergeReceipt` claim with the decision ID, QA manifest ID and revision. An unsigned request cannot establish that binding. The runtime also checks that the contract pins are still current on main.
+
 ### One optional merge after clean updates
 
 At a qualifying manual G5 decision offer the owner a choice between the exact version and one low-risk merge after unrelated documentation updates. For the second choice run `polyforge sync-grant --run ID --expires ISO_TIMESTAMP` with an expiry within 24 hours. Include its exact `sync_grant` under `supportingEvidence` in the proposed G5 acceptance. This preview grants nothing. Present the full effect and expiry before confirming. An ordinary acceptance has no grant. Withdraw the additional permission with `polyforge revoke-sync --run ORIGINAL_ID`.

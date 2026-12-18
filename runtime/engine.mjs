@@ -45,7 +45,7 @@ import { schedulerStatus } from './scheduler-host.mjs';
 import { schedulingRoot, withLocks } from './scheduler-store.mjs';
 import { gitFacts } from './git-facts.mjs';
 import { isGitObjectId } from '../shared/adlc-creative-team/contracts/git-object-id.mjs';
-import { verifySyncChain, scopeDigest, successorRunId } from './main-drift.mjs';
+import { verifySyncChain, scopeDigest, successorRunId, decideDisposition } from './main-drift.mjs';
 import {
   HostEvidenceError, collectClaims, hostObserver, isHostAttestation, mergeClaims, observableClaimKeys,
   observationContext, observationVersion, observedRequirement, observedStartGraphs, observeStart, suppliedClaims,
@@ -154,8 +154,11 @@ export function readCheckpoint({ project, runId, releaseRoot } = {}) {
   )
     fail('Pinned definition is unavailable or changed');
   const graph = graphFor(definition, state.graphId, state.graphVersion);
+  const parentId = state.refreshLineage?.predecessorRunId;
+  if (parentId && checkpointState(state.project, parentId).supersededBy?.runId !== runId)
+    fail('Refresh did not finish. Retry refresh on the predecessor before continuing.');
   if (state.syncPredecessor && state.graphId === 'verification' && state.mode === 'manual') {
-    const approval = resolveSyncGrant(state, sourceId => {
+    const readSource = sourceId => {
       const source = checkpointState(state.project, sourceId);
       if (!source.syncPredecessor) {
         const g5 = source.decisions.findLast(d => d.nodeId === 'g5');
@@ -169,7 +172,14 @@ export function readCheckpoint({ project, runId, releaseRoot } = {}) {
         }
       }
       return source;
-    });
+    };
+    let approval;
+    try { approval = resolveSyncGrant(state, readSource); }
+    catch {
+      // Optional delegation can fail independently of the checkpoint. Without
+      // it normal manual rules apply and delegated merge submission is blocked.
+      return { state, definition, graph, releaseRoot };
+    }
     if (approval) {
       // A new risk assessment may no longer fit the owner's scope. In that case
       // route G5 back to its normal rule before assigning a reviewer.
@@ -489,7 +499,7 @@ export function start({
   };
   const allowed = definition.graphStartRoles?.[graph.id];
   if (harness) {
-    if (Object.hasOwn(process.env, 'POLYFORGE_AUTHORITY'))
+    if (!refreshSuccessor && Object.hasOwn(process.env, 'POLYFORGE_AUTHORITY'))
       fail('Harness confirmation requires an environment without a configured operator authority');
     state.approvalMode = 'harness';
     state.confirmationStore = 'project';
@@ -1475,7 +1485,8 @@ function hostObserve(c, node, action, payload) {
     fail('Independent review evidence needs a current signature from a project evidence attestor');
   const supplied = supplemental ? payload.attestation.claims : suppliedClaims(payload.attestation);
   if (supplemental && !plainObject(supplied)) fail('Expected named supplemental evidence');
-  const observed = collectClaims(observationContext({ project: c.state.project, hostFacts: c.hostFacts }), c.state, c.graph, node.id, action);
+  const observed = collectClaims(observationContext({ project: c.state.project, hostFacts: c.hostFacts }),
+    c.state, c.graph, node.id, action, supplemental ? supplied.mergeReceipt : undefined);
   for (const key of Object.keys(supplied))
     if (observableClaimKeys.has(key) && !Object.hasOwn(observed.claims, key))
       fail('Claim ' + key + ' is not observed at this step. Omit it.');
@@ -1840,6 +1851,7 @@ export async function freezeForHandoff(opts, stage) {
   if (!isRunId(opts.transferId)) fail('Invalid transfer ID');
   return lock(opts.project, opts.runId, () => {
     const c = readCheckpoint(opts);
+    if (c.state.supersededBy) fail('Cannot hand off a superseded run');
     requireSchedulingHost(c);
     const freeze = () => {
     if (opts.expectedRevision !== undefined && opts.expectedRevision !== c.state.revision)
@@ -1933,11 +1945,23 @@ function recordedBase(git, state, targetTip) {
  * syncPredecessor or repairPredecessor. The successor keeps the predecessor's
  * inputs, takes no decision, review or QA result from it and starts all checks again.
  */
-export function startRefreshSuccessor(opts, spec) {
+export function withRefreshSource(opts, expected, action) {
   guard();
+  return lock(opts.project, expected.runId, () => {
+    const { state } = readCheckpoint({ ...opts, runId: expected.runId });
+    if (state.checksum !== expected.checksum || state.childOf || state.ends.length ||
+        decideDisposition({ state }).disposition === 'hold-reconcile')
+      fail('Refresh source changed or stopped. Inspect the current run before retrying.');
+    return action(state);
+  });
+}
+
+export function startRefreshSuccessor(opts, spec) {
+  return withRefreshSource(opts, spec.predecessor, p => createRefreshSuccessor(opts, spec, p));
+}
+
+function createRefreshSuccessor(opts, spec, p) {
   const project = root(opts.project);
-  const predecessor = readCheckpoint({ ...opts, project, runId: spec.predecessorRunId });
-  const p = predecessor.state;
   const pr = p.inputs?.pr_head;
   if (p.packId !== 'adlc' || p.graphId !== 'verification' || p.approvalMode !== 'harness' || p.childOf || p.handoff ||
       !pr?.repository || !pr.pullNumber || !isGitObjectId(pr.headSha))
@@ -1947,7 +1971,7 @@ export function startRefreshSuccessor(opts, spec) {
   const git = gitFacts(project);
   if (git.ensure([pr.headSha, spec.headSha, spec.targetTip], { fetch: opts.hostFacts?.fetch !== false }).length)
     fail('The commits needed to verify the refresh are not available locally');
-  const originHeadSha = p.refreshLineage?.originHeadSha ?? pr.headSha;
+  const originHeadSha = spec.kind === 'repair' ? spec.headSha : p.refreshLineage?.originHeadSha ?? pr.headSha;
   const previousBase = recordedBase(git, p, spec.targetTip);
   if (!isGitObjectId(previousBase)) fail('The base of the predecessor candidate cannot be established');
   let kind = spec.kind, baseSha, tree;
@@ -1970,7 +1994,7 @@ export function startRefreshSuccessor(opts, spec) {
   const runId = successorRunId({ predecessorRunId: p.runId, headSha: spec.headSha, baseSha, scope, kind });
   if (p.supersededBy && p.supersededBy.runId !== runId) fail('Run was already superseded by ' + p.supersededBy.runId);
   const link = { runId: p.runId, baseSha: previousBase, headSha: pr.headSha };
-  const lineage = { kind, generation: spec.generation ?? null, originHeadSha, originRunId: p.refreshLineage?.originRunId ?? p.runId,
+  const lineage = { kind, predecessorRunId: p.runId, generation: spec.generation ?? null, originHeadSha, originRunId: p.refreshLineage?.originRunId ?? p.runId,
     newBaseSha: baseSha, targetTip: spec.targetTip, ...(tree && { tree }), scope,
     ...(spec.impact && { impact: spec.impact }), ...(kind === 'repair' && { repair: spec.repair }) };
   const request = { ...(kind === 'sync' && { syncPredecessor: link }), ...(kind === 'repair' && { repairPredecessor: link }),
@@ -1986,16 +2010,11 @@ export function startRefreshSuccessor(opts, spec) {
       mode: p.mode, runId, inputs, approvalMode: 'harness', hostFacts: opts.hostFacts, [refreshSuccessorRequest]: request });
     if (successor?.status === 'awaiting-confirmation') fail('A refresh successor must start without owner confirmation');
   }
-  return lock(project, p.runId, () => {
-    const current = readCheckpoint({ ...opts, project, runId: p.runId });
-    if (!current.state.supersededBy) {
-      current.state.supersededBy = { runId, kind, headSha: spec.headSha, baseSha, at: new Date().toISOString() };
-      event(current.state, 'superseded', { runId, kind });
-      save(project, current.state);
-    }
-    return { runId, predecessorRunId: p.runId, kind, headSha: spec.headSha, baseSha, previousBaseSha: previousBase, tree,
-      definitionChanged: successor.definitionDigest !== p.definitionDigest };
-  });
+  p.supersededBy = { runId, kind, headSha: spec.headSha, baseSha, at: new Date().toISOString() };
+  event(p, 'superseded', { runId, kind });
+  save(project, p);
+  return { runId, predecessorRunId: p.runId, kind, headSha: spec.headSha, baseSha, previousBaseSha: previousBase, tree,
+    definitionChanged: successor.definitionDigest !== p.definitionDigest };
 }
 
 // A child only succeeds on an explicitly identified terminal contract.

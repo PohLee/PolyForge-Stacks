@@ -357,6 +357,10 @@ test('a conflict is a repair task for the engineer, repeated observation spends 
   assert.equal(next.syncPredecessor, undefined, 'a repair never inherits the exact-sync shortcut');
   assert.deepEqual(Object.keys(next.repairPredecessor).sort(), ['baseSha', 'headSha', 'runId']);
   assert.equal(next.refreshLineage.repair.summary, data.repair.summary);
+  w.repo.advance('More docs', { 'docs/more.md': 'new' });
+  const follow = refreshPullRequest({ ...w.opts, runId: adopted.successor.runId });
+  assert.equal(follow.status, 'successor-started');
+  assert.equal(w.state(follow.successor.runId).syncPredecessor.runId, adopted.successor.runId);
   assert.deepEqual(next.decisions, []);
   assert.throws(() => refreshPullRequest(w.opts, { repair: { summary: 'x', tests: [] }, other: 1 }), /accepts repair and resume/);
 });
@@ -399,7 +403,13 @@ test('the same failed repair escalates to the integration owner after two attemp
   assert.equal(w.writer.calls.length, 0);
   assert.throws(() => refreshPullRequest(w.opts, { resume: { reason: '  ' } }), /requires a reason/);
   w.repo.facts.head = w.head;
-  const resumed = refreshPullRequest(w.opts, { resume: { reason: 'Rebuilt the generator' } });
+  const resume = { resume: { reason: 'Rebuilt the generator' } };
+  const pending = refreshPullRequest(w.opts, resume);
+  assert.equal(pending.status, 'awaiting-confirmation');
+  assert.equal(refreshPullRequest(w.opts).status, 'escalated');
+  confirm(w.repo.project, pending);
+  assert.equal(refreshPullRequest(w.opts, { resume: { reason: 'Different reason' } }).status, 'awaiting-confirmation');
+  const resumed = refreshPullRequest(w.opts, resume);
   assert.equal(resumed.status, 'successor-started', JSON.stringify(resumed));
 });
 
@@ -429,6 +439,24 @@ test('backoff holds a second attempt until its time and a live lease coalesces c
   assert.equal(waiting.status, 'backoff');
   assert.ok(waiting.retryAt);
   assert.equal(w.hostFacts.writer.calls.length, 1);
+});
+
+test('a concurrent checkpoint change stops a refresh before it can publish a successor', t => {
+  const w = world(t);
+  w.begin();
+  w.repo.advance('Docs', { 'docs/guide.md': 'guide' });
+  const original = w.repo.adapter.pull;
+  w.repo.adapter.pull = input => {
+    if (w.repo.facts.head !== w.head) {
+      w.repo.adapter.pull = original;
+      recover(w.opts);
+    }
+    return original(input);
+  };
+  assert.throws(() => refreshPullRequest(w.opts), /source changed or stopped/);
+  assert.equal(w.state().supersededBy, undefined);
+  assert.equal(refreshPullRequest(w.opts).status, 'successor-started');
+  assert.equal(w.writer.calls.length, 1);
 });
 
 test('without a branch writer the clean integration stays provisional and says how to continue', t => {

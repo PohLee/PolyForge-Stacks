@@ -231,7 +231,7 @@ export function currentConfirmations(project, runId = process.env.POLYFORGE_RUN_
       if (verdict !== null && verdict !== 'confirm') throw new ConfirmationReceiptError('Invalid confirmation receipt. Run recover, then request a fresh proposal.');
       const explanation = readExplanation(storage, code, pending.digest);
       results.push({ runId: pending.runId, revision: pending.state.revision, code,
-        ...(pending.state.confirmationReplay === true && { applyCommand: 'polyforge confirm-apply --run ' + pending.runId + ' --code ' + code }),
+        ...(pending.state.confirmationReplay === true && pending.message.purpose !== 'polyforge-refresh-resume-v1' && { applyCommand: 'polyforge confirm-apply --run ' + pending.runId + ' --code ' + code }),
         status: verdict === 'confirm' ? 'confirmed' : 'awaiting-confirmation', proposal: pending.message,
         explanation, ...(explanation === null && verdict !== 'confirm' && { explanationMissing: missingExplanation }) });
     } catch (error) {

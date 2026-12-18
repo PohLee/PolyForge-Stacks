@@ -178,10 +178,7 @@ export function claim(record, log, { now, runId, headSha, targetSha, leaseTtl = 
   const at = now();
   if (record.escalation)
     return { ok: false, reason: 'escalated', escalation: record.escalation };
-  if (record.active && Date.parse(record.active.expiresAt) > at.getTime() && record.active.runId !== runId)
-    return { ok: false, reason: 'in-progress', active: record.active };
-  if (record.active && Date.parse(record.active.expiresAt) > at.getTime() && record.active.runId === runId && record.active.headSha === headSha &&
-      record.active.targetSha === targetSha)
+  if (record.active && Date.parse(record.active.expiresAt) > at.getTime())
     return { ok: false, reason: 'in-progress', active: record.active };
   if (record.nextAttemptAt && Date.parse(record.nextAttemptAt) > at.getTime())
     return { ok: false, reason: 'backoff', retryAt: record.nextAttemptAt };
@@ -239,14 +236,15 @@ export function recordRaceLoss(record, log, token, { headSha, at }) {
   return { losses: record.raceLosses, escalated: !!record.escalation, retryAt: record.nextAttemptAt };
 }
 
-export function clearEscalation(record, log, { reason, at, by = 'integration-owner' }) {
+export function clearEscalation(record, log, { reason, at, by, confirmationDigest }) {
   if (typeof reason !== 'string' || !reason.trim()) throw new Error('Resuming an escalated refresh requires a reason');
   if (!record.escalation) return false;
+  if (!by || !/^[a-f0-9]{64}$/.test(confirmationDigest)) throw Error('Owner confirmation is required to resume');
   const key = record.escalation.failureKey;
   if (key) delete record.attempts[key];
   record.raceLosses = 0;
   record.nextAttemptAt = null;
-  log(record, { event: 'resumed', by, reason: reason.trim(), previous: record.escalation.code, at: at.toISOString() });
+  log(record, { event: 'resumed', by, confirmationDigest, reason: reason.trim(), previous: record.escalation.code, at: at.toISOString() });
   record.escalation = null;
   return true;
 }

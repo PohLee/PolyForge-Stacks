@@ -43,6 +43,16 @@ export function explainProposal(state, message, { code, revision = state.revisio
     locale, copy, ownerBrief: supporting.owner_brief };
   const details = { proposalCode: code, runId: state.runId, revision, checkpoint: msg.checkpoint, outcome: msg.outcome,
     actor: msg.actor, session: msg.session, subjects: msg.subjects, evidence: msg.evidence, graphVersion: state.graphVersion, mode: state.mode };
+  if (msg.purpose === 'polyforge-refresh-resume-v1') {
+    const label = copy.text('Resume branch updates', '\u6062\u590d\u5206\u652f\u66f4\u65b0');
+    return buildDecisionBrief({ ...base, copy: { ...copy, title: () => label },
+      outcome: 'resume', labels: { resume: label },
+      reason: copy.text('Repeated failures stopped automatic retries. Only you can restart them.', '\u8fde\u7eed\u5931\u8d25\u540e\u5df2\u6682\u505c\u81ea\u52a8\u91cd\u8bd5\uff0c\u53ea\u6709\u4f60\u53ef\u4ee5\u6062\u590d\u3002'),
+      effects: { resume: copy.text('Reset the retry budget for pull request #' + msg.subject.pullNumber +
+        ' and allow branch updates and verification to resume. This grants no merge permission.',
+        '\u91cd\u7f6e\u7b2c ' + msg.subject.pullNumber + ' \u53f7\u53d8\u66f4\u7684\u91cd\u8bd5\u6b21\u6570\uff0c\u6062\u590d\u5206\u652f\u540c\u6b65\u548c\u9a8c\u8bc1\u3002\u6b64\u64cd\u4f5c\u4e0d\u6388\u6743\u5408\u5e76\u3002') },
+      details: { ...details, subject: msg.subject, escalation: msg.escalation, reason: msg.reason } });
+  }
   if (msg.purpose === 'polyforge-harness-attestation-v1')
     return buildAttestationBrief({ ...base, claims: msg.claims, outcome: msg.outcome,
       details: { ...details, claims: msg.claims, definitionDigest: msg.definitionDigest, inputsDigest: msg.inputsDigest } });
@@ -57,8 +67,8 @@ export function explainProposal(state, message, { code, revision = state.revisio
     ...(grant && {
       labels: { accept: copy.text('Allow one merge after clean updates', '\u5141\u8bb8\u5728\u4e3b\u5e72\u540c\u6b65\u540e\u5408\u5e76\u4e00\u6b21') },
       effects: { accept: copy.text(
-        'Allow one merge of pull request #' + grant.subject.number + ' until ' + expires + '. After unrelated documentation updates on main, independent reviewers and the CTO may approve a newly tested low-risk version without asking you again. Repairs, exceptions and releases are excluded.',
-        '\u6388\u6743\u5728 ' + expires + ' \u524d\u5408\u5e76\u7b2c ' + grant.subject.number + ' \u53f7\u53d8\u66f4\u4e00\u6b21\u3002\u4e3b\u5e72\u4ec5\u6709\u65e0\u5173\u6587\u6863\u66f4\u65b0\u65f6\uff0c\u72ec\u7acb\u8bc4\u5ba1\u548c\u6280\u672f\u8d1f\u8d23\u4eba\u53ef\u5728\u91cd\u65b0\u6d4b\u8bd5\u540e\u6279\u51c6\u4f4e\u98ce\u9669\u7684\u65b0\u7248\u672c\uff0c\u65e0\u9700\u518d\u6b21\u8be2\u95ee\u4f60\u3002\u6388\u6743\u4e0d\u542b\u4fee\u590d\u3001\u8c41\u514d\u548c\u53d1\u5e03\u3002') }
+        'Allow one merge of pull request #' + grant.subject.number + ' until ' + expires + '. After unrelated documentation updates on main, independent reviewers and the CTO may approve a newly tested low-risk version without asking you again. Repairs, exceptions and releases are excluded. To approve only this version, decline and request an exact-version approval.',
+        '\u6388\u6743\u5728 ' + expires + ' \u524d\u5408\u5e76\u7b2c ' + grant.subject.number + ' \u53f7\u53d8\u66f4\u4e00\u6b21\u3002\u4e3b\u5e72\u4ec5\u6709\u65e0\u5173\u6587\u6863\u66f4\u65b0\u65f6\uff0c\u72ec\u7acb\u8bc4\u5ba1\u548c\u6280\u672f\u8d1f\u8d23\u4eba\u53ef\u5728\u91cd\u65b0\u6d4b\u8bd5\u540e\u6279\u51c6\u4f4e\u98ce\u9669\u7684\u65b0\u7248\u672c\uff0c\u65e0\u9700\u518d\u6b21\u8be2\u95ee\u4f60\u3002\u6388\u6743\u4e0d\u542b\u4fee\u590d\u3001\u8c41\u514d\u548c\u53d1\u5e03\u3002\u5982\u53ea\u6279\u51c6\u5f53\u524d\u7248\u672c\uff0c\u8bf7\u62d2\u7edd\u6b64\u9009\u9879\u5e76\u8981\u6c42\u5355\u72ec\u5ba1\u6279\u5f53\u524d\u7248\u672c\u3002') }
     }),
     escalated: Boolean(state.escalated?.[msg.nodeId]), claims: msg.confirmsClaims,
     riskText: risk ? riskSummary(risk, locale) : undefined,
