@@ -84,8 +84,10 @@ export function appendLedger(project, { projectId, repository }, events, expecte
     for (const event of events) {
       const result = appendLedgerEvent(ledger, event, expected);
       ledger = result.ledger;
-      if (result.appended) appended.push(result.event);
-      expected = undefined;
+      if (result.appended) {
+        appended.push(result.event);
+        expected = undefined;
+      }
     }
     foldLedger(ledger);
     if (appended.length) writeAtomic(file, { ...ledger, checksum: sha256(JSON.stringify(ledger)) });

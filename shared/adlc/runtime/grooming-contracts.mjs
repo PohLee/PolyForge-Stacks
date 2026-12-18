@@ -358,7 +358,8 @@ export function checkGroomingSubmission(run, nodeId, artifacts, actor, observati
       for (const key of ['category', 'claim', 'proof', 'removal', 'occurrence'])
         requireThat(stableJson(row[key]) === stableJson(source[key]), 'Report must preserve confirmed ' + key + ' for ' + row.id);
     }
-    const incomplete = manifest.checks.some(c => !['run', 'inapplicable'].includes(c.status)) || scope.protectedInputs.coverage !== 'complete' || scope.missingInputs.length > 0;
+    const incomplete = !manifest.checks.length || manifest.checks.some(c => !['run', 'inapplicable'].includes(c.status)) ||
+      scope.protectedInputs.coverage !== 'complete' || scope.missingInputs?.length > 0;
     if (incomplete) requireThat(report.coverage.status === 'incomplete', 'An incomplete scan cannot report full coverage');
     requireThat(stableJson(report.unresolved.map(u => u.id).sort()) === stableJson(confirmation.unresolved.map(u => u.id).sort()), 'Keep unresolved leads visible and out of confirmed totals');
     const batchMembers = report.batches.flatMap(b => b.members);
@@ -395,6 +396,11 @@ export function checkGroomingSubmission(run, nodeId, artifacts, actor, observati
     if (review.coverage === 'incomplete') requireThat(reviewed.status === 'incomplete', 'Publish incomplete when evidence or scoped checks are missing');
     const eligible = selectableBatches(run);
     requireThat(stableJson([...reviewed.selectableBatches].sort()) === stableJson(eligible), 'Only PE-confirmed remedies and endorsed rules are selectable');
+  }
+  if (nodeId === 'revise-remedy') {
+    const batches = a('remedy_revision').batches;
+    requireThat(stableJson(batches.map(b => b.batchId).sort()) === stableJson(selectedBatchIds(run)),
+      'Pin exactly one revision per selected batch before approval');
   }
   if (nodeId === 'load-linked-report') {
     const linked = a('linked_selection');
@@ -468,7 +474,10 @@ export function checkGroomingDecision(run, nodeId, outcome, decision) {
   const expect = expected => requireThat(outcome === expected, nodeId + ' must record ' + expected + ' for the current evidence, not ' + outcome);
   const actor = decision.actor;
   const authors = groomingNodes.authors.map(id => run.author(id));
-  const peHuman = () => { if (humanPeReviewRequired(request, run.mode)) requireThat(actor.kind === 'human', 'Manual grooming requires a human with PE authority'); };
+  const peHuman = () => {
+    if (humanPeReviewRequired(request, run.mode))
+      requireThat(actor.kind === 'human' && actor.roles?.includes('principal-engineer'), 'Manual grooming requires a human with PE authority');
+  };
   switch (nodeId) {
     case 'entry-route': return expect(request.linkedReport ? 'linked' : 'audit');
     case 'report-disposition': {
@@ -695,6 +704,8 @@ function checkUnitHandoff(run, batchId, unit) {
   const ownerApproved = ownerDecision?.grooming?.batches?.find(b => b.batchId === batchId && b.decision === 'approve');
   const revalidation = run.decision('revalidate-approval');
   const o = h.origin, d = h.delivery;
+  requireThat(o.proposalRevision === run.artifact('remedy_revision')?.batches.find(b => b.batchId === batchId)?.revision,
+    'Handoff must bind the reviewed proposal revision for ' + batchId);
   requireThat(o.sourceRunId === run.runId && o.projectId === request.projectId && o.repository === request.repository &&
     o.auditIntent === request.auditIntent && o.originalMode === (request.linkedReport?.originalMode ?? run.mode) &&
     o.humanPeReviewRequired === humanPeReviewRequired(request, run.mode) && o.reportDigest === reportDigest,

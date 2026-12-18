@@ -834,7 +834,8 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       const { request } = groomingStartCheck({ graphId: args.graphId, request: args.input?.grooming_request, actor, mode: args.mode });
       ledger = await groomingService('groomingLedger').read(groomingLedgerKey(args.input));
       if (request.settingsAuthority.changed.length) {
-        const verified = await groomingService('verifyGroomingSettingsChange')({ change: request.settingsChange, authority: settingsChangeAuthority(request.previousSettings ?? {}, request.settings) });
+        const verified = await groomingService('verifyGroomingSettingsChange')({ change: request.settingsChange, projectId: request.projectId,
+          repository: request.repository, requestedBy: actor.id, authority: settingsChangeAuthority(request.previousSettings ?? {}, request.settings) });
         if (!verified?.pe?.roles?.includes('principal-engineer') || verified.pe.id !== request.settingsChange.decisions.pe.actor ||
             (request.settingsAuthority.requiresHuman && (verified?.owner?.kind !== 'human' || verified.owner.id !== request.settingsChange.decisions.owner.actor)))
           throw new Error('Grooming settings need authenticated PE and, where required, human owner decisions');
@@ -1024,18 +1025,29 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
   }
   return Object.freeze({
     schedulingKernel,
+    // A committed decision may have outlived an interrupted ledger append.
+    // Only replay the recorded facts of the current attempt.
+    async reconcileGroomingRevalidation({ runId, decisionId }) {
+      const run = await engine.getRun(runId);
+      const nodeId = 'revalidate-approval';
+      if (!decisionId || run?.graph.id !== GROOMING_WORKFLOW ||
+          run.nodeStates[nodeId]?.attempts?.at(-1)?.decisionId !== decisionId)
+        throw new Error('The grooming revalidation attempt is no longer current');
+      await appendGroomingEvents(runId, { action: 'decide', nodeId, decisionId });
+    },
     /** Persist one grooming offer for a completed architecture-improvement run. Replays return the same offer. */
     async recordArchitectureCompletion({ runId }) {
       const run = await engine.getRun(runId);
       if (!run || run.packId !== 'adlc' || run.graph.id !== 'architecture-improvement' || run.status !== 'completed') return null;
       const ledger = groomingService('groomingLedger');
-      const key = { projectId: run.input.projectId, repository: run.input.repository };
+      const document = await ledger.read({ projectId: run.input.projectId, repository: run.input.repository });
+      const key = { projectId: document.projectId, repository: document.repository };
       const terminal = Object.entries(run.nodeStates).filter(([id, s]) => ['architecture-work-authorized', 'architecture-work-held'].includes(id) && s.status === 'completed').map(([nodeId]) => ({ nodeId }));
       const decisionId = run.nodeStates['authorize-tech-debt']?.attempts?.at(-1)?.decisionId ?? null;
       const createdAt = [run.completedAt, run.updatedAt].find(value => typeof value === 'string' && /Z$|[+-]\d\d:\d\d$/.test(value)) ?? new Date().toISOString();
       const offer = planArchitectureOffer({ ...key, now: createdAt, run: { id: run.id, graphId: run.graph.id, ends: terminal, decisionId } });
       if (!offer) return null;
-      const existing = foldLedger(await ledger.read(key)).offers[offer.offerId];
+      const existing = foldLedger(document).offers[offer.offerId];
       if (existing) return existing;
       await appendGroomingLedger(key, [{ type: 'architecture-offer', eventId: offer.offerId, at: offer.createdAt, offer }]);
       return foldLedger(await ledger.read(key)).offers[offer.offerId] ?? offer;
