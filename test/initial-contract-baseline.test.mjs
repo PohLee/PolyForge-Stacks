@@ -413,6 +413,9 @@ test('imports every reviewed product contract from the exact committed baseline'
     assert.equal(success('start', ...args, '--attestation', data).mode, 'assisted');
     const signed = (command, payload) => {
       writeFileSync(data, json(payload));
+      const preview = success('preview-decision', ...common, '--data', data);
+      assert.ok(preview.summary && preview.details && preview.brief.choices.length);
+      assert.equal(preview.signature, undefined);
       const authority = success('sign-decision', ...common, '--data', data,
         '--key', join(operator, payload.actor), '--key-id', payload.actor);
       writeFileSync(data, json({ ...payload, authority }));

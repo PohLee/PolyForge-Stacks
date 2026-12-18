@@ -57,6 +57,7 @@ import {
 import { requiresVisualContractPins, validateContractPins } from '../shared/adlc-creative-team/contracts/contract-pins.mjs';
 import { isGitObjectId } from '../shared/adlc-creative-team/contracts/git-object-id.mjs';
 import { sameProjectPath } from './project-path.mjs';
+import { observedRequirement } from './host-observation.mjs';
 
 const productValidators = {
   product_spec_basis: validateProductSpecBasis,
@@ -304,6 +305,12 @@ export function validateDomain({
   };
   const creative = isCreative(definition, graph);
   const contractRun = projectContractRun(graph, state, { creative });
+  // A run that opted into host observation never accepts an attested fact at an observed
+  // step unless the host itself observed it. Holds and refusals need no live fact.
+  if (state.hostObservation && ['submit', 'decide'].includes(action) && node?.id &&
+      (action !== 'decide' || ['approve', 'accept'].includes(payload.outcome)) &&
+      observedRequirement(graph, node.id, action) && payload.hostObserved !== true)
+    errors.push('This step requires facts observed by the host, not attested claims');
   if (councilGraph(graph) || graph.id === prJuries) run(() => validatePortableCouncil(state, node, action, payload));
   if (state.inputs?.projectReadiness !== undefined || state.inputs?.implementationPrerequisites !== undefined) run(() => {
     const index = readinessIndex(graph, state.inputs);

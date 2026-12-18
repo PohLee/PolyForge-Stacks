@@ -37,17 +37,20 @@ export function riskSummary(item, locale) {
   return rows.map(([key, en, cn]) => (zh ? cn + '\uff1a' : en + ': ') + item[key].trim()).join('\n');
 }
 
+// Scheduler plans name the middle tier "medium". Older risk lists name it "normal". Both hosts list both.
+export const middleRiskTiers = Object.freeze(['normal', 'medium']);
+const riskTiers = Object.freeze(['low', ...middleRiskTiers, 'high']);
+
 export function normalTicketIds(plan) {
   if (!Array.isArray(plan?.tickets) || !plan.tickets.length) throw Error('A technical ticket plan is required');
   const ids = new Set();
   for (const ticket of plan.tickets) {
     if (!ticket || typeof ticket.id !== 'string' || !ticket.id.trim() || ids.has(ticket.id) ||
-        !['low', 'medium', 'normal', 'high'].includes(ticket.riskLevel ?? ticket.risk))
+        !riskTiers.includes(ticket.riskLevel ?? ticket.risk))
       throw Error('Each planned ticket needs a unique ID and a risk classification');
     ids.add(ticket.id);
   }
-  // Scheduler plans name the middle tier "medium". Older risk lists use "normal".
-  return plan.tickets.filter(t => ['normal', 'medium'].includes(t.riskLevel ?? t.risk)).map(t => t.id);
+  return plan.tickets.filter(t => middleRiskTiers.includes(t.riskLevel ?? t.risk)).map(t => t.id);
 }
 
 export function checkBatch(brief, expected, locale) {

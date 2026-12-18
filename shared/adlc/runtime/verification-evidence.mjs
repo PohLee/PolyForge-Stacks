@@ -1,8 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
 import { assertVerificationRoute, checkCompatibilityProof, checkModernizeBasis, checkReviewAxes } from './technical-workflow.mjs';
 
-export const compatibilityReview = run => run.graph.id === 'verification' && ['0.1.11', '0.1.12'].includes(run.graph.version);
-export const independentReview = run => run.graph.id === 'verification' && ['0.1.10', '0.1.11', '0.1.12'].includes(run.graph.version);
+import { verificationPolicy } from './technical-workflow.mjs';
+export const compatibilityReview = run => verificationPolicy(run.graph).compatibilityProof === true;
+export const independentReview = run => verificationPolicy(run.graph).independentReview === true;
 
 export function checkQaApprovalSubjects(run, nodeId, evidence, manifest) {
   const merge = nodeId === 'g5';

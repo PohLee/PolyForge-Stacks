@@ -27,6 +27,8 @@ import { triageSummary, defectCaseReview } from '../shared/adlc/review-summaries
 import { isRunId } from './run-id.mjs';
 import { readRunFile, withRunLocks } from './run-files.mjs';
 import { readProjectMemory } from './project-memory.mjs';
+import { checkGrantProposal, resolveSyncGrant } from './sync-authorization.mjs';
+const delegatedSync = new WeakMap();
 import { statusDrift } from './status-drift.mjs';
 import { hasPaperclipAssignment } from './harness-context.mjs';
 import { confirmation, localOwner } from './harness-confirmation.mjs';
@@ -41,6 +43,13 @@ import { previousContractedEntry, targetEntryVersion } from '../shared/adlc/prod
 import { reviewPacket, validateSelfReviews, validateSupervisorEvidence } from './review-evidence.mjs';
 import { schedulerStatus } from './scheduler-host.mjs';
 import { schedulingRoot, withLocks } from './scheduler-store.mjs';
+import { gitFacts } from './git-facts.mjs';
+import { isGitObjectId } from '../shared/adlc-creative-team/contracts/git-object-id.mjs';
+import { verifySyncChain, scopeDigest, successorRunId } from './main-drift.mjs';
+import {
+  HostEvidenceError, collectClaims, hostObserver, isHostAttestation, mergeClaims, observableClaimKeys,
+  observationContext, observationVersion, observedRequirement, observedStartGraphs, observeStart, suppliedClaims,
+} from './host-observation.mjs';
 
 const defaultRelease = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hash = (data) => createHash('sha256').update(data).digest('hex');
@@ -84,6 +93,7 @@ function checkDomain(args) {
   return result;
 }
 function checkLocalImplementationContract(state, releaseRoot) {
+  verifyRefreshLineage(state);
   if (state.approvalMode === 'harness') verifyHarnessBaselineApproval(state, releaseRoot);
   if (state.localContractRevision) {
     const current = verifyLocalContractRevision(state.project, state.inputs);
@@ -144,6 +154,31 @@ export function readCheckpoint({ project, runId, releaseRoot } = {}) {
   )
     fail('Pinned definition is unavailable or changed');
   const graph = graphFor(definition, state.graphId, state.graphVersion);
+  if (state.syncPredecessor && state.graphId === 'verification' && state.mode === 'manual') {
+    const approval = resolveSyncGrant(state, sourceId => {
+      const source = checkpointState(state.project, sourceId);
+      if (!source.syncPredecessor) {
+        const g5 = source.decisions.findLast(d => d.nodeId === 'g5');
+        if (g5?.supportingEvidence?.sync_grant) {
+          checkRecordedDecision(source, graph.nodes.find(n => n.id === 'g5'), g5, definition);
+          const bound = decisionSubjects(source);
+          for (const name of ['modernize_report', 'verification_manifest', 'merge_context']) {
+            if (!bound[name] || !isDeepStrictEqual(g5.subjects?.[name], bound[name]))
+              fail('Original authorization no longer covers this evidence');
+          }
+        }
+      }
+      return source;
+    });
+    if (approval) {
+      // A new risk assessment may no longer fit the owner's scope. In that case
+      // route G5 back to its normal rule before assigning a reviewer.
+      if (state.active.includes('g5')) {
+        try { approval.execution(); } catch { return { state, definition, graph, releaseRoot }; }
+      }
+      delegatedSync.set(state, approval);
+    }
+  }
   return { state, definition, graph, releaseRoot };
 }
 // A checksummed local file does not make a scheduled run executable. Until an
@@ -174,7 +209,9 @@ function guard() {
 }
 function rulesFor(state, node, definition) {
   const type = node.type === 'task' ? node.review?.decisionType : node.decisionType;
-  return (definition.decisionRules ?? []).filter(rule => rule.mode === state.mode && rule.type === type);
+  const grant = delegatedSync.get(state)?.grant;
+  const mode = grant?.gates.includes(type) && !state.escalated?.[node.id] ? grant.successorMode : state.mode;
+  return (definition.decisionRules ?? []).filter(rule => rule.mode === mode && rule.type === type);
 }
 function harnessAgentRole(state, node, rules) {
   const role = node.type === 'decision' ? node.role : node.review?.supervisorRole;
@@ -200,6 +237,10 @@ function mutation(opts, action, fn, proposal) {
     const c = readCheckpoint(opts);
     requireSchedulingHost(c);
     if (c.state.handoff) fail('Run is frozen for handoff');
+    // A replaced run takes no further input, so a late reply cannot act on it.
+    if (c.state.supersededBy)
+      fail('Run was superseded by ' + c.state.supersededBy.runId + ' after the PR changed. Continue there; this run accepts no further input.');
+    c.hostFacts = opts.hostFacts;
     checkDomain({ ...c, action: 'recover', node: null, payload: {} });
     let receipt, localActor;
     const localNode = proposal && c.state.approvalMode === 'harness' &&
@@ -325,6 +366,8 @@ function advance(c) {
     state.workflowOutput = mappedOutputs(graph, state);
 }
 const prJuriesRequest = Symbol('explicit project PR review');
+// Only startRefreshSuccessor holds this key, after it re-verified the Git proof itself.
+const refreshSuccessorRequest = Symbol('verified refresh successor');
 
 export function start({
   project,
@@ -338,8 +381,10 @@ export function start({
   dispatch,
   childOf,
   [prJuriesRequest]: requestedPrReview,
+  [refreshSuccessorRequest]: refreshSuccessor,
   inheritedReview,
   attestation,
+  hostFacts,
   approvalMode = Object.hasOwn(process.env, 'POLYFORGE_AUTHORITY') ? 'signed' : 'harness',
 } = {}) {
   project = root(project);
@@ -389,6 +434,29 @@ export function start({
     const claims = harnessBaselineClaims(mode, inputs);
     if (claims) attestation = { method: 'harness', claims };
   }
+  for (const reserved of ['syncPredecessor', 'repairPredecessor', 'refreshLineage'])
+    if (Object.hasOwn(inputs, reserved)) fail(reserved + ' is created only by polyforge refresh');
+  if (Object.hasOwn(inputs, 'hostObservation') && inputs.hostObservation !== true) fail('hostObservation must be true');
+  // A refresh successor keeps the predecessor's inputs exactly, so its opt-in travels with the trusted request.
+  // New personal PR runs with no legacy attestation use live facts by default.
+  // Leave the immutable inputs intact. Existing checkpoints keep their original path.
+  const observeNewPull = harness && !attestation && definition.id === 'adlc' && graph.id === 'verification' &&
+    graph.requiredRunInputs?.includes('contract_pins') && inputs.pr_head?.repository &&
+    inputs.pr_head.pullNumber && Array.isArray(inputs.contract_pins);
+  const hostObserved = inputs.hostObservation === true || !!refreshSuccessor || Boolean(observeNewPull);
+  if (hostObserved && !harness) fail('Host observation is available only in a personal harness run');
+  // Pin-based starts need current, published contracts. The host reads them from Git.
+  // The owner is never asked to confirm a boolean the host can establish.
+  const observeStartClaims = hostObserved && definition.id === 'adlc' && observedStartGraphs.includes(graph.id) &&
+    !usesInitialBaseline && !usesLocalRevision && Array.isArray(inputs.contract_pins) &&
+    (!graph.version || graph.requiredRunInputs?.includes('contract_pins'));
+  let hostStart;
+  if (observeStartClaims) {
+    if (attestation !== undefined && (!isHostAttestation(attestation) || Object.keys(attestation).some(key => key !== 'method') ))
+      fail('A host-observed start takes no attestation claims');
+    hostStart = observeStart(observationContext({ project, hostFacts }), inputs);
+    attestation = { method: 'host-observation', claims: hostStart.claims, observations: hostStart.records };
+  } else if (isHostAttestation(attestation)) fail('No host observation is defined for this start');
   if (graph.id === 'implementation-continue' && graph.version === '0.1.0')
     fail('parent_obligation_state_and_inherited_budgets_required');
   if (inputs.delivery_scheduling && !(graph.id === 'implementation' && graph.version === '0.2.0'))
@@ -431,6 +499,7 @@ export function start({
       if (catalog) state.reviewCatalog = catalog;
     }
     if (inputs.confirmationReplay === true) state.confirmationReplay = true;
+    if (hostObserved) state.hostObservation = { version: observationVersion };
   }
   if (allowed) {
     const grant = harness ? { ...localOwner, modes: [mode] } : trust(project).starter;
@@ -459,7 +528,7 @@ export function start({
   };
   const harnessStart = isHarnessAttestation(attestation);
   if (harnessStart) checkHarnessAttestation(state, attestation);
-  const attestor = harnessStart ? harnessAttestor : verifyStartAttestation(startMessage);
+  const attestor = harnessStart ? harnessAttestor : hostStart ? hostObserver : verifyStartAttestation(startMessage);
   if (attestation && !attestor) fail('Invalid start attestation');
   if (attestor) state.startAttestation = attestation;
   if (usesInitialBaseline) {
@@ -469,6 +538,7 @@ export function start({
     if (state.initialContractBaseline.version === 2 && !harnessStart) checkPrApproval(inputs, attestation, attestor);
   }
   if (usesLocalRevision) state.localContractRevision = verifyLocalContractRevision(project, inputs);
+  if (refreshSuccessor) Object.assign(state, refreshSuccessor);
   if (graph.hostAdmission) {
     if (!attestor?.roles.includes('evidence-attestor'))
       fail('Small change requires attested checkout inspection');
@@ -547,6 +617,7 @@ function workflowStatus(opts) {
   requireSchedulingHost(c);
   return {
     ...c.state,
+    ...(delegatedSync.has(c.state) && { syncGrantId: delegatedSync.get(c.state).grant.id }),
     ...(c.state.scheduling ? { scheduler: schedulerStatus({ project: c.state.project, deliveryKey: c.state.runId }) } : {}),
     ...portableReviewSummary(c.state),
     instructions: c.state.active.map((id) => {
@@ -738,7 +809,9 @@ import { ownerLanguage, ownerHints } from './owner-language.mjs';
 export function hook(opts, { brief = false, target } = {}) {
   if (hasPaperclipAssignment()) return { action: 'host', dispatch: false };
   const s = workflowStatus(opts);
-  const action = s.handoff
+  const action = s.supersededBy
+    ? 'superseded'
+    : s.handoff
     ? 'frozen'
     : s.ends.some((e) => e.output === 'backlog_held')
       ? 'held'
@@ -767,13 +840,29 @@ export function hook(opts, { brief = false, target } = {}) {
   if (brief) return { ...discovery, ownerLanguage, ownerSubjects, runId: s.runId, graphId: s.graphId, version: s.graphVersion, revision: s.revision,
     action: baselineError ? 'wait-baseline' : action, routes: baselineError ? [] : routes, ...(baselineError && { reason: baselineError }),
     ...(target && { drift: statusDrift(s, target) }),
+    ...(s.supersededBy && { supersededBy: s.supersededBy }),
+    ...(action === 'inspect' && s.hostObservation && s.inputs?.pr_head && { refresh: localRefreshHint(s) }),
     ends: s.ends.map(e => e.output), ...(s.spikeReadiness?.outcome === 'blocked' && { blockers: s.spikeReadiness.prerequisites
       .filter(r => r.status === 'missing').map(({ capabilityId, owner, trackingRef }) => ({ capabilityId, owner, trackingRef })) }) };
   return { ...discovery, ownerLanguage, ownerSubjects, action, dispatch: false, runId: s.runId, revision: s.revision, active: s.active, ends: s.ends, routes,
+    ...(s.supersededBy && { supersededBy: s.supersededBy }),
     ...(action === 'ended' && s.spikeReadiness && { spikeReadiness: s.spikeReadiness }),
     ...(action === 'ended' && s.spikeReturn && { spikeReturn: s.spikeReturn }),
     ...(s.scheduler ? { scheduler: s.scheduler } : {}),
     ...(action === 'ended' && s.reviewHandoff && { reviewHandoff: s.reviewHandoff }) };
+}
+
+// Local Git only: the hook is passive and never reaches the network. The live check is `polyforge drift`.
+function localRefreshHint(state) {
+  const command = 'polyforge refresh --run ' + state.runId;
+  try {
+    const git = gitFacts(state.project);
+    const target = git.defaultTarget();
+    const head = state.inputs.pr_head.headSha;
+    if (!target || !git.has(head)) return { command, upToDate: null, source: 'local-git' };
+    return { command, source: 'local-git', targetRef: target.ref, target: target.sha,
+      upToDate: git.isAncestor(target.sha, head), ...(git.isAncestor(target.sha, head) ? {} : { advice: 'The target branch advanced. Run the command to synchronize and verify without asking the owner.' }) };
+  } catch { return { command, upToDate: null, source: 'local-git' }; }
 }
 
 const nextTaskAttempt = (state, nodeId) => (state.attempts[nodeId] ?? 0) + 1;
@@ -790,6 +879,14 @@ function retainLegacySubmissionAttestation(state, nodeId) {
 export function submit(opts, payload) {
   return mutation(opts, 'submit', (c) => {
     const n = current(c, payload.nodeId, 'task');
+    if (n.id === 'request-merge') {
+      const record = c.state.decisions.findLast(d => d.nodeId === 'g5');
+      if (record?.syncAuthorization || (c.state.syncPredecessor && c.state.mode === 'manual' && record?.kind === 'agent')) {
+        const live = delegatedSync.get(c.state)?.execution();
+        if (!live || !isDeepStrictEqual(live, record.syncAuthorization))
+          fail('Clean sync authorization expired, revoked or changed. Reopen the merge decision.');
+      }
+    }
     requireInputs(c.state, n);
     if (c.state.pendingReview?.[n.id]) fail('Attempt is awaiting review');
     if (
@@ -822,8 +919,11 @@ export function submit(opts, payload) {
     // When the local owner reviews this node, that review confirms the claims too.
     const ownerReview = c.state.approvalMode === 'harness' && !!n.review?.decisionType &&
       !harnessAgentRole(c.state, n, rulesFor(c.state, n, c.definition));
-    const deferClaims = ownerReview && isHarnessAttestation(payload.attestation);
-    const verified = attestationFor(c, n, payload, deferClaims);
+    c.hostFacts = opts.hostFacts;
+    const host = hostObserve(c, n, 'submit', payload);
+    const ownerClaims = host ? host.owned : isHarnessAttestation(payload.attestation) ? payload.attestation.claims : undefined;
+    const deferClaims = ownerReview && !!ownerClaims && Object.keys(ownerClaims).length > 0;
+    const verified = attestationFor(c, n, payload, deferClaims, host);
     const observer = verified?.key;
     if (c.graph.hostAdmission?.reviewedNodeId === n.id) {
       if (!observer?.roles.includes('evidence-attestor')) fail('Attested committed diff and checks required');
@@ -851,8 +951,9 @@ export function submit(opts, payload) {
       payload: {
         ...payload,
         attestationVerified: !!observer,
-        verifiedClaims: observer ? payload.attestation.claims : undefined,
+        verifiedClaims: observer ? (verified.claims ?? payload.attestation.claims) : undefined,
         attestorRoles: observer?.roles || [],
+        hostObserved: !!host,
       },
     });
     for (const k of Object.keys(payload.artifacts))
@@ -923,13 +1024,14 @@ export function submit(opts, payload) {
       nodeId: n.id, attempt, attestation: payload.attestation, signedMessage: verified.signedMessage,
       ...(verified.digest && { confirmation: verified.digest }),
       ...(deferClaims && { confirmation: 'owner-review' }),
+      ...(verified.hostObservation && { hostObservation: verified.hostObservation }),
     });
     event(c.state, 'submit', { nodeId: n.id, actor: payload.actor, session: payload.session, attempt });
     if (n.review)
       c.state.pendingReview = {
         ...(c.state.pendingReview || {}),
         [n.id]: { actor: payload.actor, session: payload.session, attempt,
-          ...(deferClaims && { harnessClaims: payload.attestation.claims }),
+          ...(deferClaims && { harnessClaims: ownerClaims }),
           ...(harnessAgentRole(c.state, n, rulesFor(c.state, n, c.definition)) && {
             harnessExecution: harnessExecution(),
           }),
@@ -1340,7 +1442,65 @@ const harnessAttestationMessage = (bytes) =>
   JSON.stringify({ purpose: 'polyforge-harness-attestation-v1', ...JSON.parse(bytes) });
 // Returns the attesting key. A harness attestation not already covered by a
 // confirmed owner proposal adds its own owner confirmation to the mutation.
-function attestationFor(c, node, payload, ownerConfirmed = false) {
+function plainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+// Claims the agent supplied beyond what the host observed. Only these can need the owner.
+function ownedClaims(supplied, observed) {
+  const owned = {};
+  for (const [key, value] of Object.entries(supplied)) {
+    if (!Object.hasOwn(observed, key)) owned[key] = value;
+    else if (plainObject(value) && plainObject(observed[key])) {
+      const rest = Object.fromEntries(Object.entries(value).filter(([inner]) => !Object.hasOwn(observed[key], inner)));
+      if (Object.keys(rest).length) owned[key] = rest;
+    }
+  }
+  return owned;
+}
+// Observe what the host can establish for this step. Returns null for any other step or run.
+function hostObserve(c, node, action, payload) {
+  // A hold or refusal needs no live fact. Only an approval leans on observed claims.
+  const approving = action !== 'decide' || ['approve', 'accept'].includes(payload.outcome);
+  const rule = approving && c.state.hostObservation && observedRequirement(c.graph, node.id, action);
+  if (!rule) {
+    if (isHostAttestation(payload.attestation)) fail('No host observation is defined for this step');
+    return null;
+  }
+  // A protected project attestor can supply independent review, execution
+  // identity and risk. Its signature covers this checkpoint and all artifacts.
+  // Git and repository facts must still be read again, even for signed input.
+  const supplemental = payload.attestation?.keyId !== undefined;
+  const signed = supplemental && verifiedAttestation(c.state, node, payload);
+  if (supplemental && !signed?.key?.roles?.includes('evidence-attestor'))
+    fail('Independent review evidence needs a current signature from a project evidence attestor');
+  const supplied = supplemental ? payload.attestation.claims : suppliedClaims(payload.attestation);
+  if (supplemental && !plainObject(supplied)) fail('Expected named supplemental evidence');
+  const observed = collectClaims(observationContext({ project: c.state.project, hostFacts: c.hostFacts }), c.state, c.graph, node.id, action);
+  for (const key of Object.keys(supplied))
+    if (observableClaimKeys.has(key) && !Object.hasOwn(observed.claims, key))
+      fail('Claim ' + key + ' is not observed at this step. Omit it.');
+  const owned = ownedClaims(supplied, observed.claims);
+  if (delegatedSync.has(c.state) && !supplemental && ['g5','acceptance-gate'].includes(node.id) &&
+      (!observed.claims.reviewIndependence || Object.keys(owned).length))
+    fail('Independent reviewer evidence is missing. Obtain a signed review for this candidate from the project evidence attestor before continuing.');
+  return { claims: mergeClaims(supplied, observed.claims), owned: supplemental ? {} : owned, records: observed.records,
+    ...(supplemental && { attestor: signed.key.id }) };
+}
+function hostAttestation(c, node, payload, ownerConfirmed, host) {
+  const signedMessage = attestationBytes(c.state, node, payload);
+  let digest;
+  // Claims no host can observe keep their owner confirmation. Observed facts never need it.
+  if (Object.keys(host.owned).length && !ownerConfirmed) {
+    const receipt = confirmation(c.state, harnessAttestationMessage(signedMessage), { replay: false });
+    c.harnessAttestation = receipt;
+    digest = receipt.digest;
+  }
+  return { key: hostObserver, signedMessage, claims: host.claims, ...(digest && { digest }),
+    hostObservation: { version: observationVersion, claims: host.claims, records: host.records,
+      ...(host.attestor && { supplementalAttestor: host.attestor }) } };
+}
+function attestationFor(c, node, payload, ownerConfirmed = false, host = null) {
+  if (host) return hostAttestation(c, node, payload, ownerConfirmed, host);
   if (!isHarnessAttestation(payload.attestation)) return verifiedAttestation(c.state, node, payload);
   checkHarnessAttestation(c.state, payload.attestation);
   const signedMessage = attestationBytes(c.state, node, payload);
@@ -1557,6 +1717,9 @@ export function decide(opts, proposal) {
     }
     const key = owner ?? authority(c.state.project, payload, c.state, n);
     if (!key) fail('A trusted decision signature is required');
+    checkGrantProposal(c.state, payload, key);
+    const delegation = n.id === 'g5' && payload.outcome === 'accept' && key.kind === 'agent'
+      ? delegatedSync.get(c.state)?.execution() : undefined;
     if (c.state.escalated?.[n.id] && key.kind !== 'human') fail('Escalated decision requires a human');
     if (
       rules.some(
@@ -1568,7 +1731,9 @@ export function decide(opts, proposal) {
     )
       fail('Signing key is not authorized by the decision rule');
     const verified = true;
-    const attested = attestationFor(c, n, payload, owner === localOwner);
+    c.hostFacts = opts.hostFacts;
+    const host = hostObserve(c, n, 'decide', payload);
+    const attested = attestationFor(c, n, payload, owner === localOwner, host);
     const attestor = attested?.key;
     if (payload.attestation && !attestor) fail('Invalid decision attestation');
     const checked = {
@@ -1578,11 +1743,15 @@ export function decide(opts, proposal) {
       roles: key.roles,
       authorityVerified: verified,
       attestationVerified: !!attestor,
-      verifiedClaims: attestor ? payload.attestation.claims : undefined,
+      verifiedClaims: attestor ? (attested.claims ?? payload.attestation.claims) : undefined,
       attestorRoles: attestor?.roles || [],
       ...(attested?.digest && { attestationConfirmation: attested.digest }),
+      ...(attested?.hostObservation && { hostObservation: attested.hostObservation }),
+      hostObserved: !!host,
     };
-    checkDomain({ ...c, node: n, action: 'decide', payload: checked });
+    checkDomain({ ...c, node: n, action: 'decide', payload: checked,
+      ...(delegation && { state: { ...c.state, mode: 'assisted' } }) });
+    if (delegation) checked.syncAuthorization = delegation;
     const subjects = decisionSubjects(c.state);
     if (payload.outcome === 'human') {
       (c.state.escalated ??= {})[n.id] = true;
@@ -1718,6 +1887,114 @@ export async function freezeForHandoff(opts, stage) {
     };
     const scheduledRun = c.state.scheduling || c.graph.id === 'implementation' && c.graph.version === '0.2.0' || c.state.inputs?.delivery_scheduling;
     return scheduledRun ? withLocks([schedulingRoot(c.state.project)], freeze) : freeze();
+  });
+}
+
+const lineageKeys = ['runId', 'baseSha', 'headSha'];
+function refreshLink(state) {
+  const sync = state.syncPredecessor, repair = state.repairPredecessor;
+  if (sync === undefined && repair === undefined) return undefined;
+  if (sync !== undefined && repair !== undefined) fail('A run cannot be both a clean synchronization and a repair');
+  const link = sync ?? repair;
+  if (!plainObject(link) || Object.keys(link).sort().join() !== [...lineageKeys].sort().join() || !isRunId(link.runId) ||
+      !isGitObjectId(link.baseSha) || !isGitObjectId(link.headSha)) fail('Invalid refresh lineage');
+  return link;
+}
+// A forged checkpoint cannot claim to be a clean sync: the Git proof is recomputed on every recovery.
+function verifyRefreshLineage(state) {
+  const link = refreshLink(state);
+  if (!link) return;
+  const lineage = state.refreshLineage;
+  const pr = state.inputs?.pr_head;
+  if (state.graphId !== 'verification' || state.approvalMode !== 'harness' || !state.hostObservation || !plainObject(lineage) ||
+      !isGitObjectId(lineage.originHeadSha) || !isGitObjectId(lineage.targetTip) || link.headSha === pr?.headSha)
+    fail('Invalid refresh lineage');
+  const parent = checkpointState(state.project, link.runId);
+  if (parent.inputs?.pr_head?.headSha !== link.headSha || parent.inputs.pr_head.repository !== pr.repository ||
+      parent.inputs.pr_head.pullNumber !== pr.pullNumber) fail('Refresh lineage does not match its predecessor');
+  if (state.syncPredecessor) {
+    const git = gitFacts(state.project);
+    const chain = verifySyncChain(git, { originHead: lineage.originHeadSha, head: pr.headSha, targetTip: lineage.targetTip });
+    if (!chain.ok || chain.hops.length < 1 || chain.hops.at(-1).previousHead !== link.headSha)
+      fail('The recorded clean synchronization no longer verifies: ' + (chain.reasons ?? ['unexpected history']).join('; '));
+  }
+}
+// The base the predecessor head was verified against.
+function recordedBase(git, state, targetTip) {
+  const head = state.inputs.pr_head.headSha;
+  if (state.syncPredecessor) return git.parents(head)[1];
+  const report = state.artifacts?.modernize_report?.value;
+  if (isGitObjectId(report?.baseSha) && report.headSha === head) return report.baseSha;
+  return git.mergeBase(head, targetTip);
+}
+/**
+ * Start the successor of a refreshed PR. The caller names the new head. This
+ * function verifies the Git proof itself and is the only code that can write
+ * syncPredecessor or repairPredecessor. The successor keeps the predecessor's
+ * inputs, takes no decision, review or QA result from it and starts all checks again.
+ */
+export function startRefreshSuccessor(opts, spec) {
+  guard();
+  const project = root(opts.project);
+  const predecessor = readCheckpoint({ ...opts, project, runId: spec.predecessorRunId });
+  const p = predecessor.state;
+  const pr = p.inputs?.pr_head;
+  if (p.packId !== 'adlc' || p.graphId !== 'verification' || p.approvalMode !== 'harness' || p.childOf || p.handoff ||
+      !pr?.repository || !pr.pullNumber || !isGitObjectId(pr.headSha))
+    fail('Only a personal verification run bound to a PR head can be refreshed');
+  if (!['sync', 'repair'].includes(spec.kind) || !isGitObjectId(spec.headSha) || !isGitObjectId(spec.targetTip) || spec.headSha === pr.headSha)
+    fail('A refresh successor needs a new head and the target tip it was checked against');
+  const git = gitFacts(project);
+  if (git.ensure([pr.headSha, spec.headSha, spec.targetTip], { fetch: opts.hostFacts?.fetch !== false }).length)
+    fail('The commits needed to verify the refresh are not available locally');
+  const originHeadSha = p.refreshLineage?.originHeadSha ?? pr.headSha;
+  const previousBase = recordedBase(git, p, spec.targetTip);
+  if (!isGitObjectId(previousBase)) fail('The base of the predecessor candidate cannot be established');
+  let kind = spec.kind, baseSha, tree;
+  if (kind === 'sync') {
+    const chain = verifySyncChain(git, { originHead: originHeadSha, head: spec.headSha, targetTip: spec.targetTip });
+    if (!chain.ok) fail('The new head is not a clean synchronization: ' + chain.reasons.join('; '));
+    if (!chain.hops.some(hop => hop.previousHead === pr.headSha)) fail('The synchronization does not continue from the predecessor head');
+    baseSha = chain.baseSha;
+    tree = chain.tree;
+    // Only one merge directly on the predecessor head can be proven hop by hop. A longer chain is a plain successor.
+    if (chain.hops.at(-1).previousHead !== pr.headSha) kind = 'resync';
+  } else {
+    if (!git.isAncestor(pr.headSha, spec.headSha) || !git.isAncestor(spec.targetTip, spec.headSha))
+      fail('A repair must extend the predecessor head and include the target tip');
+    if (typeof spec.repair?.summary !== 'string' || !spec.repair.summary.trim() || !Array.isArray(spec.repair.tests) || !spec.repair.tests.length)
+      fail('A repair needs its own change record and tests');
+    baseSha = spec.targetTip;
+  }
+  const scope = scopeDigest(p);
+  const runId = successorRunId({ predecessorRunId: p.runId, headSha: spec.headSha, baseSha, scope, kind });
+  if (p.supersededBy && p.supersededBy.runId !== runId) fail('Run was already superseded by ' + p.supersededBy.runId);
+  const link = { runId: p.runId, baseSha: previousBase, headSha: pr.headSha };
+  const lineage = { kind, generation: spec.generation ?? null, originHeadSha, originRunId: p.refreshLineage?.originRunId ?? p.runId,
+    newBaseSha: baseSha, targetTip: spec.targetTip, ...(tree && { tree }), scope,
+    ...(spec.impact && { impact: spec.impact }), ...(kind === 'repair' && { repair: spec.repair }) };
+  const request = { ...(kind === 'sync' && { syncPredecessor: link }), ...(kind === 'repair' && { repairPredecessor: link }),
+    refreshLineage: lineage };
+  let successor;
+  if (existsSync(location(project, runId))) {
+    successor = checkpointState(project, runId);
+    if (successor.refreshLineage?.scope !== scope || successor.inputs?.pr_head?.headSha !== spec.headSha) fail('Existing successor does not match this refresh');
+  } else {
+    const inputs = structuredClone(p.inputs);
+    inputs.pr_head = { ...inputs.pr_head, headSha: spec.headSha };
+    successor = start({ project, releaseRoot: opts.releaseRoot, stack: p.stack, graphId: p.graphId, graphVersion: p.graphVersion,
+      mode: p.mode, runId, inputs, approvalMode: 'harness', hostFacts: opts.hostFacts, [refreshSuccessorRequest]: request });
+    if (successor?.status === 'awaiting-confirmation') fail('A refresh successor must start without owner confirmation');
+  }
+  return lock(project, p.runId, () => {
+    const current = readCheckpoint({ ...opts, project, runId: p.runId });
+    if (!current.state.supersededBy) {
+      current.state.supersededBy = { runId, kind, headSha: spec.headSha, baseSha, at: new Date().toISOString() };
+      event(current.state, 'superseded', { runId, kind });
+      save(project, current.state);
+    }
+    return { runId, predecessorRunId: p.runId, kind, headSha: spec.headSha, baseSha, previousBaseSha: previousBase, tree,
+      definitionChanged: successor.definitionDigest !== p.definitionDigest };
   });
 }
 
