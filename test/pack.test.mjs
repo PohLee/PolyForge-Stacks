@@ -729,3 +729,27 @@ test('manual CTO prioritization accepts only an independent owner with Principal
   await engine.reviewWork({...submission,actor:{...owner,roles:['human-owner','principal-engineer']}});
   assert.equal((await engine.getRun(run.id)).nodeStates['prioritize-tech-debt'].status,'completed');
 });
+
+test('implementation rework after skip reassesses and can skip again before rebuilding', async () => {
+  const store = new MemoryStore();
+  const engine = new GraphEngine({ store });
+  const projectId = 'project';
+  const pin = { contractId: 'C1', section: 'technical', commit: 'a'.repeat(40) };
+  await store.write({ revision: 1, packs: {}, audit: [], idempotency: {}, decisions: [], runs: {
+    publication: { id: 'publication', status: 'completed', input: { projectId } }
+  } }, 0);
+  await engine.registerPack(pack);
+  await engine.recordContractMerge('publication', { repository: 'org/repo', section: pin.section,
+    contractId: pin.contractId, pullNumber: 1, mergeCommitSha: pin.commit, supersedes: null });
+  const run = await playGraph('implementation', {
+    'spike-readiness-route': ['skip', 'skip'], 'ticket-route': ['integrate', 'integrate'],
+    'implementation-gate': ['rework', 'accept']
+  }, 'completed', { engine, graphVersion: '0.1.15', input: {
+    projectId, contract_pins: [pin],
+    contract_merge_receipt: { id: 'receipt', version: '1' }
+  } });
+  for (const id of ['assess-spike-readiness', 'spike-readiness-route', 'plan-tickets', 'build-tickets', 'implementation-gate'])
+    assert.equal(run.nodeStates[id].attempts.length, 2, id);
+  for (const id of ['inspect-spike', 'run-spike'])
+    assert.ok(run.nodeStates[id].attempts.every(a => a.status === 'abandoned_before_submission'), id);
+});

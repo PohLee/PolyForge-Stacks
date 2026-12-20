@@ -620,11 +620,11 @@ These checks verify structure and matching IDs. Reviewers must still verify sour
 
 ## Rework and feasibility experiments
 
-New contracted runs default to implementation@0.1.15. A rejected implementation returns to assess-spike-readiness. Reuse the review findings and check the current base. Skip straight to ticket planning when ordinary tests cover the defect and the contract permits it. Record missing prerequisites as blocked. Existing pinned graphs retain their original routes.
+New contracted runs default to implementation@0.1.15. A rejected implementation returns to assess-spike-readiness. Reuse the review findings and check the current base. Skip straight to ticket planning when ordinary tests cover the defect and the contract permits it. Record missing prerequisites as blocked. Existing pinned graphs retain their original routes. If 0.1.14 is stranded at inspect-spike after skip, preserve its evidence and start an authorized successor on 0.1.15 with the current reviewed contract pins.
 
 For ready, submit one hypothesis and threshold with the assessed baseCommit. Explain why ordinary tests cannot decide it in testGap, what would change in decisionImpact and when to stop in stopWhen. List one to three distinct checks as strings in probes. Start with budgetMinutes of 30 and narrow the experiment if it would exceed 60. Reviewers should return plans containing repeated suites or acceptance matrices for revision.
 
-Stop at the first decisive observation or the time limit. Report elapsedMinutes, probesRun and observation with the outcome. Return pe for inconclusive or over-budget work. The runtime validates submitted observations. The executing harness owns the timer and cancellation.
+Stop at the first decisive observation or the time limit. Report elapsedMinutes, probesRun and observation with the outcome. Return pe for inconclusive or over-budget work. The runtime validates submitted observations. The executing harness owns the timer and cancellation. Reserve time for the developer to stop probes, report a timeout, close the child issue and exit successfully before the hard limit. A cancelled heartbeat cannot certify a conclusion.
 
 ## Independent Epics
 

@@ -321,6 +321,8 @@ export function checkPreparedSpike(plan, report, version) {
 }
 
 export function checkSpikeExecution(result, plan) {
+  assert(plan?.required === true && Array.isArray(plan.probes) && plan.probes.length > 0,
+    'Spike execution requires a completed plan with approved probes');
   technicalValidators.spike_conclusion(result);
   assert(Number.isFinite(result.elapsedMinutes) && result.elapsedMinutes >= 0 && nonempty(result.observation),
     'Record elapsedMinutes and the observed evidence in observation');

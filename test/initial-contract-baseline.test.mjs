@@ -341,6 +341,11 @@ test('imports every reviewed product contract from the exact committed baseline'
       ['inspect-spike', 'spike_plan', { required: true, hypothesis: 'Can read the base', threshold: 'Read succeeds', budgetMinutes: 15, baseCommit: current, testGap: 'Needs isolated checkout', decisionImpact: 'Choose fallback', stopWhen: 'First read', probes: ['Read base'] }, 'spike-route', 'required'],
       ['run-spike', 'spike_conclusion', { outcome, elapsedMinutes: 3, probesRun: 1, observation: 'Read failed' }, 'spike-result', outcome],
     ]) {
+      if (task === 'run-spike') {
+        const { purpose } = JSON.parse(invoke('next', '--run', runId).stdout).instructions[0];
+        assert.match(purpose, /isolated worktree.*execution reference.*elapsedMinutes.*probesRun/);
+        assert.doesNotMatch(purpose, /child issue|heartbeat/);
+      }
       const artifacts = { [kind]: { version: '1', value } };
       step('submit', { nodeId: task, actor: 'author', session: 'author', artifacts, selfReviews: selfReviewRounds(source, task, artifacts) });
       step('review', { nodeId: task, session: 'supervisor', isolationEvidence: 'Independent assessment',

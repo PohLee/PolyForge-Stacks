@@ -305,6 +305,8 @@ test('an invalid receipt on the active run reports recovery guidance and preserv
   assert.equal(hook.status, 0, hook.stderr);
   const context = JSON.parse(hook.stdout).hookSpecificOutput.additionalContext;
   assert.ok(context.includes(diagnostic));
+  const [waiting] = JSON.parse(context.split('\n').at(-1)).routes;
+  assert.deepEqual(waiting.waitScope, { runId: 'personal', nodeId: waiting.nodeId });
   assert.doesNotMatch(context, /damaged receipt bytes/);
   assert.notEqual(invoke(damaged.terminal.confirm.slice(1)).status, 0);
   assert.equal(fs.readFileSync(receipt, 'utf8'), 'damaged receipt bytes');

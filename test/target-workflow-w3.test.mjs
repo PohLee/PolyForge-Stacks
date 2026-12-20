@@ -334,6 +334,8 @@ test('bounded spikes reject the E11 matrix, allow early decisions and route time
   for (const field of ['testGap', 'stopWhen', 'decisionImpact']) assert.throws(() => validate({ [field]: ' ' }), /testGap/);
   const result = { outcome: 'pass', elapsedMinutes: 4, probesRun: 1, observation: 'Read succeeded' };
   checkSpikeExecution(result, plan);
+  for (const missing of [null, {}, { required: true, probes: [] }])
+    assert.throws(() => checkSpikeExecution(result, missing), /completed plan/);
   for (const change of [{ elapsedMinutes: 31 }, { probesRun: 0 }, { probesRun: 40 }, { observation: '' }])
     assert.throws(() => checkSpikeExecution({ ...result, ...change }, plan));
   checkSpikeExecution({ ...result, outcome: 'pe', elapsedMinutes: 31 }, plan);
