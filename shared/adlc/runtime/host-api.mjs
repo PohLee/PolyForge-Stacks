@@ -25,7 +25,7 @@ import { productCouncilRoles } from '../target-workflow-graphs.mjs';
 import {
   assertCurrentPull, assessImplementationRisk, reviewPasses, samePins,
   technicalValidators, technicalVersions, validateTechnicalInputs, validateStandaloneVerificationInputs, checkModernizeBasis, checkCompatibilityProof,
-  checkDesignBasis, checkDesignReadback, checkLeadHandoff, checkSpikeRoute, checkSpikeReadinessRoute, checkPreparedSpike, checkSpikeReturn
+  checkDesignBasis, checkDesignReadback, checkLeadHandoff, checkSpikeRoute, checkSpikeReadinessRoute, checkPreparedSpike, checkSpikeExecution, checkSpikeReturn
 } from './technical-workflow.mjs';
 import { checkQaApprovalSubjects, checkQaRoute, checkReviewAuthors, checkVerificationEvidence, compatibilityReview, independentReview } from './verification-evidence.mjs';
 
@@ -176,7 +176,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
   }
   const automatedMerge = run => independentReview(run) || (run.graph.id === 'verification' && run.graph.version === automatedVerificationVersion);
   const architectureDesign = run => run.graph.id === 'technical-design' && architectureDesignVersions.includes(run.graph.version);
-  const leadImplementation = run => run.graph.id === 'implementation' && ['0.1.9', '0.1.10', '0.1.11', '0.1.12', '0.1.13', '0.1.14'].includes(run.graph.version);
+  const leadImplementation = run => run.graph.id === 'implementation' && ['0.1.9', '0.1.10', '0.1.11', '0.1.12', '0.1.13', '0.1.14', '0.1.15'].includes(run.graph.version);
   function checkReceivedSpike(run, nodeId, receipt, actorId) {
     const gate = run.nodeStates['spike-result'];
     if (gate?.status !== 'completed') throw new Error('Spike return requires a completed spike-result decision');
@@ -391,12 +391,13 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       }
       if (Object.hasOwn(readinessArtifacts, nodeId))
         checkAcceptanceSubmission(run, nodeId, readinessArtifacts[nodeId], payloads[readinessArtifacts[nodeId]]);
-      if (['0.1.13', '0.1.14'].includes(run.graph.version) && nodeId === 'inspect-spike')
-        checkPreparedSpike(payloads.spike_plan, read('assess-spike-readiness', 'spike_readiness'));
+      if (['0.1.13', '0.1.14', '0.1.15'].includes(run.graph.version) && nodeId === 'inspect-spike')
+        checkPreparedSpike(payloads.spike_plan, read('assess-spike-readiness', 'spike_readiness'), run.graph.version);
       if (payloads.spike_return_receipt) checkReceivedSpike(run, nodeId, payloads.spike_return_receipt, actor.id);
-      if (['0.1.11', '0.1.12', '0.1.13', '0.1.14'].includes(run.graph.version) && payloads.implementation_pr) checkLeadHandoff(payloads.implementation_pr, actor.id);
+      if (['0.1.11', '0.1.12', '0.1.13', '0.1.14', '0.1.15'].includes(run.graph.version) && payloads.implementation_pr) checkLeadHandoff(payloads.implementation_pr, actor.id);
       if (payloads.spike_conclusion) {
         const spike = read('inspect-spike', 'spike_plan'), result = payloads.spike_conclusion;
+        if (run.graph.version === '0.1.15') checkSpikeExecution(result, spike);
         if (!spike?.required || !result.executionId || !result.assignee) throw new Error('Spike requires an independent execution against the PE plan');
         await services.confirmDeveloperExecutions({ nodeId, actor, assignments: [
           { id: spike.id, executionId: result.executionId, assignee: result.assignee }
@@ -691,14 +692,16 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
           if (implementationCouncil(run.graph) && node.id === publisher) await verifyPublished(run, payload, false);
           checkAcceptanceSubmission(run, node.id, kind, payload);
           if (kind === 'review_handoff_receipt') checkReviewHandoff(run, node.id, payload, attempt.actor.id);
-          if (run.graph.id === 'implementation' && ['0.1.13', '0.1.14'].includes(run.graph.version) && kind === 'spike_plan')
-            checkPreparedSpike(payload, latestPayload(run, 'assess-spike-readiness', 'spike_readiness'));
+          if (run.graph.id === 'implementation' && ['0.1.13', '0.1.14', '0.1.15'].includes(run.graph.version) && kind === 'spike_plan')
+            checkPreparedSpike(payload, latestPayload(run, 'assess-spike-readiness', 'spike_readiness'), run.graph.version);
+          if (run.graph.id === 'implementation' && run.graph.version === '0.1.15' && kind === 'spike_conclusion')
+            checkSpikeExecution(payload, latestPayload(run, 'inspect-spike', 'spike_plan'));
           if (kind === 'spike_return_receipt') checkReceivedSpike(run, node.id, payload, attempt.actor.id);
           if (designHandoff(run) && kind === 'technical_specs') checkDesignBasis(payload.specs);
           if (designHandoff(run) && kind === 'implementation_egm') {
             checkDesignReadback(payload, latestPayload(run, 'draft-technical-design', 'technical_specs').specs);
           }
-          if (leadImplementation(run) && ['0.1.11', '0.1.12', '0.1.13', '0.1.14'].includes(run.graph.version) && kind === 'implementation_pr') checkLeadHandoff(payload, attempt.actor.id);
+          if (leadImplementation(run) && ['0.1.11', '0.1.12', '0.1.13', '0.1.14', '0.1.15'].includes(run.graph.version) && kind === 'implementation_pr') checkLeadHandoff(payload, attempt.actor.id);
           if (run.graph.id === 'verification' && pinnedTechnicalRun(run)) checkVerificationEvidence(run, kind, payload, latestPayload);
           if (kind === 'retro_report' && retrospective(run)) checkRetroPrinciples(run, payload);
           validatedSubjectRefs.push({id:payload.id ?? payload.artifactId,version:payload.version,kind});

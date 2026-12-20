@@ -30,7 +30,7 @@ test('Jury and Juries recognize explicit English and Chinese review requests', a
 });
 
 const pr = { repository: 'project/sample', pullNumber: 11, headSha: 'a'.repeat(40) };
-const graph = pack.graphs.find(g => g.id === 'implementation' && g.version === '0.1.14');
+const graph = pack.graphs.find(g => g.id === 'implementation' && g.version === '0.1.15');
 const actor = name => ({ kind: 'agent', id: name, executionId: 'session-' + name,
   roles: [graph.nodes.find(n => n.id === name)?.role ?? 'lead-engineer'] });
 const opinion = seat => ({ id: seat, version: '1', ...pr, seat, summary: 'Reviewed the complete diff',

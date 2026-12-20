@@ -199,7 +199,7 @@ test('imports every reviewed product contract from the exact committed baseline'
   const admitted = start(inputs, 'implementation');
   assert.equal(admitted.status, 0, admitted.stderr);
   const checkpoint = JSON.parse(admitted.stdout);
-  assert.equal(checkpoint.graphVersion, '0.1.14');
+  assert.equal(checkpoint.graphVersion, '0.1.15');
   assert.deepEqual(checkpoint.active, ['assess-spike-readiness']);
   assert.equal(checkpoint.initialContractBaseline.digest, initial_contract_baseline.digest);
 
@@ -338,8 +338,8 @@ test('imports every reviewed product contract from the exact committed baseline'
     assert.deepEqual(ready.active, ['inspect-spike']);
     let routed;
     for (const [task, kind, value, gate, route] of [
-      ['inspect-spike', 'spike_plan', { required: true, hypothesis: 'Can read the base', threshold: 'Read succeeds', budgetMinutes: 15, baseCommit: current }, 'spike-route', 'required'],
-      ['run-spike', 'spike_conclusion', { outcome }, 'spike-result', outcome],
+      ['inspect-spike', 'spike_plan', { required: true, hypothesis: 'Can read the base', threshold: 'Read succeeds', budgetMinutes: 15, baseCommit: current, testGap: 'Needs isolated checkout', decisionImpact: 'Choose fallback', stopWhen: 'First read', probes: ['Read base'] }, 'spike-route', 'required'],
+      ['run-spike', 'spike_conclusion', { outcome, elapsedMinutes: 3, probesRun: 1, observation: 'Read failed' }, 'spike-result', outcome],
     ]) {
       const artifacts = { [kind]: { version: '1', value } };
       step('submit', { nodeId: task, actor: 'author', session: 'author', artifacts, selfReviews: selfReviewRounds(source, task, artifacts) });

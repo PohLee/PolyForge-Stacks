@@ -6,8 +6,8 @@
    {
     "id": "adlc",
     "version": "1.1.0",
-    "releaseDigest": "sha256:4005c033682f39fecc624cb44d7106879eeff0e353462e65b2d73e3642a2b5d5",
-    "graphVersions": 55
+    "releaseDigest": "sha256:3066b9a39a5b74e838cb448ac43ac3c0c8bd49d6e98fcf08880a3dd34f9f2235",
+    "graphVersions": 56
    },
    {
     "id": "creative-team",
@@ -18,11 +18,11 @@
   ]
  },
  "summary": {
-  "total": 5244,
+  "total": 5436,
   "counts": {
-   "equivalent": 3972,
-   "expected-removal": 1140,
-   "expected-tightening": 132,
+   "equivalent": 4132,
+   "expected-removal": 1170,
+   "expected-tightening": 134,
    "defect": 0,
    "unknown": 0
   },
@@ -543,7 +543,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 36,
+   "count": 38,
    "decisionTypes": [
     "code-delivery-disposition",
     "implementation-acceptance",
@@ -567,7 +567,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 42,
+   "count": 44,
    "decisionTypes": [
     "code-delivery-disposition",
     "implementation-acceptance",
@@ -611,7 +611,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 46,
+   "count": 48,
    "decisionTypes": [
     "code-delivery-disposition",
     "implementation-acceptance",
@@ -636,7 +636,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 46,
+   "count": 48,
    "decisionTypes": [
     "code-delivery-disposition",
     "implementation-acceptance",
@@ -787,7 +787,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 690,
+   "count": 720,
    "decisionTypes": [
     "backlog-routing",
     "brand-evidence-disposition",
@@ -843,7 +843,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 690,
+   "count": 720,
    "decisionTypes": [
     "backlog-routing",
     "brand-evidence-disposition",
@@ -899,7 +899,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 690,
+   "count": 720,
    "decisionTypes": [
     "backlog-routing",
     "brand-evidence-disposition",
@@ -955,7 +955,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 690,
+   "count": 720,
    "decisionTypes": [
     "backlog-routing",
     "brand-evidence-disposition",
@@ -1011,7 +1011,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 192,
+   "count": 208,
    "decisionTypes": [
     "escalation-receipt-review",
     "grooming-host-route",
@@ -1039,7 +1039,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 192,
+   "count": 208,
    "decisionTypes": [
     "escalation-receipt-review",
     "grooming-host-route",
@@ -1398,7 +1398,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 36,
+   "count": 38,
    "decisionTypes": [
     "code-delivery-disposition",
     "implementation-acceptance",
@@ -1443,7 +1443,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 500,
+   "count": 514,
    "decisionTypes": [
     "backlog-routing",
     "brand-evidence-disposition",
@@ -1471,7 +1471,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 500,
+   "count": 514,
    "decisionTypes": [
     "backlog-routing",
     "brand-evidence-disposition",
@@ -1676,7 +1676,7 @@
    "ruleBasis": "Plan 2.1: commitments need an explicit delegation. Without one the decision goes to the authority holder.",
    "affectedUsers": "Assisted and Autonomous projects whose current rules let an agent role settle this decision type.",
    "migration": "Issue a task or project delegation (P1-1) before the new path is enabled. The legacy path keeps running until then.",
-   "count": 42,
+   "count": 44,
    "decisionTypes": [
     "code-delivery-disposition",
     "implementation-acceptance",

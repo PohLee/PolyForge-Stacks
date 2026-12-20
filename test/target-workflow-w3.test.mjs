@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { pack } from '../shared/adlc/index.mjs';
+import { cloudflareAuditRevision } from '../shared/adlc/runtime/engineering-principles.mjs';
 import { createAdlcHostApi } from '../shared/adlc/runtime/host-api.mjs';
 import {
   assessImplementationRisk, assertCurrentPull, assertVerificationRoute,
-  checkPreparedSpike, checkSpikeReadinessRoute, reviewPasses, technicalValidators, technicalVersions, validateTechnicalInputs
+  checkPreparedSpike, checkSpikeExecution, checkSpikeReadinessRoute, reviewPasses, technicalValidators, technicalVersions, validateTechnicalInputs
 } from '../shared/adlc/runtime/technical-workflow.mjs';
 
 const headSha = 'a'.repeat(40);
@@ -89,7 +90,7 @@ test('W3 versions declare contract pins and preserve legacy pins', () => {
     assert.ok(graph(id).requiredRunInputs.includes('contract_pins'));
     assert.ok(graph(id).nodes.filter(n => n.type === 'task').every(n => n.requiredInputs.includes('contract_pins')));
     if (id !== 'bug-fast-lane') assert.equal(pack.graphs.filter(g => g.id === id).length,
-      ({ 'technical-design': 11, verification: 6, implementation: 9 })[id] ?? 2);
+      ({ 'technical-design': 11, verification: 6, implementation: 10 })[id] ?? 2);
   }
 });
 
@@ -307,4 +308,59 @@ test('current graph versions assign ticket orchestration and head-specific revie
   assert.equal(verify('review-route').reworkTarget, 'security-review');
   assert.equal(verify('verify-head').shadow.required, true);
   assert.equal(verify('verification-exception').reworkTarget, 'verify-head');
+});
+
+test('rework after skip can skip again, assess a new risk or report a missing prerequisite', () => {
+  const build = version => pack.graphs.find(g => g.id === 'implementation' && g.version === version);
+  const target = g => g.nodes.find(n => n.id === 'implementation-gate').reworkTarget;
+  assert.equal(target(build('0.1.14')), 'inspect-spike');
+  const current = build('0.1.15');
+  assert.equal(target(current), 'assess-spike-readiness');
+  const route = current.edges.find(e => e.from === target(current)).to;
+  assert.deepEqual(Object.fromEntries(current.edges.filter(e => e.from === route).map(e => [e.when, e.to])),
+    { skip: 'plan-tickets', ready: 'inspect-spike', blocked: 'spike-prerequisites-blocked' });
+});
+
+test('bounded spikes reject the E11 matrix, allow early decisions and route timeouts to PE', () => {
+  const ready = { outcome: 'ready', baseCommit: commit };
+  const plan = { required: true, hypothesis: 'Works without history', threshold: 'Read succeeds', baseCommit: commit,
+    testGap: 'Requires shallow Git checkout', decisionImpact: 'Select lock format', stopWhen: 'Read fails',
+    probes: ['Read valid lock', 'Read stale lock'], budgetMinutes: 30 };
+  const validate = change => checkPreparedSpike({ ...plan, ...change }, ready, '0.1.15');
+  validate({ budgetMinutes: 60 });
+  assert.throws(() => validate({ budgetMinutes: 210 }), /60 minutes/);
+  assert.throws(() => validate({ probes: Array.from({ length: 40 }, (_, i) => String(i)) }), /minimal probes/);
+  assert.throws(() => validate({ probes: ['read', ' read'] }), /minimal probes/);
+  for (const field of ['testGap', 'stopWhen', 'decisionImpact']) assert.throws(() => validate({ [field]: ' ' }), /testGap/);
+  const result = { outcome: 'pass', elapsedMinutes: 4, probesRun: 1, observation: 'Read succeeded' };
+  checkSpikeExecution(result, plan);
+  for (const change of [{ elapsedMinutes: 31 }, { probesRun: 0 }, { probesRun: 40 }, { observation: '' }])
+    assert.throws(() => checkSpikeExecution({ ...result, ...change }, plan));
+  checkSpikeExecution({ ...result, outcome: 'pe', elapsedMinutes: 31 }, plan);
+});
+
+test('host checks spike bounds against the latest completed assessment before accepting a plan', async () => {
+  const graph = pack.graphs.find(g => g.id === 'implementation' && g.version === '0.1.15');
+  const actor = { id: 'pe', kind: 'agent', roles: ['principal-engineer'], executionId: 'plan-session' };
+  const readiness = { id: 'assessment', version: '1', outcome: 'ready', baseCommit: commit };
+  const artifacts = [{ kind: 'spike_readiness', id: readiness.id, version: readiness.version }];
+  const output = { adlcProductMethods: { spike_readiness: readiness } };
+  const run = { id: 'spike', packId: 'adlc', graph, input: { contract_pins: pins }, nodeStates: {
+    'assess-spike-readiness': { status: 'completed', artifacts, output, attempts: [{ actor, artifacts, output }] }
+  } };
+  const api = createAdlcHostApi({ engine: { getRun: async () => run, submitNode: async args => args },
+    resolveActor: () => actor, runValidationDigest: () => 'fixture' });
+  const check = { status: 'unaffected', finding: 'Plan only', evidenceRef: 'plan' };
+  const evidence = [{ kind: 'engineering-guardrails', subjectRefs: [{ artifactId: 'plan', version: '1' }],
+    principles: [], noneReason: 'Plan only', cleanArchitecture: check, ddd: check,
+    securityAudit: { mode: 'reference', referenceRevision: cloudflareAuditRevision, evidenceRef: 'plan' } }];
+  const submit = budgetMinutes => api.submitNode({ runId: run.id, nodeId: 'inspect-spike', actor, evidence,
+    artifacts: [{ kind: 'spike_plan', id: 'plan', version: '1' }],
+    payloads: { spike_plan: { id: 'plan', version: '1', required: true, baseCommit: commit, budgetMinutes,
+      hypothesis: 'Reads without history', threshold: 'Read succeeds', testGap: 'Requires shallow clone',
+      decisionImpact: 'Select lock format', stopWhen: 'First result', probes: ['Read lock'] } } });
+  await assert.rejects(submit(210), /60 minutes/);
+  await submit(30);
+  run.nodeStates['assess-spike-readiness'].status = 'pending';
+  await assert.rejects(submit(30), /ready assessment/);
 });
