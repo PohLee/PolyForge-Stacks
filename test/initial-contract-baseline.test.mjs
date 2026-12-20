@@ -395,11 +395,13 @@ test('imports every reviewed product contract from the exact committed baseline'
   });
   env.POLYFORGE_AUTHORITY = join(operator, 'authority.json');
   writeFileSync(env.POLYFORGE_AUTHORITY, json({ project, starter: { id: 'operator', roles: ['human-owner'], modes: ['assisted'] }, keys }));
-  for (const version of ['0.1.11', '0.1.12']) {
+  for (const version of ['0.1.11', '0.1.12', '0.1.15']) {
+    const published = version === '0.1.15';
+    if (published) writeFileSync(join(project, '.git', 'published.json'), json({ ...publicationInputs, contract_merge_receipt: formalReceipt }));
     const signedRun = { project, runId: 'assisted-' + version };
     const common = ['--run', signedRun.runId];
     const args = ['--stack', 'adlc', '--graph', 'implementation', '--version', version, '--mode', 'assisted',
-      '--inputs', join(project, '.git', 'assisted.json'), ...common];
+      '--inputs', join(project, '.git', published ? 'published.json' : 'assisted.json'), ...common];
     const data = join(operator, 'proposal.json');
     const success = (...command) => {
       const result = invoke(...command);
@@ -411,10 +413,14 @@ test('imports every reviewed product contract from the exact committed baseline'
       const proof = success('sign-start', ...args, '--data', data, '--key', join(operator, 'observer'), '--key-id', 'observer');
       writeFileSync(data, json(proof));
     };
-    assert.match(invoke('start', ...args).stderr, /attested current contracts and a reviewed initial baseline/);
-    attest({ currentContracts: true, publicationVerified: true });
-    assert.match(invoke('start', ...args, '--attestation', data).stderr, /reviewed initial baseline/);
-    attest({ currentContracts: true, initialBaselineReviewed: true });
+    if (published) {
+      attest({ currentContracts: true, publicationVerified: true });
+    } else {
+      assert.match(invoke('start', ...args).stderr, /attested current contracts and a reviewed initial baseline/);
+      attest({ currentContracts: true, publicationVerified: true });
+      assert.match(invoke('start', ...args, '--attestation', data).stderr, /reviewed initial baseline/);
+      attest({ currentContracts: true, initialBaselineReviewed: true });
+    }
     assert.equal(success('start', ...args, '--attestation', data).mode, 'assisted');
     const signed = (command, payload) => {
       writeFileSync(data, json(payload));
@@ -426,11 +432,19 @@ test('imports every reviewed product contract from the exact committed baseline'
       writeFileSync(data, json({ ...payload, authority }));
       return success(command, ...common, '--data', data);
     };
-    for (const [task, kind, value, author, reviewer, gate, outcome] of [
+    const steps = published ? [
+      ['assess-spike-readiness', 'spike_readiness', { id: 'assessment', version: '1', outcome: 'ready', baseCommit: current,
+        reason: 'Verify isolated checkout', evidenceRefs: ['service-inventory'], prerequisites: [] },
+        'pe', 'cto', 'spike-readiness-route', 'ready'],
+      ['inspect-spike', 'spike_plan', { required: true, hypothesis: 'Can read base', threshold: 'Read succeeds',
+        budgetMinutes: 15, baseCommit: current, testGap: 'Needs isolated checkout', decisionImpact: 'Choose fallback',
+        stopWhen: 'First read', probes: ['Read base'] }, 'pe', 'cto', 'spike-route', 'required']
+    ] : [
       ['inspect-spike', 'spike_plan', { required: true, hypothesis: 'Stable ordering', threshold: 'All fixtures agree', budgetMinutes: 15 },
         'pe', 'cto', 'spike-route', 'required'],
       ['run-spike', 'spike_conclusion', { outcome: 'pass', evidence: ['fixture comparison'] }, 'developer', 'pe', 'spike-result', 'pass'],
-    ]) {
+    ];
+    for (const [task, kind, value, author, reviewer, gate, outcome] of steps) {
       const artifacts = { [kind]: { version: '1', value } };
       writeFileSync(data, json({ nodeId: task, actor: author, session: task, artifacts,
         selfReviews: selfReviewRounds(signedRun, task, artifacts) }));
@@ -443,7 +457,12 @@ test('imports every reviewed product contract from the exact committed baseline'
       const routed = signed('decide', { nodeId: gate, actor: 'pe', session: 'route-' + task, outcome,
         rationale: 'Matches the reviewed artifact.', evidence: ['routing_evidence'],
         supportingEvidence: { routing_evidence: { ref: task + '/' + kind } } });
-      assert.deepEqual(routed.active, [gate === 'spike-route' ? 'run-spike' : 'plan-tickets']);
+      assert.deepEqual(routed.active, [{ 'spike-readiness-route': 'inspect-spike', 'spike-route': 'run-spike', 'spike-result': 'plan-tickets' }[gate]]);
+    }
+    if (published) {
+      const { purpose } = success('next', ...common).instructions[0];
+      assert.match(purpose, /isolated worktree.*execution reference.*elapsedMinutes.*probesRun/);
+      assert.doesNotMatch(purpose, /child issue|heartbeat/);
     }
     assert.equal(success('recover', ...common).reviews.length, 2);
   }

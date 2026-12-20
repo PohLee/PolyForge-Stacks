@@ -680,8 +680,9 @@ function workflowStatus(opts) {
       const packet = pending && n.review?.decisionType ? reviewPacket(c.state, id, pending.attempt) : undefined;
       const local = c.state.initialContractBaseline || c.state.localContractRevision;
       const reviewedPlan = ['0.1.13', '0.1.14', '0.1.15'].includes(c.graph.version) && n.id === 'inspect-spike';
-      const localPurpose = local && !reviewedPlan && localImplementationPurpose[n.id];
-      const localSpike = localPurpose && c.graph.version === '0.1.15' && n.id === 'run-spike' && spikeExecutionGuidance;
+      // Portable spike execution is local even when its contract came from a verified publication.
+      const localSpike = c.graph.id === 'implementation' && c.graph.version === '0.1.15' && n.id === 'run-spike';
+      const localPurpose = (localSpike || local) && !reviewedPlan && localImplementationPurpose[n.id];
       const acceptanceGuidance = c.state.inputs?.ticketAcceptance && {
         'plan-tickets': 'Assign the preregistered capacityCriteria IDs and review functional and capacity checks separately.',
         'build-tickets': 'Bind ticketPlan and record functional evidence for each ledger entry. Capacity may remain pending.',
@@ -698,7 +699,7 @@ function workflowStatus(opts) {
       }[n.id];
       const waitingForStart = councilGraph(c.graph) && councilSeats.includes(id) && !councilStarted(c.state);
       const purpose = waitingForStart ? 'Wait for the operator to request PolyForge Juries ' + c.state.runId + ' in chat or run polyforge juries-start --run ' + c.state.runId :
-        [localPurpose || n.purpose, localSpike, acceptanceGuidance, readinessGuidance, selfReviewGuidance].filter(Boolean).join(' ');
+        [localPurpose || n.purpose, localSpike && spikeExecutionGuidance, acceptanceGuidance, readinessGuidance, selfReviewGuidance].filter(Boolean).join(' ');
       return { ...n, ...(purpose && { purpose }), fields, rules,
         ...(role && { harnessAgentRole: role }), reviewPacket: packet, methods: c.definition.workflowMethods?.[c.graph.id] || [] };
     }),
