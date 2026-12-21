@@ -70,6 +70,36 @@ async function build(state, enqueue, waits) {
   // Orient conflicts in a stable topological order so replay cannot reverse two writers.
   const predecessors = new Map(ordered.map((t,i) => [t,ordered.slice(0,i)
     .filter(other => overlaps(files.get(t),files.get(other))).map(other => other.id)]));
+  // Reuse depends on upstream commits and on every writer of the same files,
+  // including later writers. Only the read-only probes can run out of order.
+  const sources = new Map(ordered.map(t => [t.id, new Set(t.blockedBy)]));
+  for (const [t, earlier] of predecessors) for (const id of earlier) {
+    sources.get(t.id).add(id);
+    sources.get(id).add(t.id);
+  }
+  const probes = new Map();
+  const planDigest = digest(plan);
+  function probe(t) {
+    if (!probes.has(t.id)) {
+      const evidence = reuse.get(t.id);
+      probes.set(t.id, enqueue('verify-reuse', {
+        nodeId: 'build-tickets', ticketId: t.id, planDigest,
+        dependencies: t.blockedBy.map(id => reuse.get(id).greenCommit),
+        headSha: evidence.greenCommit, evidence
+      }));
+    }
+    return probes.get(t.id);
+  }
+  async function verify(t) {
+    const required = new Set([t.id]);
+    for (const id of required) {
+      if (!reuse.has(id) || blocked.has(id)) return 'rebuild';
+      for (const source of sources.get(id)) required.add(source);
+    }
+    const results = await Promise.all(ordered.filter(x => required.has(x.id)).map(probe));
+    if (results.some(r => !r.error && ['invalid','failed'].includes(r.status))) return 'rebuild';
+    return results.every(r => r.status === 'done') ? 'reuse' : 'wait';
+  }
   const remaining = ordered.filter(t => !blocked.has(t.id));
   const pending = new Map(), failed = new Map();
   function failTicket(t, receipts) {
@@ -89,16 +119,16 @@ async function build(state, enqueue, waits) {
     }
     for (const t of ready) pending.set(t, (async () => {
       remaining.splice(remaining.indexOf(t),1);
-      const base = { nodeId: 'build-tickets', ticketId: t.id, planDigest: digest(plan),
+      const base = { nodeId: 'build-tickets', ticketId: t.id, planDigest,
         dependencies: t.blockedBy.map(id => done.get(id).headSha) };
       const previous = t.blockedBy.every(id => done.get(id).reused) && reuse.get(t.id);
       if (previous) {
-        const receipt = await enqueue('verify-reuse', { ...base, headSha: previous.greenCommit, evidence: previous });
-        if (receipt.status === 'done') {
-          done.set(t.id, { ticketId: t.id, headSha: previous.greenCommit, reused: receipt.id });
+        const outcome = await verify(t);
+        if (outcome === 'wait') return;
+        if (outcome === 'reuse') {
+          done.set(t.id, { ticketId: t.id, headSha: previous.greenCommit, reused: (await probe(t)).id });
           return;
         }
-        if (receipt.error || !['invalid','failed'].includes(receipt.status)) return;
       }
       const dev = await enqueue('develop', { ...base, isolatedWorktree: true });
       if (dev.status === 'failed' && !dev.error) return failTicket(t,[dev]);

@@ -11,7 +11,7 @@
     "decisions-export.mjs": "e9b7bc0e0e7188097fd02e6fa19b8761174ea7610650a5396be8a483235f2821",
     "delivery-handoff.mjs": "21b7480dac9536dcc2f731be0e522f5e1d8add1517250a9ec570e560c4f7f1b1",
     "delivery-policy.mjs": "10052ccac902e221ec36e761e028c5efa09be432535ec344254d91e06f039976",
-    "delivery.mjs": "89eb22e189326dab2473271947bae6207ed8385f13fa939e0c6eed594680e8d7",
+    "delivery.mjs": "e1a68c27aaefdd1f10de05cc0550851b20eb58cd906f225fe2ff5a992926bc0a",
     "domain.mjs": "0ea03c4e4e9fe60ed4e5c1b1541b0f72d24d2a7babebe3771bc72d288906c93d",
     "engine.mjs": "5b6f5ce35bf08e0fbff24c928010bb9ed9681a000aee478938d8df89aa0ae8c7",
     "frozen-red-tests.mjs": "ccf559c31484106bea885e0812c78565af0a1c732f9731a0ab97d05786b5245e",

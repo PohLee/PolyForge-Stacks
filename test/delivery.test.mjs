@@ -246,3 +246,44 @@ test('model discovery holds only seats', async () => {
   assert.deepEqual(result.jobs.map(j=>j.nodeId),['other']);
   assert.deepEqual(result.waits,[{nodeId:'seat',reason:'discover'}]);
 });
+
+test('reuse failure propagates in both file directions and through downstream writers only', async () => {
+  for (const status of ['invalid','failed']) for (const rejected of ['x','y']) {
+    const {state,view,plan} = fixture();
+    plan.tickets = [ticket('scope'), ticket('parent'), ticket('x'), ticket('y','parent'),
+      ticket('otherWriter'), ticket('z','y'), ticket('leaf','otherWriter'), ticket('independent')];
+    plan.tickets[2].likelyFiles = ['src/shared/'];
+    plan.tickets[3].likelyFiles = ['src/shared/a'];
+    plan.tickets[4].likelyFiles = ['src/z'];
+    const done = plan.tickets.map(t => ({ticketId:t.id,greenCommit:sha,selfReviewRef:'r',functional:{outcome:'pass',evidenceRef:'e'}}));
+    state.deliveryRepair = {plan,done,scope:{ticketIds:['scope']}};
+    const jobs = [];
+    await coordinate(state,view,async j => {
+      jobs.push(j);
+      if (j.phase === 'verify-reuse' && j.ticketId === rejected) {
+        await new Promise(resolve => setImmediate(resolve));
+        return {...pass(j),status};
+      }
+      if (j.phase === 'develop') return {...pass(j),headSha:'b'.repeat(40)};
+      return pass(j);
+    });
+    const probes = jobs.filter(j=>j.phase === 'verify-reuse').map(j=>j.ticketId);
+    assert.equal(probes.length,new Set(probes).size);
+    const ledger = jobs.at(-1);
+    assert.equal(ledger.phase,'ledger');
+    assert.deepEqual(ledger.tickets.filter(t=>t.reused).map(t=>t.ticketId),['parent','independent']);
+    assert.ok(ledger.tickets.every(t=>t.reused || t.headSha === 'b'.repeat(40)));
+  }
+});
+
+test('pending overlap verification holds only the affected receipts', async () => {
+  const {state,view,plan} = fixture();
+  plan.tickets = [ticket('scope'),ticket('x'),ticket('y'),ticket('z','x'),ticket('free')];
+  plan.tickets[2].likelyFiles = ['src/x'];
+  const done = plan.tickets.map(t => ({ticketId:t.id,greenCommit:sha,selfReviewRef:'r',functional:{outcome:'pass',evidenceRef:'e'}}));
+  state.deliveryRepair = {plan,done,scope:{ticketIds:['scope']}};
+  const {jobs} = await coordinate(state,view,j => j.ticketId === 'y' ? {...pass(j),status:'running'} : pass(j));
+  assert.ok(jobs.some(j=>j.ticketId === 'free' && j.status === 'done'));
+  assert.ok(!jobs.some(j=>j.phase === 'ledger' || j.ticketId === 'z'));
+  assert.deepEqual(jobs.filter(j=>j.phase === 'develop').map(j=>j.ticketId),['scope']);
+});
