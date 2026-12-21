@@ -64,6 +64,22 @@ export function normalizeChecks(runs, statuses) {
   return { state, total, failing: failing.sort(), pending: pending.sort() };
 }
 
+// Only the operator can declare advisory contexts. Unknown checks stay blocking.
+export function classifyChecks(runs, statuses, policy) {
+  const { required, advisory } = policy;
+  if (![required, advisory].every(list => Array.isArray(list) && list.every(nonempty)) ||
+      !required.length || new Set([...required, ...advisory]).size !== required.length + advisory.length)
+    throw new RepositoryAdapterError('invalid-policy', 'Expected distinct required and advisory checks');
+  const group = optional => normalizeChecks(runs.filter(r => advisory.includes(r.name) === optional),
+    { statuses: statuses.filter(s => advisory.includes(s.context) === optional) });
+  const blocking = group(false);
+  const names = new Set([...runs.map(r => r.name), ...statuses.map(s => s.context)]);
+  const missing = required.filter(name => !names.has(name));
+  blocking.pending.push(...missing);
+  if (missing.length && !blocking.failing.length) blocking.state = 'pending';
+  return { ...blocking, missing, advisory: group(true) };
+}
+
 function classify(stderr, status) {
   const text = String(stderr);
   if (/HTTP 401|authentication|gh auth login|not logged in/i.test(text)) return ['unauthenticated', 'The GitHub CLI is not authenticated'];
@@ -89,7 +105,7 @@ function gh(project, method, endpoint, body, run = spawnSync) {
   catch { throw new RepositoryAdapterError('invalid-response', 'The repository returned malformed JSON'); }
 }
 
-export function createGhRepositoryAdapter(project, { run } = {}) {
+export function createGhRepositoryAdapter(project, { run, checkPolicy } = {}) {
   const get = endpoint => gh(project, 'GET', endpoint, undefined, run);
   return {
     name: 'github-cli', version: repositoryAdapterVersion, readOnly: true,
@@ -104,7 +120,7 @@ export function createGhRepositoryAdapter(project, { run } = {}) {
       if (!isGitObjectId(json?.commit?.sha)) throw new RepositoryAdapterError('invalid-response', 'The repository returned an unexpected branch record');
       return { repository, branch, sha: json.commit.sha, protected: json.protected === true };
     },
-    checks({ repository, sha }) {
+    checks({ repository, sha, branch }) {
       subject({ repository });
       if (!isGitObjectId(sha)) throw new RepositoryAdapterError('invalid-subject', 'Expected a commit ID');
       const pages = (endpoint, field, identity) => {
@@ -134,7 +150,14 @@ export function createGhRepositoryAdapter(project, { run } = {}) {
       const checks = normalizeChecks(runs.rows, { statuses });
       if (statuses.length && combined !== 'success' && checks.state === 'passing')
         throw new RepositoryAdapterError('incomplete', 'The combined commit status does not agree with the listed checks');
-      return { repository, sha, ...checks };
+      const policy = branch && checkPolicy?.({ repository: repository.toLowerCase(), branch, sha });
+      if (!policy) return { repository, sha, ...checks };
+      if (!Array.isArray(policy.protectedChecks) || !policy.protectedChecks.every(nonempty))
+        throw new RepositoryAdapterError('invalid-policy', 'Trusted host must supply protected checks');
+      const classified = classifyChecks(runs.rows, statuses, policy);
+      if (policy.protectedChecks.some(name => !policy.required.includes(name)))
+        throw new RepositoryAdapterError('invalid-policy', 'All protected checks must be required');
+      return { repository, sha, ...classified, policy };
     },
   };
 }
@@ -190,7 +213,7 @@ export function createCommandRepositoryAdapter(command, project, { run = spawnSy
  * POLYFORGE_REPOSITORY_ADAPTER selects `gh` (the default), `none`, or `command`
  * with POLYFORGE_REPOSITORY_COMMAND set to an absolute executable path.
  */
-export function resolveRepositoryAdapter(project, { adapter, env = process.env } = {}) {
+export function resolveRepositoryAdapter(project, { adapter, checkPolicy, env = process.env } = {}) {
   if (adapter) {
     for (const method of ['pull', 'branch', 'checks'])
       if (typeof adapter[method] !== 'function') throw new RepositoryAdapterError('invalid-config', 'A repository adapter needs pull, branch and checks');
@@ -199,7 +222,7 @@ export function resolveRepositoryAdapter(project, { adapter, env = process.env }
   }
   const kind = env.POLYFORGE_REPOSITORY_ADAPTER ?? 'gh';
   if (kind === 'none') return null;
-  if (kind === 'gh') return createGhRepositoryAdapter(project);
+  if (kind === 'gh') return createGhRepositoryAdapter(project,{ checkPolicy });
   if (kind === 'command') {
     if (!env.POLYFORGE_REPOSITORY_COMMAND) throw new RepositoryAdapterError('invalid-config', 'Set POLYFORGE_REPOSITORY_COMMAND to an absolute executable path');
     return createCommandRepositoryAdapter(env.POLYFORGE_REPOSITORY_COMMAND, project);

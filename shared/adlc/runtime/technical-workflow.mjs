@@ -311,8 +311,13 @@ export function checkPreparedSpike(plan, report, version) {
   technicalValidators.spike_plan(plan);
   assert(report?.outcome === 'ready' && plan.required && plan.baseCommit === report.baseCommit,
     'The spike plan must use the ready assessment and its exact base commit');
-  if (version !== '0.1.15') return;
+  if (!['0.1.15', '0.1.16'].includes(version)) return;
   assert(plan.budgetMinutes <= 60, 'Spike budget exceeds 60 minutes. Return to PE to narrow the experiment.');
+  if (version === '0.1.16') {
+    assert(Array.isArray(plan.probes) && plan.probes.length === 1 && nonempty(plan.probes[0]),
+      'Specify one minimal feasibility probe. Move acceptance checks to tickets.');
+    return;
+  }
   assert([plan.testGap, plan.decisionImpact, plan.stopWhen].every(nonempty),
     'Explain why ordinary tests cannot decide the question (testGap), decisionImpact and stopWhen');
   assert(Array.isArray(plan.probes) && plan.probes.length >= 1 && plan.probes.length <= 3 &&

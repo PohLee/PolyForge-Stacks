@@ -30,7 +30,7 @@ test('Jury and Juries recognize explicit English and Chinese review requests', a
 });
 
 const pr = { repository: 'project/sample', pullNumber: 11, headSha: 'a'.repeat(40) };
-const graph = pack.graphs.find(g => g.id === 'implementation' && g.version === '0.1.15');
+const graph = pack.graphs.find(g => g.id === 'implementation' && g.version === '0.1.16');
 const actor = name => ({ kind: 'agent', id: name, executionId: 'session-' + name,
   roles: [graph.nodes.find(n => n.id === name)?.role ?? 'lead-engineer'] });
 const opinion = seat => ({ id: seat, version: '1', ...pr, seat, summary: 'Reviewed the complete diff',
@@ -53,7 +53,8 @@ function gitHub() {
   } };
 }
 test('only new contracted implementation runs fan out after independent review and join before acceptance', () => {
-  assert.equal(targetEntryVersion(pack,'implementation',{contract_merge_receipt:{}}),graph.version);
+  assert.equal(targetEntryVersion(pack,'implementation',{contract_merge_receipt:{}}),'0.1.15');
+  assert.equal(targetEntryVersion(pack,'implementation',{contract_merge_receipt:{}},{portable:true}),graph.version);
   const outgoing = (g, id) => g.edges.filter(e => e.from === id).map(e => e.to);
   const prior = pack.graphs.find(g => g.id === graph.id && g.version === '0.1.13');
   assert.deepEqual(outgoing(prior,'independent-implementation-review'),['implementation-gate']);

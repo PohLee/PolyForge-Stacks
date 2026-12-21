@@ -411,6 +411,19 @@ const boundedBuild = {
     }
   })
 };
+export const feasibilityGuidance = 'Run one minimal probe and stop once the threshold decides the question. Record elapsedMinutes, probesRun and observation. Reserve time for cleanup and reporting. Return pe for inconclusive or over-budget results. Leave regression suites, fault matrices and acceptance coverage to tickets. Never add file or line counts as pass criteria.';
+
+// Readiness retains independent review. The PE already decides both the plan and the result.
+const feasibilityBuild = {
+  ...boundedBuild, version: '0.1.16',
+  nodes: boundedBuild.nodes.map(node => {
+    if (!['inspect-spike', 'run-spike'].includes(node.id)) return node;
+    const { review, ...task } = node;
+    if (node.id === 'inspect-spike') return { ...task, purpose:
+      'Use the reviewed readiness baseCommit and required=true. State one falsifiable hypothesis, one observable threshold, one minimal experiment in probes and budgetMinutes (normally 15, maximum 60). Reuse the readiness rationale. Do not add acceptance matrices, regression suites, file or line limits.' };
+    return { ...task, purpose: node.purpose.replace(spikeExecutionGuidance, feasibilityGuidance) };
+  })
+};
 const schedulingCapability = { requiredCapabilities: { 'delivery-scheduling': '^1.0.0' } };
 const scheduledBuild = {
   ...councilBuild, version: '0.2.0', compatibility: { ...councilBuild.compatibility, ...schedulingCapability },
@@ -440,7 +453,7 @@ export const targetTechnicalGraphs = [technicalDesign, build, verify, observe, b
   productDesignHandoff, architectureDesignHandoff, handoffBuild, receivedBuild,
   receiveEscalation(productDesignHandoff, '0.1.9', ['technical_specs'], 'the unreadable or incomplete specification'),
   receiveEscalation(architectureDesignHandoff, '0.1.10', ['technical_specs'], 'the authorized architecture specification'),
-  receiveEscalation(compatibilityVerify, '0.1.12', ['pr_head'], 'the pinned PR head'), readinessBuild, councilBuild, boundedBuild, scheduledBuild, scheduledContinue];
+  receiveEscalation(compatibilityVerify, '0.1.12', ['pr_head'], 'the pinned PR head'), readinessBuild, councilBuild, boundedBuild, feasibilityBuild, scheduledBuild, scheduledContinue];
 export const technicalDecisionRules = Object.entries({
   'scheduling-plan-approval': [['principal-engineer', 'product-owner', 'cpo'], 'scheduling_plan'],
   'scheduling-amendment': [['principal-engineer', 'product-owner', 'cpo'], 'scheduling_amendment'],

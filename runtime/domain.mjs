@@ -363,7 +363,7 @@ export function validateDomain({
     }
   }
   const hasIndependentReview = independentReview(contractRun);
-  if (graph.id === 'implementation' && ['0.1.12', '0.1.13', '0.1.14', '0.1.15'].includes(graph.version) && ['submit', 'recover'].includes(action)) {
+  if (graph.id === 'implementation' && ['0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(graph.version) && ['submit', 'recover'].includes(action)) {
     const decision = state.decisions?.findLast(d => d.nodeId === 'spike-result');
     const receiver = 'receive-' + decision?.outcome + '-return';
     const record = action === 'submit' ? payload.artifacts?.spike_return_receipt : state.artifacts?.spike_return_receipt;
@@ -497,9 +497,9 @@ export function validateDomain({
       for (const [kind, record] of entries)
         if (technicalValidators[kind]) run(() => technicalValidators[kind](record.value));
     }
-    if (graph.id === 'implementation' && ['0.1.13', '0.1.14', '0.1.15'].includes(graph.version) && node.id === 'inspect-spike')
+    if (graph.id === 'implementation' && ['0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(graph.version) && node.id === 'inspect-spike')
       run(() => checkPreparedSpike(payload.artifacts?.spike_plan?.value, completedArtifact(state, 'assess-spike-readiness', 'spike_readiness'), graph.version));
-    if (graph.id === 'implementation' && graph.version === '0.1.15' && node.id === 'run-spike')
+    if (graph.id === 'implementation' && ['0.1.15', '0.1.16'].includes(graph.version) && node.id === 'run-spike')
       run(() => checkSpikeExecution(payload.artifacts?.spike_conclusion?.value, completedArtifact(state, 'inspect-spike', 'spike_plan')));
     if (compatibilityReview(contractRun)) {
       if (node.id === 'modernize')
@@ -708,9 +708,9 @@ export function validateDomain({
           `${graph.id} requires a technical contract pin`,
         );
       if (['implementation', 'verification', 'code-delivery'].includes(graph.id)) {
-        const initialBaseline = graph.id === 'implementation' && ['0.1.11', '0.1.12', '0.1.13', '0.1.14', '0.1.15'].includes(graph.version) &&
+        const initialBaseline = graph.id === 'implementation' && ['0.1.11', '0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(graph.version) &&
           state.initialContractBaseline?.source === 'initial-project-baseline';
-        const localRevision = graph.id === 'implementation' && ['0.1.13', '0.1.14', '0.1.15'].includes(graph.version) &&
+        const localRevision = graph.id === 'implementation' && ['0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(graph.version) &&
           state.localContractRevision?.source === 'local-contract-revision';
         validateTechnicalInputs(graph.id, state.inputs ?? {}, { initialBaseline, localRevision });
         if (initialBaseline && state.mode === 'assisted')

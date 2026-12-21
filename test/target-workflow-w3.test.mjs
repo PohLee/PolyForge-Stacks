@@ -90,7 +90,7 @@ test('W3 versions declare contract pins and preserve legacy pins', () => {
     assert.ok(graph(id).requiredRunInputs.includes('contract_pins'));
     assert.ok(graph(id).nodes.filter(n => n.type === 'task').every(n => n.requiredInputs.includes('contract_pins')));
     if (id !== 'bug-fast-lane') assert.equal(pack.graphs.filter(g => g.id === id).length,
-      ({ 'technical-design': 11, verification: 6, implementation: 10 })[id] ?? 2);
+      ({ 'technical-design': 11, verification: 6, implementation: 11 })[id] ?? 2);
   }
 });
 
@@ -341,8 +341,8 @@ test('bounded spikes reject the E11 matrix, allow early decisions and route time
   checkSpikeExecution({ ...result, outcome: 'pe', elapsedMinutes: 31 }, plan);
 });
 
-test('host checks spike bounds against the latest completed assessment before accepting a plan', async () => {
-  const graph = pack.graphs.find(g => g.id === 'implementation' && g.version === '0.1.15');
+for (const version of ['0.1.15', '0.1.16']) test('host checks spike bounds against the latest completed assessment on ' + version, async () => {
+  const graph = pack.graphs.find(g => g.id === 'implementation' && g.version === version);
   const actor = { id: 'pe', kind: 'agent', roles: ['principal-engineer'], executionId: 'plan-session' };
   const readiness = { id: 'assessment', version: '1', outcome: 'ready', baseCommit: commit };
   const artifacts = [{ kind: 'spike_readiness', id: readiness.id, version: readiness.version }];
@@ -359,10 +359,33 @@ test('host checks spike bounds against the latest completed assessment before ac
   const submit = budgetMinutes => api.submitNode({ runId: run.id, nodeId: 'inspect-spike', actor, evidence,
     artifacts: [{ kind: 'spike_plan', id: 'plan', version: '1' }],
     payloads: { spike_plan: { id: 'plan', version: '1', required: true, baseCommit: commit, budgetMinutes,
-      hypothesis: 'Reads without history', threshold: 'Read succeeds', testGap: 'Requires shallow clone',
-      decisionImpact: 'Select lock format', stopWhen: 'First result', probes: ['Read lock'] } } });
+      hypothesis: 'Reads without history', threshold: 'Read succeeds',
+      ...(version === '0.1.15' && { testGap: 'Requires shallow clone', decisionImpact: 'Select lock format', stopWhen: 'First result' }),
+      probes: ['Read lock'] } } });
   await assert.rejects(submit(210), /60 minutes/);
   await submit(30);
   run.nodeStates['assess-spike-readiness'].status = 'pending';
   await assert.rejects(submit(30), /ready assessment/);
+});
+
+test('one feasibility probe needs no duplicate rationale or supervisor handoffs', () => {
+  const plan = { required: true, baseCommit: commit, hypothesis: 'Can read a shallow checkout',
+    threshold: 'Read succeeds', probes: ['Read the lock once'], budgetMinutes: 15 };
+  const ready = { outcome: 'ready', baseCommit: commit };
+  checkPreparedSpike(plan, ready, '0.1.16');
+  assert.throws(() => checkPreparedSpike(plan, ready, '0.1.15'), /testGap/);
+  for (const probes of [[], [' '], ['one', 'two']])
+    assert.throws(() => checkPreparedSpike({ ...plan, probes }, ready, '0.1.16'), /one minimal/);
+  assert.throws(() => checkPreparedSpike({ ...plan, budgetMinutes: 61 }, ready, '0.1.16'), /60 minutes/);
+  assert.throws(() => checkPreparedSpike(plan, { ...ready, outcome: 'skip' }, '0.1.16'), /ready assessment/);
+  const build = v => pack.graphs.find(g => g.id === 'implementation' && g.version === v);
+  const old = build('0.1.15'), current = build('0.1.16');
+  for (const node of current.nodes) {
+    const prior = old.nodes.find(n => n.id === node.id);
+    if (['inspect-spike', 'run-spike'].includes(node.id)) {
+      assert.ok(prior.review);
+      assert.equal(node.review, undefined);
+    } else assert.deepEqual(node, prior);
+  }
+  assert.deepEqual(current.edges, old.edges);
 });

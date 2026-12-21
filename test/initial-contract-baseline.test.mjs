@@ -199,7 +199,7 @@ test('imports every reviewed product contract from the exact committed baseline'
   const admitted = start(inputs, 'implementation');
   assert.equal(admitted.status, 0, admitted.stderr);
   const checkpoint = JSON.parse(admitted.stdout);
-  assert.equal(checkpoint.graphVersion, '0.1.15');
+  assert.equal(checkpoint.graphVersion, '0.1.16');
   assert.deepEqual(checkpoint.active, ['assess-spike-readiness']);
   assert.equal(checkpoint.initialContractBaseline.digest, initial_contract_baseline.digest);
 
@@ -326,6 +326,14 @@ test('imports every reviewed product contract from the exact committed baseline'
   }
   const reviewState = JSON.parse(invoke('status', '--run', pilotRun).stdout);
   assert.deepEqual(reviewState.active, ['build-tickets']);
+  const runsFile = join(project, '.git', 'runs.json');
+  writeFileSync(runsFile, json({ runs: [{ runId: pilotRun }, { runId: 'not-started' }] }));
+  const preview = invoke('delivery', '--data', runsFile);
+  assert.equal(preview.status, 0, preview.stderr);
+  const [ready, missing] = JSON.parse(preview.stdout);
+  assert.equal(ready.action, 'inspect', JSON.stringify(ready));
+  assert.deepEqual(ready.jobs.map(j => [j.phase,j.ticketId,j.status]), [['develop','T','preview']]);
+  assert.equal(missing.action, 'error');
   assert.deepEqual(reviewState.reviews.filter(r => r.nodeId === planNode).map(r => r.session), ['review-session']);
   assert.deepEqual(readFileSync(checkpointPath), existing);
 
@@ -338,8 +346,8 @@ test('imports every reviewed product contract from the exact committed baseline'
     assert.deepEqual(ready.active, ['inspect-spike']);
     let routed;
     for (const [task, kind, value, gate, route] of [
-      ['inspect-spike', 'spike_plan', { required: true, hypothesis: 'Can read the base', threshold: 'Read succeeds', budgetMinutes: 15, baseCommit: current, testGap: 'Needs isolated checkout', decisionImpact: 'Choose fallback', stopWhen: 'First read', probes: ['Read base'] }, 'spike-route', 'required'],
-      ['run-spike', 'spike_conclusion', { outcome, elapsedMinutes: 3, probesRun: 1, observation: 'Read failed' }, 'spike-result', outcome],
+      ['inspect-spike', 'spike_plan', { required: true, hypothesis: 'Can read the base', threshold: 'Read succeeds', budgetMinutes: 15, baseCommit: current, probes: ['Read base'] }, 'spike-route', 'required'],
+      ['run-spike', 'spike_conclusion', { outcome, elapsedMinutes: 3, probesRun: 1, observation: 'Read failed', executionRef: 'probe-1' }, 'spike-result', outcome],
     ]) {
       if (task === 'run-spike') {
         const { purpose } = JSON.parse(invoke('next', '--run', runId).stdout).instructions[0];
@@ -347,9 +355,14 @@ test('imports every reviewed product contract from the exact committed baseline'
         assert.doesNotMatch(purpose, /child issue|heartbeat/);
       }
       const artifacts = { [kind]: { version: '1', value } };
-      step('submit', { nodeId: task, actor: 'author', session: 'author', artifacts, selfReviews: selfReviewRounds(source, task, artifacts) });
-      step('review', { nodeId: task, session: 'supervisor', isolationEvidence: 'Independent assessment',
-        outcome: 'approve', rationale: 'Reviewed the candidate', evidence: supervisorEvidence(source, task) });
+      if (task === 'run-spike' && outcome === 'pe') {
+        const invalid = join(project,'.git','invalid-spike.json');
+        writeFileSync(invalid,json({nodeId:task,actor:'author',session:task,artifacts}));
+        assert.match(invoke('submit','--run',runId,'--data',invalid).stderr,/distinct developer/);
+      }
+      const actor = task === 'run-spike' ? 'developer' : 'author';
+      const submitted = step('submit', { nodeId: task, actor, session: task, artifacts });
+      assert.deepEqual(submitted.active, [gate]);
       routed = step('decide', { nodeId: gate, actor: 'fixture-pe', session: 'decision', outcome: route,
         rationale: 'Matches the reviewed result', evidence: ['routing_evidence'], supportingEvidence: { routing_evidence: { ref: task + '/' + kind } } });
     }
@@ -395,8 +408,9 @@ test('imports every reviewed product contract from the exact committed baseline'
   });
   env.POLYFORGE_AUTHORITY = join(operator, 'authority.json');
   writeFileSync(env.POLYFORGE_AUTHORITY, json({ project, starter: { id: 'operator', roles: ['human-owner'], modes: ['assisted'] }, keys }));
-  for (const version of ['0.1.11', '0.1.12', '0.1.15']) {
-    const published = version === '0.1.15';
+  for (const version of ['0.1.11', '0.1.12', '0.1.15', '0.1.16']) {
+    const lean = version === '0.1.16';
+    const published = lean || version === '0.1.15';
     if (published) writeFileSync(join(project, '.git', 'published.json'), json({ ...publicationInputs, contract_merge_receipt: formalReceipt }));
     const signedRun = { project, runId: 'assisted-' + version };
     const common = ['--run', signedRun.runId];
@@ -437,9 +451,9 @@ test('imports every reviewed product contract from the exact committed baseline'
         reason: 'Verify isolated checkout', evidenceRefs: ['service-inventory'], prerequisites: [] },
         'pe', 'cto', 'spike-readiness-route', 'ready'],
       ['inspect-spike', 'spike_plan', { required: true, hypothesis: 'Can read base', threshold: 'Read succeeds',
-        budgetMinutes: 15, baseCommit: current, testGap: 'Needs isolated checkout', decisionImpact: 'Choose fallback',
-        stopWhen: 'First read', probes: ['Read base'] }, 'pe', 'cto', 'spike-route', 'required'],
-      ['run-spike', 'spike_conclusion', { outcome: 'pass', elapsedMinutes: 3, probesRun: 1, observation: 'Read succeeded' },
+        budgetMinutes: 15, baseCommit: current,
+        ...(!lean && { testGap: 'Needs isolated checkout', decisionImpact: 'Choose fallback', stopWhen: 'First read' }), probes: ['Read base'] }, 'pe', 'cto', 'spike-route', 'required'],
+      ['run-spike', 'spike_conclusion', { outcome: 'pass', elapsedMinutes: 3, probesRun: 1, observation: 'Read succeeded', executionRef: 'probe-2' },
         'developer', 'pe', 'spike-result', 'pass'],
       ['plan-tickets', 'technical_tickets', { id: 'published-plan', version: '1', tickets: [ticket] },
         'planner', 'cto', 'build-tickets']
@@ -461,14 +475,19 @@ test('imports every reviewed product contract from the exact committed baseline'
     for (const [task, kind, value, author, reviewer, gate, outcome] of steps) {
       if (published && ['run-spike', 'plan-tickets'].includes(task)) assertLocal(task);
       const artifacts = { [kind]: { version: '1', value } };
+      const direct = lean && ['inspect-spike', 'run-spike'].includes(task);
       writeFileSync(data, json({ nodeId: task, actor: author, session: task, artifacts,
-        selfReviews: selfReviewRounds(signedRun, task, artifacts) }));
-      success('submit', ...common, '--data', data);
-      const review = { nodeId: task, actor: reviewer, session: 'review-' + task, isolationEvidence: 'Separate reviewer session',
-        outcome: 'approve', rationale: 'Compared the exact artifact with the agreed threshold.', evidence: supervisorEvidence(signedRun, task) };
-      writeFileSync(data, json(review));
-      assert.match(invoke('review', ...common, '--data', data).stderr, /supervisor signature/);
-      assert.deepEqual(signed('review', review).active, [gate]);
+        ...(!direct && { selfReviews: selfReviewRounds(signedRun, task, artifacts) }) }));
+      const submitted = success('submit', ...common, '--data', data);
+      if (direct) {
+        assert.deepEqual(submitted.active, [gate]);
+      } else {
+        const review = { nodeId: task, actor: reviewer, session: 'review-' + task, isolationEvidence: 'Separate reviewer session',
+          outcome: 'approve', rationale: 'Compared the exact artifact with the agreed threshold.', evidence: supervisorEvidence(signedRun, task) };
+        writeFileSync(data, json(review));
+        assert.match(invoke('review', ...common, '--data', data).stderr, /supervisor signature/);
+        assert.deepEqual(signed('review', review).active, [gate]);
+      }
       if (task === 'plan-tickets') continue;
       const routed = signed('decide', { nodeId: gate, actor: 'pe', session: 'route-' + task, outcome,
         rationale: 'Matches the reviewed artifact.', evidence: ['routing_evidence'],
@@ -476,7 +495,7 @@ test('imports every reviewed product contract from the exact committed baseline'
       assert.deepEqual(routed.active, [{ 'spike-readiness-route': 'inspect-spike', 'spike-route': 'run-spike', 'spike-result': 'plan-tickets' }[gate]]);
     }
     if (published) assertLocal('build-tickets');
-    assert.equal(success('recover', ...common).reviews.length, steps.length);
+    assert.equal(success('recover', ...common).reviews.length, lean ? 2 : steps.length);
   }
   delete env.POLYFORGE_AUTHORITY;
 

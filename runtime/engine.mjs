@@ -40,7 +40,8 @@ import { verifyLocalContractRevision } from './local-contract-revision.mjs';
 import { hasScopedProductPin, verifyInitialImplementationBaseline, verifyScopedProductBaseline } from './initial-contract-baseline.mjs';
 import { projectContractRun, validateDomain } from './domain.mjs';
 import { reviewHandoffs } from '../shared/adlc-creative-team/contracts/review-handoff.mjs';
-import { spikeExecutionGuidance } from '../shared/adlc/target-technical-graphs.mjs';
+import { feasibilityGuidance, spikeExecutionGuidance } from '../shared/adlc/target-technical-graphs.mjs';
+import { enabled, repair, requireRepair, captureRepair, metrics } from './delivery-policy.mjs';
 import { previousContractedEntry, targetEntryVersion } from '../shared/adlc/product-method-contracts.mjs';
 import { reviewPacket, validateSelfReviews, validateSupervisorEvidence } from './review-evidence.mjs';
 import { schedulerStatus } from './scheduler-host.mjs';
@@ -140,7 +141,7 @@ function save(project, state) {
 function lock(project, id, fn) {
   return withRunLocks(runStorage(project, { create: true }).roots, id, fn);
 }
-function checkpointState(project, runId, storage = runStorage(project)) {
+export function checkpointState(project, runId, storage = runStorage(project)) {
   const p = root(project);
   const state = readRunFile(location(p, runId, storage), runId);
   if (!sameProjectPath(p, state.project)) fail('Invalid checkpoint or project binding');
@@ -397,6 +398,11 @@ function advance(c) {
       }
     }
   }
+  if (enabled(state)) {
+    const last = state.events.at(-1);
+    last.decisionPending = state.active.some(id => graph.nodes.find(n => n.id === id)?.type === 'decision');
+    last.idle = state.active.some(id => councilSeats.includes(id)) && !councilStarted(state);
+  }
   if (
     graph.workflowContract &&
     !state.active.length &&
@@ -437,7 +443,7 @@ export function start({
   if (runId === undefined) runId = randomUUID();
   if (!isRunId(runId)) fail('Invalid run ID');
   const { definition, digest } = loadDefinition(releaseRoot, stack);
-  const target = targetEntryVersion(definition, graphId, inputs);
+  const target = targetEntryVersion(definition, graphId, inputs, { portable: true });
   if (graphVersion && target) {
     let compatible = target;
     while (compatible && compatible !== graphVersion) compatible = previousContractedEntry[graphId]?.[compatible];
@@ -455,18 +461,18 @@ export function start({
     fail('Technical design with a v2 baseline pin requires scoped inputs from import-baseline --contract ID');
   if (usesInitialBaseline && usesLocalRevision) fail('Select either an initial baseline or a local contract revision');
   if (usesLocalRevision) {
-    if (definition.id !== 'adlc' || graph.id !== 'implementation' || !['0.1.13', '0.1.14', '0.1.15'].includes(graph.version) ||
+    if (definition.id !== 'adlc' || graph.id !== 'implementation' || !['0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(graph.version) ||
         childOf || !(harnessBaseline || signedAssisted))
-      fail('Reviewed contract revisions require local implementation@0.1.13, 0.1.14 or 0.1.15 with harness or signed assisted approval');
+      fail('Reviewed contract revisions require local implementation@0.1.13, 0.1.14, 0.1.15 or 0.1.16 with harness or signed assisted approval');
   }
   if (usesInitialBaseline) {
     const scopedDesign = scoped && graph.id === 'technical-design' &&
       ['0.1.7', '0.1.8', '0.1.9', '0.1.10'].includes(graph.version);
-    const implementation = graph.id === 'implementation' && ['0.1.11', '0.1.12', '0.1.13', '0.1.14', '0.1.15'].includes(graph.version);
+    const implementation = graph.id === 'implementation' && ['0.1.11', '0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(graph.version);
     if (definition.id !== 'adlc' || !(implementation || scopedDesign) ||
         childOf || !(harnessBaseline || signedAssisted)) {
       if (scoped) fail('Scoped baselines require a supported local technical-design or implementation workflow with harness or signed assisted approval');
-      fail('Reviewed initial baselines require local implementation@0.1.11, 0.1.12, 0.1.13, 0.1.14 or 0.1.15 with harness or signed assisted approval');
+      fail('Reviewed initial baselines require local implementation@0.1.11, 0.1.12, 0.1.13, 0.1.14, 0.1.15 or 0.1.16 with harness or signed assisted approval');
     }
   }
   if (harnessBaseline) {
@@ -629,10 +635,10 @@ export function portableReviewSummary(state) {
   if (record && record.nodeId === route?.receiver && state.ends.some(end => end.nodeId === route.terminal))
     return { reviewHandoff: record.value };
   if (state?.packId !== 'adlc') return {};
-  if (state.graphId === 'implementation' && ['0.1.13', '0.1.14', '0.1.15'].includes(state.graphVersion) &&
+  if (state.graphId === 'implementation' && ['0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(state.graphVersion) &&
       state.ends.some(end => end.output === 'spike_prerequisites_blocked'))
     return { spikeReadiness: state.artifacts.spike_readiness.value };
-  if (state.graphId === 'implementation' && ['0.1.12', '0.1.13', '0.1.14', '0.1.15'].includes(state.graphVersion)) {
+  if (state.graphId === 'implementation' && ['0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(state.graphVersion)) {
     const receipt = state.artifacts.spike_return_receipt?.value;
     if (receipt && state.ends.some(end => end.output === 'return_to_' + receipt.outcome)) {
       const { sourceDecisionId, outcome, ownerId, trackingRef, nextAction, resumeWhen, dependencies, evidenceRefs } = receipt;
@@ -665,6 +671,7 @@ function workflowStatus(opts) {
   requireSchedulingHost(c);
   return {
     ...withholdSelfReview(c.state),
+    ...(enabled(c.state) && { deliveryMetrics: metrics(c.state) }),
     ...(delegatedSync.has(c.state) && { syncGrantId: delegatedSync.get(c.state).grant.id }),
     ...(c.state.scheduling ? { scheduler: schedulerStatus({ project: c.state.project, deliveryKey: c.state.runId }) } : {}),
     ...portableReviewSummary(c.state),
@@ -679,10 +686,11 @@ function workflowStatus(opts) {
       const role = (pending || n.type === 'decision') && harnessAgentRole(c.state, n, rules);
       const packet = pending && n.review?.decisionType ? reviewPacket(c.state, id, pending.attempt) : undefined;
       // Portable execution stays local regardless of how the contract was admitted.
-      const portableImplementation = c.graph.id === 'implementation' && c.graph.version === '0.1.15';
+      const portableImplementation = c.graph.id === 'implementation' && ['0.1.15', '0.1.16'].includes(c.graph.version);
       const local = portableImplementation || c.state.initialContractBaseline || c.state.localContractRevision;
-      const reviewedPlan = ['0.1.13', '0.1.14', '0.1.15'].includes(c.graph.version) && n.id === 'inspect-spike';
-      const localSpike = portableImplementation && n.id === 'run-spike';
+      const reviewedPlan = ['0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(c.graph.version) && n.id === 'inspect-spike';
+      const localSpike = portableImplementation && n.id === 'run-spike' &&
+        (c.graph.version === '0.1.16' ? feasibilityGuidance : spikeExecutionGuidance);
       const localPurpose = local && !reviewedPlan && localImplementationPurpose[n.id];
       const acceptanceGuidance = c.state.inputs?.ticketAcceptance && {
         'plan-tickets': 'Assign the preregistered capacityCriteria IDs and review functional and capacity checks separately.',
@@ -699,9 +707,16 @@ function workflowStatus(opts) {
         'build-tickets': 'Check each ticket diff against its acceptanceCheck once. Reuse passing evidence in selfReviewRef and record selfReviewMs. For a planned risk or a corrected finding attach focusedResult on the green commit. See Ticket self-review pilot in docs/running.md.'
       }[n.id];
       const waitingForStart = councilGraph(c.graph) && councilSeats.includes(id) && !councilStarted(c.state);
+      const optimization = enabled(c.state) && {
+        'run-spike': 'Use a distinct developer actor and session and record executionRef on spike_conclusion.',
+        'plan-tickets': 'Record exact likelyFiles and only true dependencies. Keep unrelated tickets independently dispatchable.',
+        'build-tickets': 'Use delivery to start all ready tickets. Reuse verified evidence for unaffected work. On scoped rework cite supportingEvidence.reworkScope with ticketIds and ref.',
+        'implementation-gate': 'For scoped rework cite supportingEvidence.reworkScope with ticketIds and ref. Omit it if the impact is uncertain.'
+      }[id];
       const purpose = waitingForStart ? 'Wait for the operator to request PolyForge Juries ' + c.state.runId + ' in chat or run polyforge juries-start --run ' + c.state.runId :
-        [localPurpose || n.purpose, localSpike && spikeExecutionGuidance, acceptanceGuidance, readinessGuidance, selfReviewGuidance].filter(Boolean).join(' ');
+        [localPurpose || n.purpose, localSpike, acceptanceGuidance, readinessGuidance, selfReviewGuidance, optimization].filter(Boolean).join(' ');
       return { ...n, ...(purpose && { purpose }), fields, rules,
+        ...(repair(c.state, id) && { repair: repair(c.state, id) }),
         ...(role && { harnessAgentRole: role }), reviewPacket: packet, methods: c.definition.workflowMethods?.[c.graph.id] || [] };
     }),
   };
@@ -775,6 +790,7 @@ export function reviewBrief(opts, nodeId, { observations = false } = {}) {
     if (Object.keys(facts).length) measurements.push({ kind: record.name, version: record.version, facts });
   }
   return { runId: state.runId, revision: state.revision, graphId: graph.id, graphVersion: graph.version,
+    ...(repair(state, nodeId) && { repair: repair(state, nodeId) }),
     nodeId, attempt, supervisorRole: node.review.supervisorRole, candidateRefs, ...(observations && { measurements }),
     ...(graph.id === 'implementation' && graph.version === '0.1.15' && nodeId === 'inspect-spike' && {
       scopeReview: 'Reject full regression, duplicate checks or acceptance matrices hidden in a probe. Verify ordinary tests cannot resolve the uncertainty, each probe can change the decision, and the budget and early stop are minimal.'
@@ -819,7 +835,7 @@ function nextRoute(state, node, opts) {
   if (state.graphId === 'codebase-grooming' && nodeId === 'first-assessment')
     return { nodeId, action: 'dispatch', subagent: { freshContext: true, readOnly: true, withhold: ['le_self_review'],
       declare: ['actor', 'session', 'isolationEvidence'], inputs: ['grooming_report', 'audit_scope', 'check_manifest'] }, instruction: node.purpose };
-  if ((state.graphId === prJuries || (state.graphId === 'implementation' && ['0.1.14', '0.1.15'].includes(state.graphVersion))) && councilSeats.includes(nodeId)) {
+  if ((state.graphId === prJuries || (state.graphId === 'implementation' && ['0.1.14', '0.1.15', '0.1.16'].includes(state.graphVersion))) && councilSeats.includes(nodeId)) {
     if (!councilStarted(state)) return { nodeId, action: 'wait-juries-start', reason: node.purpose };
     if (state.approvalMode === 'harness' && !personalModels(state) && !state.reviewCatalog) {
       const { repository, pullNumber, headSha } = councilPull(state);
@@ -885,6 +901,12 @@ export function hook(opts, { brief = false, target } = {}) {
     if (brief) route.owner = ['wait-human','wait-juries-start','wait-seat'].includes(route.action) ? 'human-owner' :
       route.action === 'review' ? (node.harnessAgentRole || (s.approvalMode === 'harness' && node.review?.decisionType ?
         'human-owner' : node.review?.supervisorRole)) : node.role;
+    if (brief && enabled(s)) {
+      if (node.seat) route.seat = true;
+      if (route.action === 'review' && node.review?.decisionType && (!node.rules.length ||
+          node.rules.some(r => r.requiresHuman || (r.allowedKinds && !r.allowedKinds.includes('agent')))))
+        route.owner = 'human-owner';
+    }
     return route;
   }) : [];
   const discovery = s.approvalMode === 'harness' && !personalModels(s) && s.reviewCatalog?.source !== 'host' &&
@@ -1002,6 +1024,13 @@ export function submit(opts, payload) {
       (!observer?.roles.includes('evidence-attestor') || !payload.attestation.claims.executionVerified)
     )
       fail('Model seats need a signed observation of the actual execution');
+    if (enabled(c.state) && n.id === 'run-spike') {
+      const plan = c.state.artifacts.spike_plan;
+      const ref = payload.artifacts.spike_conclusion?.value?.executionRef;
+      if (!plan || plan.actor === payload.actor || plan.session === payload.session || typeof ref !== 'string' || !ref.trim())
+        fail('Spike requires a distinct developer, session and executionRef');
+    }
+    requireRepair(c.state, n, payload.artifacts);
     checkDomain({
       ...c,
       node: n,
@@ -1084,7 +1113,7 @@ export function submit(opts, payload) {
       ...(deferClaims && { confirmation: 'owner-review' }),
       ...(verified.hostObservation && { hostObservation: verified.hostObservation }),
     });
-    event(c.state, 'submit', { nodeId: n.id, actor: payload.actor, session: payload.session, attempt });
+    event(c.state, 'submit', { ...(enabled(c.state) && { needsReview: !!n.review }), nodeId: n.id, actor: payload.actor, session: payload.session, attempt });
     if (n.review)
       c.state.pendingReview = {
         ...(c.state.pendingReview || {}),
@@ -1153,7 +1182,7 @@ export function startCouncilForPull(opts, number) {
       if (state.packId !== 'adlc' || state.graphId !== 'implementation' || !state.completed || !Array.isArray(state.active) ||
           !sameCouncilPull(councilPull(state), subject)) continue;
       try { for (const author of councilAuthors(state)) if (author) authors.add(author); } catch { continue; }
-      if (!['0.1.14', '0.1.15'].includes(state.graphVersion) || state.handoff || state.childOf ||
+      if (!['0.1.14', '0.1.15', '0.1.16'].includes(state.graphVersion) || state.handoff || state.childOf ||
           state.releaseId !== path.basename(path.resolve(opts.releaseRoot || defaultRelease))) continue;
       if (state.active.some(id => councilSeats.includes(id)) || state.active.includes(publisher) || state.completed[publisher])
         candidates.push(state);
@@ -1249,6 +1278,8 @@ export function review(opts, proposal) {
     else {
       if ((c.state.attempts[n.id] || 0) >= (n.review.maxSelfReviews || 0))
         fail('Review rework limit reached');
+      if (enabled(c.state) && n.id === 'build-tickets')
+        c.state.buildRepair = captureRepair(c.state, n.id, pending.attempt, payload.supportingEvidence?.reworkScope);
       retainLegacySubmissionAttestation(c.state, n.id);
       for (const [key, a] of Object.entries(c.state.artifacts))
         if (a.nodeId === n.id) delete c.state.artifacts[key];
@@ -1789,6 +1820,10 @@ export function decide(opts, proposal) {
       const count = (c.state.reworks?.[n.id] || 0) + 1;
       if (!n.reworkTarget || count > (n.maxReworks ?? 3)) fail('Rework limit reached or target missing');
       c.state.reworks = { ...(c.state.reworks || {}), [n.id]: count };
+      if (enabled(c.state) && n.id === 'implementation-gate') {
+        delete c.state.buildRepair;
+        c.state.deliveryRepair = captureRepair(c.state, n.reworkTarget, count, checked.supportingEvidence?.reworkScope);
+      }
       const affected = new Set(
         c.graph.nodes.filter((x) => canReach(c.graph, [n.reworkTarget], x.id, null)).map((x) => x.id),
       );
@@ -1813,6 +1848,7 @@ export function decide(opts, proposal) {
       authority: owner ? payload.authority : { keyId: payload.authority.keyId, signature: payload.authority.signature },
     });
     event(c.state, 'decision', {
+      ...(enabled(c.state) && n.reworkTarget && { target: n.reworkTarget }),
       nodeId: n.id,
       outcome: payload.outcome,
       actor: payload.actor,
