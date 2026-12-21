@@ -76,7 +76,7 @@ test('repair excludes downstream and overlapping paths, fails closed and revalid
   assert.equal(reusable(state,{...plan,version:'2'}).size,0);
   const first = await coordinate(state,view,pass);
   assert.ok(!first.jobs.some(j => j.ticketId === 'b' && j.phase === 'develop'));
-  const second = await coordinate(state,view,j => j.phase === 'verify-reuse' ? {id:j.id,status:'invalid'} : pass(j));
+  const second = await coordinate(state,view,j => j.phase === 'verify-reuse' ? {...pass(j),status:'invalid'} : pass(j));
   assert.ok(second.jobs.some(j => j.ticketId === 'b' && j.phase === 'develop'));
   plan.tickets[1].likelyFiles = ['src/a'];
   assert.equal(reusable(state,plan).size,0);
@@ -92,7 +92,7 @@ test('build review supersedes old gate scope and a failed reuse check invalidate
   state.deliveryRepair = captureRepair(state,'ready',1,{ref:'gate',ticketIds:['a']});
   state.buildRepair = captureRepair(state,'build-tickets',1,{ref:'review',ticketIds:['b']});
   const result = await coordinate(state,view,job => job.phase === 'verify-reuse' && job.ticketId === 'a'
-    ? {id:job.id,status:'invalid'} : pass(job));
+    ? {...pass(job),status:'failed'} : pass(job));
   assert.deepEqual(result.jobs.filter(j => j.phase === 'verify-reuse').map(j => j.ticketId), ['a']);
   assert.deepEqual(result.jobs.filter(j => j.phase === 'develop').map(j => j.ticketId).sort(), ['a','b','c','d']);
 });
@@ -194,4 +194,55 @@ test('only host policy can separate checks and protected checks cannot be adviso
   assert.throws(() => createGhRepositoryAdapter('.', {run,checkPolicy:() => ({
     required:['build'],advisory:['bench'],protectedChecks:['bench']
   })}).checks(input), /protected/);
+});
+
+test('reversing receipt order cannot start two writers across passes', async () => {
+  const {state,view,plan} = fixture();
+  plan.tickets[3] = {...ticket('d','b'),likelyFiles:['src/c']};
+  const run = round => coordinate(state,view,async job => {
+    if (round === 2 && job.ticketId === 'a') await new Promise(resolve => setImmediate(resolve));
+    if ((round === 1 && job.ticketId === 'b') || (round < 3 && job.ticketId === 'c'))
+      return {id:job.id,status:'running'};
+    return pass(job);
+  });
+  for (const round of [1,2]) {
+    const {jobs} = await run(round);
+    assert.ok(jobs.some(j => j.ticketId === 'c'));
+    assert.ok(!jobs.some(j => j.ticketId === 'd'));
+  }
+  assert.ok((await run(3)).jobs.some(j => j.ticketId === 'd'));
+});
+
+test('contradictory ledger groups and unsafe path segments disable reuse', async () => {
+  const {state,view,plan} = fixture();
+  const done = plan.tickets.map(t => ({ticketId:t.id,greenCommit:sha,selfReviewRef:'r',functional:{outcome:'pass',evidenceRef:'log'}}));
+  for (const key of ['notDone','skipped','blocked','unverified']) {
+    state.artifacts.completion_ledger = {value:{done,[key]:[{ticketId:'b'}]}};
+    assert.equal(captureRepair(state,'ready',1,{ref:'r',ticketIds:['a']}).scope,undefined);
+  }
+  state.deliveryRepair = {plan,done,scope:{ticketIds:['a']}};
+  for (const file of ['src/a ','src /a',123]) {
+    plan.tickets[1].likelyFiles = [file];
+    assert.equal(reusable(state,plan).size,0);
+    assert.deepEqual((await coordinate(state,view)).jobs.map(j=>j.ticketId),['a']);
+  }
+});
+
+test('failed checks for a wrong or missing commit cannot produce notDone', async () => {
+  const {state,view} = fixture();
+  for (const headSha of [undefined,'b'.repeat(40)]) {
+    const {jobs} = await coordinate(state,view,j => j.phase === 'functional' && j.ticketId === 'a'
+      ? {id:j.id,status:'failed',headSha} : pass(j));
+    assert.ok(jobs.some(j=>j.error?.includes('stale')));
+    assert.ok(!jobs.some(j=>j.phase === 'ledger'));
+  }
+});
+
+test('model discovery holds only seats', async () => {
+  const {state,view} = fixture();
+  view.modelDiscovery = 'discover';
+  view.routes = [{nodeId:'seat',seat:true,action:'dispatch'},{nodeId:'other',action:'dispatch'}];
+  const result = await coordinate(state,view);
+  assert.deepEqual(result.jobs.map(j=>j.nodeId),['other']);
+  assert.deepEqual(result.waits,[{nodeId:'seat',reason:'discover'}]);
 });

@@ -355,6 +355,11 @@ test('imports every reviewed product contract from the exact committed baseline'
         assert.doesNotMatch(purpose, /child issue|heartbeat/);
       }
       const artifacts = { [kind]: { version: '1', value } };
+      if (task === 'run-spike' && outcome === 'pe') {
+        const invalid = join(project,'.git','invalid-spike.json');
+        writeFileSync(invalid,json({nodeId:task,actor:'author',session:task,artifacts}));
+        assert.match(invoke('submit','--run',runId,'--data',invalid).stderr,/distinct developer/);
+      }
       const actor = task === 'run-spike' ? 'developer' : 'author';
       const submitted = step('submit', { nodeId: task, actor, session: task, artifacts });
       assert.deepEqual(submitted.active, [gate]);

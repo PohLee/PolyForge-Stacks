@@ -33,19 +33,33 @@ export function requireRepair(state, node, artifacts) {
 
 export function captureRepair(state, target, rounds, scope) {
   const plan = state.artifacts.technical_tickets?.value;
-  const done = state.artifacts.completion_ledger?.value?.done;
+  const ledger = state.artifacts.completion_ledger?.value;
+  const done = ledger?.done;
   const ids = scope?.ticketIds;
   const result = { target, rounds };
   if (!text(scope?.ref) || !Array.isArray(ids) || !ids.length || !Array.isArray(done) ||
       !ids.every(id => plan?.tickets?.some(t => t.id === id))) return result;
+  const seen = new Set();
+  const planned = new Set(plan.tickets.map(t => t.id));
+  for (const key of ['done','notDone','blocked','unverified','skipped']) {
+    if (ledger[key] === undefined) continue;
+    if (!Array.isArray(ledger[key])) return result;
+    for (const row of ledger[key]) {
+      if (!planned.has(row?.ticketId) || seen.has(row.ticketId)) return result;
+      seen.add(row.ticketId);
+    }
+  }
   return { ...result, scope, plan, done };
 }
 
 export function paths(ticket) {
   const files = [];
-  for (const raw of ticket.likelyFiles ?? []) {
+  if (!Array.isArray(ticket.likelyFiles)) return [];
+  for (const raw of ticket.likelyFiles) {
+    if (!text(raw)) return [];
     const path = raw.replaceAll('\\','/').toLowerCase();
     if (!text(path) || path.startsWith('/') || /[:*?]|(^|\/)\.\.(\/|$)/.test(path)) return [];
+    if (path.split('/').some(p => p !== p.trim() || (p !== '.' && p.endsWith('.')))) return [];
     const file = path.split('/').filter(p => p && p !== '.').join('/');
     if (!file) return [];
     files.push(file);

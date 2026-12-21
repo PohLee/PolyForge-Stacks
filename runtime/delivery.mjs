@@ -40,25 +40,26 @@ function validate(rows, key, dependencies) {
   if (!Array.isArray(rows) || !rows.length) throw Error('Expected a nonempty list');
   const ids = new Set(rows.map(r => r[key]));
   if (ids.size !== rows.length || [...ids].some(id => typeof id !== 'string' || !id.trim())) throw Error('Invalid or duplicate ID');
-  const remaining = new Set(ids);
+  const remaining = new Set(ids), ordered = [];
   while (remaining.size) {
     const count = remaining.size;
     for (const row of rows) {
       const deps = row[dependencies] ?? [];
       if (!Array.isArray(deps) || deps.some(d => !ids.has(d))) throw Error('Unknown dependency');
-      if (!deps.some(d => remaining.has(d))) remaining.delete(row[key]);
+      if (!deps.some(d => remaining.has(d)) && remaining.delete(row[key])) ordered.push(row);
     }
     if (remaining.size === count) throw Error('Dependency cycle');
   }
+  return ordered;
 }
 
 async function build(state, enqueue, waits) {
   const plan = state.artifacts.technical_tickets?.value;
   if (!state.completed['plan-tickets'] || !plan) throw Error('Reviewed plan required');
-  validate(plan.tickets, 'id', 'blockedBy');
+  const ordered = validate(plan.tickets, 'id', 'blockedBy');
   const reuse = reusable(state, plan);
-  const done = new Map(), busy = new Set(), blocked = new Set();
-  const files = paths;
+  const done = new Map(), blocked = new Set();
+  const files = new Map(ordered.map(t => [t,paths(t)]));
   const overlaps = (a,b) => !a.length || !b.length || a.some(x => b.some(y =>
     x === y || x.startsWith(y + '/') || y.startsWith(x + '/') || /[*?]/.test(x+y)));
   for (const t of plan.tickets) if (t.blockedPrerequisites?.length) blocked.add(t.id);
@@ -66,11 +67,13 @@ async function build(state, enqueue, waits) {
     size = blocked.size;
     for (const t of plan.tickets) if (t.blockedBy.some(id => blocked.has(id))) blocked.add(t.id);
   }
-  const remaining = plan.tickets.filter(t => !blocked.has(t.id));
+  // Orient conflicts in a stable topological order so replay cannot reverse two writers.
+  const predecessors = new Map(ordered.map((t,i) => [t,ordered.slice(0,i)
+    .filter(other => overlaps(files.get(t),files.get(other))).map(other => other.id)]));
+  const remaining = ordered.filter(t => !blocked.has(t.id));
   const pending = new Map(), failed = new Map();
   function failTicket(t, receipts) {
     failed.set(t.id, { ticketId: t.id, receipts: receipts.map(r => r.id) });
-    busy.delete(t);
     waits.push({ ticketId: t.id, reason: 'failed ticket needs lead review' });
     for (let size = -1; size !== blocked.size;) {
       size = blocked.size;
@@ -80,8 +83,8 @@ async function build(state, enqueue, waits) {
   while (remaining.length || pending.size) {
     const ready = [];
     for (const t of remaining) {
-      if (blocked.has(t.id) || !t.blockedBy.every(id => done.has(id)) || [...busy].some(b => overlaps(files(t), files(b)))) continue;
-      busy.add(t);
+      if (blocked.has(t.id) || !t.blockedBy.every(id => done.has(id)) ||
+          predecessors.get(t).some(id => !done.has(id) && !failed.has(id) && !blocked.has(id))) continue;
       ready.push(t);
     }
     for (const t of ready) pending.set(t, (async () => {
@@ -93,10 +96,9 @@ async function build(state, enqueue, waits) {
         const receipt = await enqueue('verify-reuse', { ...base, headSha: previous.greenCommit, evidence: previous });
         if (receipt.status === 'done') {
           done.set(t.id, { ticketId: t.id, headSha: previous.greenCommit, reused: receipt.id });
-          busy.delete(t);
           return;
         }
-        if (receipt.status !== 'invalid') return;
+        if (receipt.error || !['invalid','failed'].includes(receipt.status)) return;
       }
       const dev = await enqueue('develop', { ...base, isolatedWorktree: true });
       if (dev.status === 'failed' && !dev.error) return failTicket(t,[dev]);
@@ -107,12 +109,11 @@ async function build(state, enqueue, waits) {
         return failTicket(t,checks);
       if (!checks.every(c => c.status === 'done')) return;
       done.set(t.id, { ticketId: t.id, headSha: dev.headSha, receipts: checks.map(c => c.id) });
-      busy.delete(t);
     })().then(() => t));
     if (!pending.size) break;
     pending.delete(await Promise.race(pending.values()));
   }
-  for (const t of remaining) waits.push({ ticketId: t.id, reason: 'dependency or shared file' });
+  for (const t of remaining) waits.push({ ticketId: t.id, reason: blocked.has(t.id) ? 'failed dependency' : 'dependency or shared file' });
   if (done.size + failed.size + blocked.size === plan.tickets.length)
     await enqueue('ledger', { nodeId: 'build-tickets', repair: repair(state,'build-tickets'), tickets: plan.tickets.map(t => done.get(t.id)).filter(Boolean), notDone: plan.tickets.map(t => failed.get(t.id)).filter(Boolean), blocked: plan.tickets.filter(t => blocked.has(t.id)).map(t => t.id) });
 }
@@ -134,8 +135,8 @@ export async function coordinate(state, view, send) {
       const receipt = await send({ ...job, id });
       if (receipt?.id !== id || !['accepted','running','done','waiting','failed','invalid'].includes(receipt.status) ||
           (receipt.status === 'invalid' && phase !== 'verify-reuse') ||
-          (receipt.status === 'done' && ((phase === 'develop' && !commit(receipt.headSha)) ||
-            (data.headSha && receipt.headSha !== data.headSha)))) throw Error('Invalid or stale delivery receipt');
+          (receipt.status === 'done' && phase === 'develop' && !commit(receipt.headSha)) ||
+          (data.headSha && receipt.headSha !== data.headSha)) throw Error('Invalid or stale delivery receipt');
       for (const key of ['queueMs','executionMs']) if (Number.isSafeInteger(receipt[key]) && receipt[key] >= 0)
         result.metrics[key] = (result.metrics[key] ?? 0) + receipt[key];
       return Object.assign(row, { status: receipt.status, headSha: receipt.headSha });
@@ -175,6 +176,7 @@ function inspect(opts) {
       opts.releaseRoot = root;
       break;
     }
+    if (!opts.releaseRoot) throw Error('Pinned release unavailable');
   }
   const view = hook(opts, { brief: true });
   const { state } = readCheckpoint(opts);

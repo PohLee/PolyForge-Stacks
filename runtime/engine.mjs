@@ -708,6 +708,7 @@ function workflowStatus(opts) {
       }[n.id];
       const waitingForStart = councilGraph(c.graph) && councilSeats.includes(id) && !councilStarted(c.state);
       const optimization = enabled(c.state) && {
+        'run-spike': 'Use a distinct developer actor and session and record executionRef on spike_conclusion.',
         'plan-tickets': 'Record exact likelyFiles and only true dependencies. Keep unrelated tickets independently dispatchable.',
         'build-tickets': 'Use delivery to start all ready tickets. Reuse verified evidence for unaffected work. On scoped rework cite supportingEvidence.reworkScope with ticketIds and ref.',
         'implementation-gate': 'For scoped rework cite supportingEvidence.reworkScope with ticketIds and ref. Omit it if the impact is uncertain.'
