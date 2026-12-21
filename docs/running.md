@@ -88,7 +88,7 @@ polyforge sign-start --stack adlc --graph implementation --version 0.1.13 --mode
 polyforge start --stack adlc --graph implementation --version 0.1.13 --mode assisted --run implementation-example --inputs implementation-input.json --attestation start-attestation.json
 ```
 
-In assisted mode the CTO reviews the spike plan and the Principal Engineer reviews the resulting report. Each reviews the exact candidate in an independent execution. In a harness run, submit the actual reviewer identity and session. In a signed run, use `sign-decision` and `review`. The Principal Engineer then routes the reviewed result to ticket planning, engineering follow-up or product follow-up. Decisions reserved for a human still require the owner's confirmation or signature under the run's approval method. Product spike returns need a CPO agent signer in signed assisted mode. In every mode the assigned supervisor can accept a handoff receipt and close the source run. This acknowledges ownership of the follow-up item. A new experiment or change of scope requires separate authorization. Mode selection happens at start.
+In implementation 0.1.16, the CTO reviews readiness. Submit the plan and result directly to the Principal Engineer's routing decisions. In earlier assisted versions the CTO reviews the spike plan and the Principal Engineer reviews the resulting report. Each reviews the exact candidate in an independent execution. In a harness run, submit the actual reviewer identity and session. In a signed run, use `sign-decision` and `review`. The Principal Engineer then routes the reviewed result to ticket planning, engineering follow-up or product follow-up. Decisions reserved for a human still require the owner's confirmation or signature under the run's approval method. Product spike returns need a CPO agent signer in signed assisted mode. In every mode the assigned supervisor can accept a handoff receipt and close the source run. This acknowledges ownership of the follow-up item. A new experiment or change of scope requires separate authorization. Mode selection happens at start.
 
 ## Import a local owner-approved contract revision
 
@@ -128,11 +128,11 @@ In a personal harness, assisted and autonomous starts ask the owner to confirm t
 
 ## Decide whether a spike is needed
 
-Implementation 0.1.13 starts with a short PE readiness assessment and independent CTO review. Use a spike when a material technical uncertainty can change the implementation decision and a bounded experiment can resolve it. State the decision, competing outcomes, falsifiable hypothesis and threshold. Use the current spec and repository evidence to decide. Honor any experiment required by the approved contract. Work with a known design and behavior that ordinary implementation tests can verify goes directly to ticket planning. Missing services, fixtures, a product decision or permissions are prerequisites to resolve.
+Implementation 0.1.13 through 0.1.16 starts with a short PE readiness assessment and independent CTO review. Use a spike when a material technical uncertainty can change the implementation decision and a bounded experiment can resolve it. State the decision, competing outcomes, falsifiable hypothesis and threshold. Use the current spec and repository evidence to decide. Honor any experiment required by the approved contract. Work with a known design and behavior that ordinary implementation tests can verify goes directly to ticket planning. Missing services, fixtures, a product decision or permissions are prerequisites to resolve.
 
 Read the pinned product and technical contracts and inspect the actual base commit and relevant integration evidence. Submit `spike_readiness` with `id`, `version`, `outcome`, `baseCommit`, `reason`, `evidenceRefs` and `prerequisites`. Each prerequisite records `capabilityId`, `owner`, `trackingRef`, `acceptance` and `status` (`missing` or `verified`). Verified rows require `evidenceRefs`. Keep one durable project work item per capability and cite its same tracking reference in every dependent contract. For a Paperclip work plan, give the capability one work-item ID and reference it with `dependsOn` from each consumer. Record the artifacts and successful terminal required by the capability work item.
 
-- `ready` prepares the detailed spike plan, which carries the same `baseCommit`, then follows the existing review and experiment gates.
+- `ready` prepares a spike plan on the same `baseCommit`. For 0.1.16 follow [Rework and feasibility experiments](#rework-and-feasibility-experiments).
 - `skip` goes to ticket planning using the evidence already available.
 - `blocked` records the dependencies and closes with `spike_prerequisites_blocked` before allocating experiment work. Once the real capability passes its acceptance check, assess the current base again in a newly authorized run.
 
@@ -344,7 +344,7 @@ environment. A plan without capacity requirements declares an empty array.
 
 ### Ticket self-review pilot
 
-For a new `implementation@0.1.15` run select `"ticketAcceptance":{"version":2}` in the input before signing or starting. This includes the functional and capacity checks above. Keep `criteria` and `capacityCriteria` empty for functional-only work. Leave existing checkpoints and their recorded inputs in place.
+For a new `implementation@0.1.16` run select `"ticketAcceptance":{"version":2}` in the input before signing or starting. This includes the functional and capacity checks above. Keep `criteria` and `capacityCriteria` empty for functional-only work. Leave existing checkpoints and their recorded inputs in place.
 
 * At planning, name a `focusedCheck` on tickets with a specific risk, such as an unauthorized role, a migration from old data, concurrent writes or currency rounding at a boundary. The independent plan reviewer checks the scope. An ordinary ticket needs only its existing `acceptanceCheck`.
 * At build, check the ticket diff once against its acceptance conditions. When it passes, the existing `selfReviewRef` may cite the same evidence as `functional.evidenceRef`. Keep the red and green commits and worktree in the done row. Add `selfReviewMs`, the measured active time spent on author review and any targeted rechecks. Exclude implementation and time waiting for another reviewer. A passing ordinary ticket is ready for handoff.
@@ -444,7 +444,7 @@ run. The report carries no approval, completion, or capacity certification.
 
 ## PolyForge Juries for project PRs
 
-For `implementation@0.1.14` and `0.1.15`, the integration task records the project PR and its commit. Completing the independent implementation review makes three code-review seats ready for that commit.
+For `implementation@0.1.14` through `0.1.16`, the integration task records the project PR and its commit. Completing the independent implementation review makes three code-review seats ready for that commit.
 
 Paperclip dispatches the three seats automatically. In a standalone agent harness, the hook reports `wait-juries-start`. To start the review from chat, send `PolyForge Juries <run-id>` as its own message, for example `PolyForge Juries implement-platform-r3`. A harness with the installed PolyForge instructions can also act on an explicit request in your own language that names the run. The terminal equivalent is `polyforge juries-start --run ID`. Assisted runs also wait for this request. The harness reads `polyforge hook --run ID` after that command and launches one fresh read-only child per seat. Repeating the start for the same reviewed candidate is idempotent. A signed run takes the three seat identities and models from its trusted authority inventory. A personal run declares each seat's actual model and vendor when it submits the opinion.
 
@@ -620,11 +620,13 @@ These checks verify structure and matching IDs. Reviewers must still verify sour
 
 ## Rework and feasibility experiments
 
-New contracted runs default to implementation@0.1.15. A rejected implementation returns to assess-spike-readiness. Reuse the review findings and check the current base. Skip straight to ticket planning when ordinary tests cover the defect and the contract permits it. Record missing prerequisites as blocked. Existing pinned graphs retain their original routes. If 0.1.14 is stranded at inspect-spike after skip, preserve its evidence and start an authorized successor on 0.1.15 with the current reviewed contract pins.
+New contracted runs default to implementation@0.1.16. A rejected implementation returns to assess-spike-readiness. Reuse the review findings and check the current base. Skip straight to ticket planning when ordinary tests cover the defect and the contract permits it. Record missing prerequisites as blocked. Existing pinned graphs retain their original routes. If 0.1.14 is stranded at inspect-spike after skip, preserve its evidence and start an authorized successor on 0.1.16 with the current reviewed contract pins.
 
-For ready, submit one hypothesis and threshold with the assessed baseCommit. Explain why ordinary tests cannot decide it in testGap, what would change in decisionImpact and when to stop in stopWhen. List one to three distinct checks as strings in probes. Start with budgetMinutes of 30 and narrow the experiment if it would exceed 60. Reviewers should return plans containing repeated suites or acceptance matrices for revision.
+For 0.1.16, review readiness once. The principal engineer records one hypothesis, one observable threshold and a single minimal experiment in probes, with required=true, the assessed baseCommit and budgetMinutes (normally 15, maximum 60). The readiness rationale is sufficient. Submit the plan and observation directly to their existing routing decisions without self-review packets or additional supervisor reviews. The developer still executes independently. Leave acceptance matrices, fault injection suites and full regression to implementation tickets. File counts and lines changed cannot decide feasibility.
 
-Stop at the first decisive observation or the time limit. Report elapsedMinutes, probesRun and observation with the outcome. Return pe for inconclusive or over-budget work. The runtime validates submitted observations. The executing harness owns the timer and cancellation. Reserve time for the developer to stop probes, report a timeout, close the child issue and exit successfully before the hard limit. A cancelled heartbeat cannot certify a conclusion.
+Pinned 0.1.15 plans still require testGap, decisionImpact, stopWhen and one to three probes, with separate reviews for the plan and observation.
+
+Stop at the first decisive observation or the time limit. Report elapsedMinutes, probesRun and observation with the outcome. Return pe for inconclusive or over-budget work. The runtime validates submitted observations. The executing harness owns the timer and cancellation. On Paperclip, reserve time for the developer to stop probes, report a timeout, close the child issue and exit successfully before the hard limit. A cancelled heartbeat cannot certify a conclusion.
 
 ## Independent Epics
 

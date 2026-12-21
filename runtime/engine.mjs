@@ -40,7 +40,7 @@ import { verifyLocalContractRevision } from './local-contract-revision.mjs';
 import { hasScopedProductPin, verifyInitialImplementationBaseline, verifyScopedProductBaseline } from './initial-contract-baseline.mjs';
 import { projectContractRun, validateDomain } from './domain.mjs';
 import { reviewHandoffs } from '../shared/adlc-creative-team/contracts/review-handoff.mjs';
-import { spikeExecutionGuidance } from '../shared/adlc/target-technical-graphs.mjs';
+import { feasibilityGuidance, spikeExecutionGuidance } from '../shared/adlc/target-technical-graphs.mjs';
 import { previousContractedEntry, targetEntryVersion } from '../shared/adlc/product-method-contracts.mjs';
 import { reviewPacket, validateSelfReviews, validateSupervisorEvidence } from './review-evidence.mjs';
 import { schedulerStatus } from './scheduler-host.mjs';
@@ -455,18 +455,18 @@ export function start({
     fail('Technical design with a v2 baseline pin requires scoped inputs from import-baseline --contract ID');
   if (usesInitialBaseline && usesLocalRevision) fail('Select either an initial baseline or a local contract revision');
   if (usesLocalRevision) {
-    if (definition.id !== 'adlc' || graph.id !== 'implementation' || !['0.1.13', '0.1.14', '0.1.15'].includes(graph.version) ||
+    if (definition.id !== 'adlc' || graph.id !== 'implementation' || !['0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(graph.version) ||
         childOf || !(harnessBaseline || signedAssisted))
-      fail('Reviewed contract revisions require local implementation@0.1.13, 0.1.14 or 0.1.15 with harness or signed assisted approval');
+      fail('Reviewed contract revisions require local implementation@0.1.13, 0.1.14, 0.1.15 or 0.1.16 with harness or signed assisted approval');
   }
   if (usesInitialBaseline) {
     const scopedDesign = scoped && graph.id === 'technical-design' &&
       ['0.1.7', '0.1.8', '0.1.9', '0.1.10'].includes(graph.version);
-    const implementation = graph.id === 'implementation' && ['0.1.11', '0.1.12', '0.1.13', '0.1.14', '0.1.15'].includes(graph.version);
+    const implementation = graph.id === 'implementation' && ['0.1.11', '0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(graph.version);
     if (definition.id !== 'adlc' || !(implementation || scopedDesign) ||
         childOf || !(harnessBaseline || signedAssisted)) {
       if (scoped) fail('Scoped baselines require a supported local technical-design or implementation workflow with harness or signed assisted approval');
-      fail('Reviewed initial baselines require local implementation@0.1.11, 0.1.12, 0.1.13, 0.1.14 or 0.1.15 with harness or signed assisted approval');
+      fail('Reviewed initial baselines require local implementation@0.1.11, 0.1.12, 0.1.13, 0.1.14, 0.1.15 or 0.1.16 with harness or signed assisted approval');
     }
   }
   if (harnessBaseline) {
@@ -629,10 +629,10 @@ export function portableReviewSummary(state) {
   if (record && record.nodeId === route?.receiver && state.ends.some(end => end.nodeId === route.terminal))
     return { reviewHandoff: record.value };
   if (state?.packId !== 'adlc') return {};
-  if (state.graphId === 'implementation' && ['0.1.13', '0.1.14', '0.1.15'].includes(state.graphVersion) &&
+  if (state.graphId === 'implementation' && ['0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(state.graphVersion) &&
       state.ends.some(end => end.output === 'spike_prerequisites_blocked'))
     return { spikeReadiness: state.artifacts.spike_readiness.value };
-  if (state.graphId === 'implementation' && ['0.1.12', '0.1.13', '0.1.14', '0.1.15'].includes(state.graphVersion)) {
+  if (state.graphId === 'implementation' && ['0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(state.graphVersion)) {
     const receipt = state.artifacts.spike_return_receipt?.value;
     if (receipt && state.ends.some(end => end.output === 'return_to_' + receipt.outcome)) {
       const { sourceDecisionId, outcome, ownerId, trackingRef, nextAction, resumeWhen, dependencies, evidenceRefs } = receipt;
@@ -679,10 +679,11 @@ function workflowStatus(opts) {
       const role = (pending || n.type === 'decision') && harnessAgentRole(c.state, n, rules);
       const packet = pending && n.review?.decisionType ? reviewPacket(c.state, id, pending.attempt) : undefined;
       // Portable execution stays local regardless of how the contract was admitted.
-      const portableImplementation = c.graph.id === 'implementation' && c.graph.version === '0.1.15';
+      const portableImplementation = c.graph.id === 'implementation' && ['0.1.15', '0.1.16'].includes(c.graph.version);
       const local = portableImplementation || c.state.initialContractBaseline || c.state.localContractRevision;
-      const reviewedPlan = ['0.1.13', '0.1.14', '0.1.15'].includes(c.graph.version) && n.id === 'inspect-spike';
-      const localSpike = portableImplementation && n.id === 'run-spike';
+      const reviewedPlan = ['0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(c.graph.version) && n.id === 'inspect-spike';
+      const localSpike = portableImplementation && n.id === 'run-spike' &&
+        (c.graph.version === '0.1.16' ? feasibilityGuidance : spikeExecutionGuidance);
       const localPurpose = local && !reviewedPlan && localImplementationPurpose[n.id];
       const acceptanceGuidance = c.state.inputs?.ticketAcceptance && {
         'plan-tickets': 'Assign the preregistered capacityCriteria IDs and review functional and capacity checks separately.',
@@ -700,7 +701,7 @@ function workflowStatus(opts) {
       }[n.id];
       const waitingForStart = councilGraph(c.graph) && councilSeats.includes(id) && !councilStarted(c.state);
       const purpose = waitingForStart ? 'Wait for the operator to request PolyForge Juries ' + c.state.runId + ' in chat or run polyforge juries-start --run ' + c.state.runId :
-        [localPurpose || n.purpose, localSpike && spikeExecutionGuidance, acceptanceGuidance, readinessGuidance, selfReviewGuidance].filter(Boolean).join(' ');
+        [localPurpose || n.purpose, localSpike, acceptanceGuidance, readinessGuidance, selfReviewGuidance].filter(Boolean).join(' ');
       return { ...n, ...(purpose && { purpose }), fields, rules,
         ...(role && { harnessAgentRole: role }), reviewPacket: packet, methods: c.definition.workflowMethods?.[c.graph.id] || [] };
     }),
@@ -819,7 +820,7 @@ function nextRoute(state, node, opts) {
   if (state.graphId === 'codebase-grooming' && nodeId === 'first-assessment')
     return { nodeId, action: 'dispatch', subagent: { freshContext: true, readOnly: true, withhold: ['le_self_review'],
       declare: ['actor', 'session', 'isolationEvidence'], inputs: ['grooming_report', 'audit_scope', 'check_manifest'] }, instruction: node.purpose };
-  if ((state.graphId === prJuries || (state.graphId === 'implementation' && ['0.1.14', '0.1.15'].includes(state.graphVersion))) && councilSeats.includes(nodeId)) {
+  if ((state.graphId === prJuries || (state.graphId === 'implementation' && ['0.1.14', '0.1.15', '0.1.16'].includes(state.graphVersion))) && councilSeats.includes(nodeId)) {
     if (!councilStarted(state)) return { nodeId, action: 'wait-juries-start', reason: node.purpose };
     if (state.approvalMode === 'harness' && !personalModels(state) && !state.reviewCatalog) {
       const { repository, pullNumber, headSha } = councilPull(state);
@@ -1153,7 +1154,7 @@ export function startCouncilForPull(opts, number) {
       if (state.packId !== 'adlc' || state.graphId !== 'implementation' || !state.completed || !Array.isArray(state.active) ||
           !sameCouncilPull(councilPull(state), subject)) continue;
       try { for (const author of councilAuthors(state)) if (author) authors.add(author); } catch { continue; }
-      if (!['0.1.14', '0.1.15'].includes(state.graphVersion) || state.handoff || state.childOf ||
+      if (!['0.1.14', '0.1.15', '0.1.16'].includes(state.graphVersion) || state.handoff || state.childOf ||
           state.releaseId !== path.basename(path.resolve(opts.releaseRoot || defaultRelease))) continue;
       if (state.active.some(id => councilSeats.includes(id)) || state.active.includes(publisher) || state.completed[publisher])
         candidates.push(state);

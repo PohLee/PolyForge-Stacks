@@ -4,7 +4,7 @@ import { independentModels } from '../review-diversity.mjs';
 export const councilSeats = ['council-a', 'council-b', 'council-c'];
 export const opinionKind = seat => 'code_review_' + seat.slice(-1);
 export const publisher = 'publish-code-council';
-export const councilGraph = graph => graph.id === 'implementation' && ['0.1.14', '0.1.15'].includes(graph.version);
+export const councilGraph = graph => graph.id === 'implementation' && ['0.1.14', '0.1.15', '0.1.16'].includes(graph.version);
 const requireFact = (ok, message) => { if (!ok) throw new Error(message); };
 const text = s => typeof s === 'string' && !!s.trim();
 const digest = s => createHash('sha256').update(s).digest('hex');

@@ -21,11 +21,11 @@ test('published pack registers with the core validator and has the lifecycle inv
     'external-intel-rerank', 'requirements-baseline', 'requirements-baseline', 'requirements-baseline',
     'technical-design', 'implementation', 'verification', 'code-delivery', 'bug-fast-lane', 'verification',
     'architecture-improvement', 'technical-design', 'retro-correct', 'retro-correct', 'technical-design', 'technical-design', 'implementation', 'verification', 'bug-fast-lane',
-    'technical-design', 'technical-design', 'implementation', 'verification', 'technical-design', 'technical-design', 'implementation', 'implementation', 'technical-design', 'technical-design', 'verification', 'implementation', 'implementation', 'implementation', 'implementation', 'implementation-continue',
+    'technical-design', 'technical-design', 'implementation', 'verification', 'technical-design', 'technical-design', 'implementation', 'implementation', 'technical-design', 'technical-design', 'verification', 'implementation', 'implementation', 'implementation', 'implementation', 'implementation', 'implementation-continue',
     'codebase-grooming', 'maintenance-change'
   ]);
   assert.equal(Object.keys(pack.roles).length, 10);
-  assert.equal(new Set(pack.graphs.map(graph => `${graph.id}@${graph.version}`)).size, 56);
+  assert.equal(new Set(pack.graphs.map(graph => `${graph.id}@${graph.version}`)).size, 57);
 });
 
 test('all ADLC roles reference the same bundled sandboxed execution skill', () => {
@@ -99,7 +99,7 @@ test('ADLC department heads report to the company CEO without changing review es
     assert.match(role.documents.role, /## Artifact review\n\nDefault review escalation role:/);
     assert.match(role.documents.instruction, /organizational reporting line.*Graph node/s);
   }
-  assert.deepEqual(pack.graphs.filter(graph => graph.id !== 'small-change').map(graph => graph.version), ['0.2.2', '0.2.3', '0.1.7', '0.1.7', '0.1.0', '0.1.0', '0.1.0', '0.1.1', '0.1.0', '0.1.0', '0.1.1', '0.1.0', '0.1.0', '0.1.0', '1.0.1', '1.0.0', '1.0.13', '1.0.14', '0.1.0', '0.1.2', '0.1.3', '0.1.4', '0.1.1', '0.1.8', '0.1.8', '0.1.1', '0.1.0', '0.1.9', '0.1.0', '0.1.2', '0.1.1', '0.1.0', '0.1.3', '0.1.4', '0.1.9', '0.1.10', '0.1.1', '0.1.5', '0.1.6', '0.1.10', '0.1.11', '0.1.7', '0.1.8', '0.1.11', '0.1.12', '0.1.9', '0.1.10', '0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.2.0', '0.1.0', '0.1.0', '0.1.0']);
+  assert.deepEqual(pack.graphs.filter(graph => graph.id !== 'small-change').map(graph => graph.version), ['0.2.2', '0.2.3', '0.1.7', '0.1.7', '0.1.0', '0.1.0', '0.1.0', '0.1.1', '0.1.0', '0.1.0', '0.1.1', '0.1.0', '0.1.0', '0.1.0', '1.0.1', '1.0.0', '1.0.13', '1.0.14', '0.1.0', '0.1.2', '0.1.3', '0.1.4', '0.1.1', '0.1.8', '0.1.8', '0.1.1', '0.1.0', '0.1.9', '0.1.0', '0.1.2', '0.1.1', '0.1.0', '0.1.3', '0.1.4', '0.1.9', '0.1.10', '0.1.1', '0.1.5', '0.1.6', '0.1.10', '0.1.11', '0.1.7', '0.1.8', '0.1.11', '0.1.12', '0.1.9', '0.1.10', '0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16', '0.2.0', '0.1.0', '0.1.0', '0.1.0']);
   assert.equal(pack.policies.cpoCtoConflict.protocolVersion, 2);
 });
 
@@ -167,11 +167,15 @@ test('implementation rejection restarts the plan with a bounded audit-preserving
 
 test('important artifact tasks self review and hand off to an independent reviewer', () => {
   for (const graph of pack.graphs) for (const node of graph.nodes.filter(item => item.type === 'task' && item.produces?.length)) {
+    if (graph.id === 'implementation' && graph.version === '0.1.16' && ['inspect-spike', 'run-spike'].includes(node.id)) {
+      assert.equal(node.review, undefined);
+      continue;
+    }
     if (graph.id === 'small-change' && node.id === 'verify-scope') {
       assert.equal(node.review, undefined);
       continue;
     }
-    if (['implementation', 'implementation-continue'].includes(graph.id) && ['0.1.14', '0.1.15', '0.2.0', '0.1.0'].includes(graph.version) &&
+    if (['implementation', 'implementation-continue'].includes(graph.id) && ['0.1.14', '0.1.15', '0.1.16', '0.2.0', '0.1.0'].includes(graph.version) &&
         ['council-a', 'council-b', 'council-c', 'publish-code-council'].includes(node.id)) {
       assert.equal(node.review, undefined, 'Council positions and their publication receipt go directly to implementation acceptance');
       continue;
@@ -730,7 +734,7 @@ test('manual CTO prioritization accepts only an independent owner with Principal
   assert.equal((await engine.getRun(run.id)).nodeStates['prioritize-tech-debt'].status,'completed');
 });
 
-test('implementation rework after skip reassesses and can skip again before rebuilding', async () => {
+for (const graphVersion of ['0.1.15', '0.1.16']) test('implementation rework after skip reassesses and can skip again before rebuilding on ' + graphVersion, async () => {
   const store = new MemoryStore();
   const engine = new GraphEngine({ store });
   const projectId = 'project';
@@ -744,7 +748,7 @@ test('implementation rework after skip reassesses and can skip again before rebu
   const run = await playGraph('implementation', {
     'spike-readiness-route': ['skip', 'skip'], 'ticket-route': ['integrate', 'integrate'],
     'implementation-gate': ['rework', 'accept']
-  }, 'completed', { engine, graphVersion: '0.1.15', input: {
+  }, 'completed', { engine, graphVersion, input: {
     projectId, contract_pins: [pin],
     contract_merge_receipt: { id: 'receipt', version: '1' }
   } });
