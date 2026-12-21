@@ -438,13 +438,28 @@ test('imports every reviewed product contract from the exact committed baseline'
         'pe', 'cto', 'spike-readiness-route', 'ready'],
       ['inspect-spike', 'spike_plan', { required: true, hypothesis: 'Can read base', threshold: 'Read succeeds',
         budgetMinutes: 15, baseCommit: current, testGap: 'Needs isolated checkout', decisionImpact: 'Choose fallback',
-        stopWhen: 'First read', probes: ['Read base'] }, 'pe', 'cto', 'spike-route', 'required']
+        stopWhen: 'First read', probes: ['Read base'] }, 'pe', 'cto', 'spike-route', 'required'],
+      ['run-spike', 'spike_conclusion', { outcome: 'pass', elapsedMinutes: 3, probesRun: 1, observation: 'Read succeeded' },
+        'developer', 'pe', 'spike-result', 'pass'],
+      ['plan-tickets', 'technical_tickets', { id: 'published-plan', version: '1', tickets: [ticket] },
+        'planner', 'cto', 'build-tickets']
     ] : [
       ['inspect-spike', 'spike_plan', { required: true, hypothesis: 'Stable ordering', threshold: 'All fixtures agree', budgetMinutes: 15 },
         'pe', 'cto', 'spike-route', 'required'],
       ['run-spike', 'spike_conclusion', { outcome: 'pass', evidence: ['fixture comparison'] }, 'developer', 'pe', 'spike-result', 'pass'],
     ];
+    const assertLocal = expected => {
+      const { id, purpose } = success('next', ...common).instructions[0];
+      assert.equal(id, expected);
+      assert.doesNotMatch(purpose, /Paperclip|child issue|heartbeat/i);
+      assert.match(purpose, {
+        'run-spike': /isolated worktree.*execution reference.*elapsedMinutes.*probesRun/,
+        'plan-tickets': /local developer.*contract pins.*blocking dependencies/,
+        'build-tickets': /isolated worktree.*failing test.*red and green commits.*developer execution reference/
+      }[id]);
+    };
     for (const [task, kind, value, author, reviewer, gate, outcome] of steps) {
+      if (published && ['run-spike', 'plan-tickets'].includes(task)) assertLocal(task);
       const artifacts = { [kind]: { version: '1', value } };
       writeFileSync(data, json({ nodeId: task, actor: author, session: task, artifacts,
         selfReviews: selfReviewRounds(signedRun, task, artifacts) }));
@@ -454,17 +469,14 @@ test('imports every reviewed product contract from the exact committed baseline'
       writeFileSync(data, json(review));
       assert.match(invoke('review', ...common, '--data', data).stderr, /supervisor signature/);
       assert.deepEqual(signed('review', review).active, [gate]);
+      if (task === 'plan-tickets') continue;
       const routed = signed('decide', { nodeId: gate, actor: 'pe', session: 'route-' + task, outcome,
         rationale: 'Matches the reviewed artifact.', evidence: ['routing_evidence'],
         supportingEvidence: { routing_evidence: { ref: task + '/' + kind } } });
       assert.deepEqual(routed.active, [{ 'spike-readiness-route': 'inspect-spike', 'spike-route': 'run-spike', 'spike-result': 'plan-tickets' }[gate]]);
     }
-    if (published) {
-      const { purpose } = success('next', ...common).instructions[0];
-      assert.match(purpose, /isolated worktree.*execution reference.*elapsedMinutes.*probesRun/);
-      assert.doesNotMatch(purpose, /child issue|heartbeat/);
-    }
-    assert.equal(success('recover', ...common).reviews.length, 2);
+    if (published) assertLocal('build-tickets');
+    assert.equal(success('recover', ...common).reviews.length, steps.length);
   }
   delete env.POLYFORGE_AUTHORITY;
 

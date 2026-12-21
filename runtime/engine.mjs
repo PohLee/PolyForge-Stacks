@@ -678,11 +678,12 @@ function workflowStatus(opts) {
       const pending = c.state.pendingReview?.[id];
       const role = (pending || n.type === 'decision') && harnessAgentRole(c.state, n, rules);
       const packet = pending && n.review?.decisionType ? reviewPacket(c.state, id, pending.attempt) : undefined;
-      const local = c.state.initialContractBaseline || c.state.localContractRevision;
+      // Portable execution stays local regardless of how the contract was admitted.
+      const portableImplementation = c.graph.id === 'implementation' && c.graph.version === '0.1.15';
+      const local = portableImplementation || c.state.initialContractBaseline || c.state.localContractRevision;
       const reviewedPlan = ['0.1.13', '0.1.14', '0.1.15'].includes(c.graph.version) && n.id === 'inspect-spike';
-      // Portable spike execution is local even when its contract came from a verified publication.
-      const localSpike = c.graph.id === 'implementation' && c.graph.version === '0.1.15' && n.id === 'run-spike';
-      const localPurpose = (localSpike || local) && !reviewedPlan && localImplementationPurpose[n.id];
+      const localSpike = portableImplementation && n.id === 'run-spike';
+      const localPurpose = local && !reviewedPlan && localImplementationPurpose[n.id];
       const acceptanceGuidance = c.state.inputs?.ticketAcceptance && {
         'plan-tickets': 'Assign the preregistered capacityCriteria IDs and review functional and capacity checks separately.',
         'build-tickets': 'Bind ticketPlan and record functional evidence for each ledger entry. Capacity may remain pending.',
