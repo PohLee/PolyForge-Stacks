@@ -295,6 +295,7 @@ test('an invalid receipt on the active run reports recovery guidance and preserv
       assert.deepEqual(output.map(item => item.code), [valid]);
     } else {
       assert.equal(output.routes[0].action, 'wait-human');
+      assert.deepEqual(output.routes[0].waitScope, { runId: 'personal', nodeId: output.routes[0].nodeId });
       assert.deepEqual(output.routes[0].confirmations.map(item => item.code), [valid]);
       assert.deepEqual(output.confirmationWarnings, [diagnostic]);
     }
@@ -304,6 +305,8 @@ test('an invalid receipt on the active run reports recovery guidance and preserv
   assert.equal(hook.status, 0, hook.stderr);
   const context = JSON.parse(hook.stdout).hookSpecificOutput.additionalContext;
   assert.ok(context.includes(diagnostic));
+  const [waiting] = JSON.parse(context.split('\n').at(-1)).routes;
+  assert.deepEqual(waiting.waitScope, { runId: 'personal', nodeId: waiting.nodeId });
   assert.doesNotMatch(context, /damaged receipt bytes/);
   assert.notEqual(invoke(damaged.terminal.confirm.slice(1)).status, 0);
   assert.equal(fs.readFileSync(receipt, 'utf8'), 'damaged receipt bytes');
@@ -919,7 +922,7 @@ test('automatic native hook discovery reports damaged checkpoints and still insp
   assert.match(missingRelease.stderr, /Pinned release unavailable/);
 
   startRun('other-run');
-  assert.match(context(), /Multiple local PolyForge runs are active/);
+  assert.match(context(), /Multiple local PolyForge runs are active.*separate coordinator sessions/);
   fs.unlinkSync(path.join(directory, 'valid-run.json'));
   fs.unlinkSync(path.join(directory, 'other-run.json'));
   assert.match(context(), /Skipped PolyForge runs.*missing-release/);

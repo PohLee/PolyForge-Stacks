@@ -10,7 +10,8 @@ export const localOwner = Object.freeze({ id: 'local-owner', kind: 'human', role
 import { riskSummary } from './risk-brief.mjs';
 import { ownerLanguage, ownerHints, ownerCopy, replyLabels } from './owner-language.mjs';
 import { buildAttestationBrief, buildDecisionBrief, renderApprovalBrief } from './approval-brief.mjs';
-const askOwner = ownerLanguage + ' ' + 'If your harness has a question tool with options, show the full proposal and its evidence in chat first, ' +
+const askOwner = ownerLanguage + ' Pause only this run and its dependents. Continue other authorized Epics in separate sessions. ' +
+  'If your harness has a nonblocking question tool with options or this session is dedicated to the affected run and has a question tool with options, show the full proposal and its evidence in chat first, ' +
   'then ask with exactly two options labeled with shortReplies.confirm and shortReplies.decline. Translate both labels into the conversation language. Keep the proposal code and outcome in the details. ' +
   'Treat any other answer as the owner\'s comment: record no verdict, address the comment and ask again. ' +
   'Without such a tool, ask for the reply in chat.';

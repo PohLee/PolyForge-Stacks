@@ -344,7 +344,7 @@ environment. A plan without capacity requirements declares an empty array.
 
 ### Ticket self-review pilot
 
-For a new `implementation@0.1.14` run select `"ticketAcceptance":{"version":2}` in the input before signing or starting. This includes the functional and capacity checks above. Keep `criteria` and `capacityCriteria` empty for functional-only work. Leave existing checkpoints and their recorded inputs in place.
+For a new `implementation@0.1.15` run select `"ticketAcceptance":{"version":2}` in the input before signing or starting. This includes the functional and capacity checks above. Keep `criteria` and `capacityCriteria` empty for functional-only work. Leave existing checkpoints and their recorded inputs in place.
 
 * At planning, name a `focusedCheck` on tickets with a specific risk, such as an unauthorized role, a migration from old data, concurrent writes or currency rounding at a boundary. The independent plan reviewer checks the scope. An ordinary ticket needs only its existing `acceptanceCheck`.
 * At build, check the ticket diff once against its acceptance conditions. When it passes, the existing `selfReviewRef` may cite the same evidence as `functional.evidenceRef`. Keep the red and green commits and worktree in the done row. Add `selfReviewMs`, the measured active time spent on author review and any targeted rechecks. Exclude implementation and time waiting for another reviewer. A passing ordinary ticket is ready for handoff.
@@ -444,7 +444,7 @@ run. The report carries no approval, completion, or capacity certification.
 
 ## PolyForge Juries for project PRs
 
-For `implementation@0.1.14`, the integration task records the project PR and its commit. Completing the independent implementation review makes three code-review seats ready for that commit.
+For `implementation@0.1.14` and `0.1.15`, the integration task records the project PR and its commit. Completing the independent implementation review makes three code-review seats ready for that commit.
 
 Paperclip dispatches the three seats automatically. In a standalone agent harness, the hook reports `wait-juries-start`. To start the review from chat, send `PolyForge Juries <run-id>` as its own message, for example `PolyForge Juries implement-platform-r3`. A harness with the installed PolyForge instructions can also act on an explicit request in your own language that names the run. The terminal equivalent is `polyforge juries-start --run ID`. Assisted runs also wait for this request. The harness reads `polyforge hook --run ID` after that command and launches one fresh read-only child per seat. Repeating the start for the same reviewed candidate is idempotent. A signed run takes the three seat identities and models from its trusted authority inventory. A personal run declares each seat's actual model and vendor when it submits the opinion.
 
@@ -617,3 +617,15 @@ polyforge check-risk --plan technical_tickets.json --data risk.json --locale en
 The second file contains a count and an items array covering every ticket in that tier exactly once. The optional choices object maps individual ticket IDs to accept, decline or defer. Omitted choices remain pending. Present every item and route each decision independently. A decline requires revisiting that ticket and the applicable plan before proceeding. The check never records approval. Do not apply a mixed reply to an entire workflow.
 
 These checks verify structure and matching IDs. Reviewers must still verify sources, actual work status, the plan revision and the named reviewer's authority. Free-form conversations outside the dispatcher depend on the agent following these instructions.
+
+## Rework and feasibility experiments
+
+New contracted runs default to implementation@0.1.15. A rejected implementation returns to assess-spike-readiness. Reuse the review findings and check the current base. Skip straight to ticket planning when ordinary tests cover the defect and the contract permits it. Record missing prerequisites as blocked. Existing pinned graphs retain their original routes. If 0.1.14 is stranded at inspect-spike after skip, preserve its evidence and start an authorized successor on 0.1.15 with the current reviewed contract pins.
+
+For ready, submit one hypothesis and threshold with the assessed baseCommit. Explain why ordinary tests cannot decide it in testGap, what would change in decisionImpact and when to stop in stopWhen. List one to three distinct checks as strings in probes. Start with budgetMinutes of 30 and narrow the experiment if it would exceed 60. Reviewers should return plans containing repeated suites or acceptance matrices for revision.
+
+Stop at the first decisive observation or the time limit. Report elapsedMinutes, probesRun and observation with the outcome. Return pe for inconclusive or over-budget work. The runtime validates submitted observations. The executing harness owns the timer and cancellation. Reserve time for the developer to stop probes, report a timeout, close the child issue and exit successfully before the hard limit. A cancelled heartbeat cannot certify a conclusion.
+
+## Independent Epics
+
+Give each independent Epic its own coordinator session and explicit run ID. Before asking a blocking owner question, hand off unrelated active runs to their own coordinators. If separate sessions are unavailable, ask asynchronously and drain completed reviews and ready work for other authorized runs. Pause only the affected run and its dependents. Never infer approval.

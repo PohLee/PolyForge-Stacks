@@ -307,10 +307,29 @@ export function checkSpikeReadinessRoute(outcome, report) {
   assert(outcome === report.outcome, 'Decision route must match the recorded spike readiness');
 }
 
-export function checkPreparedSpike(plan, report) {
+export function checkPreparedSpike(plan, report, version) {
   technicalValidators.spike_plan(plan);
   assert(report?.outcome === 'ready' && plan.required && plan.baseCommit === report.baseCommit,
     'The spike plan must use the ready assessment and its exact base commit');
+  if (version !== '0.1.15') return;
+  assert(plan.budgetMinutes <= 60, 'Spike budget exceeds 60 minutes. Return to PE to narrow the experiment.');
+  assert([plan.testGap, plan.decisionImpact, plan.stopWhen].every(nonempty),
+    'Explain why ordinary tests cannot decide the question (testGap), decisionImpact and stopWhen');
+  assert(Array.isArray(plan.probes) && plan.probes.length >= 1 && plan.probes.length <= 3 &&
+    plan.probes.every(nonempty) && new Set(plan.probes.map(p => p.trim())).size === plan.probes.length,
+    'Specify one to three distinct minimal probes. Move regression coverage to tickets.');
+}
+
+export function checkSpikeExecution(result, plan) {
+  assert(plan?.required === true && Array.isArray(plan.probes) && plan.probes.length > 0,
+    'Spike execution requires a completed plan with approved probes');
+  technicalValidators.spike_conclusion(result);
+  assert(Number.isFinite(result.elapsedMinutes) && result.elapsedMinutes >= 0 && nonempty(result.observation),
+    'Record elapsedMinutes and the observed evidence in observation');
+  assert(Number.isSafeInteger(result.probesRun) && result.probesRun >= 0 && result.probesRun <= plan.probes.length,
+    'Record probesRun within the approved experiment');
+  assert(result.outcome === 'pe' || (result.elapsedMinutes <= plan.budgetMinutes && result.probesRun > 0),
+    'An unmeasured or over-budget spike must return to PE');
 }
 
 export function checkSpikeRoute(outcome, plan) {

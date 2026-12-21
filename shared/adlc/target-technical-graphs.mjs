@@ -393,6 +393,24 @@ function receiveEscalation(base, version, inputs, subject) {
     purpose: 'Claim the escalation for ' + subject + '. Record the outstanding findings, a durable work item, next action and the evidence required for a new review in review_handoff_receipt. Bind sourceRunId, sourceDecisionId and sourceRevision to the routed review and ownerId to your actor. See docs/workflow-handoffs.md.' });
 }
 
+export const spikeExecutionGuidance = 'Use one independent execution. Reserve time within the budget for cleanup and reporting. Stop probes at the first decisive result or before that reserve begins. Record elapsedMinutes, probesRun and observation. Return pe on timeout or inconclusive evidence. Do not repeat the full suite.';
+
+// Keep the original council graph available for pinned runs.
+const boundedBuild = {
+  ...councilBuild, version: '0.1.15',
+  nodes: councilBuild.nodes.map(node => {
+    switch (node.id) {
+      case 'implementation-gate': return { ...node, reworkTarget: 'assess-spike-readiness' };
+      case 'assess-spike-readiness': return { ...node, purpose: node.purpose +
+        ' On rework reassess the findings. Skip for ordinary defect tests unless the contract requires a spike. Identify any new feasibility question before choosing ready.' };
+      case 'inspect-spike': return { ...node, purpose: node.purpose +
+        ' Use one hypothesis. State why ordinary tests cannot decide it (testGap), the decision it changes (decisionImpact), and stopWhen. List 1-3 minimal checks as strings in probes. Default budgetMinutes to 30, maximum 60. Reviewer: reject redundant probes, acceptance matrices and full regression. Defer these to tickets.' };
+      case 'run-spike': return { ...node, purpose: node.purpose + ' ' + spikeExecutionGuidance +
+        ' On timeout the developer must report the timeout, mark the child issue done and exit successfully before host cancellation. A cancelled heartbeat is not execution evidence.' };
+      default: return node;
+    }
+  })
+};
 const schedulingCapability = { requiredCapabilities: { 'delivery-scheduling': '^1.0.0' } };
 const scheduledBuild = {
   ...councilBuild, version: '0.2.0', compatibility: { ...councilBuild.compatibility, ...schedulingCapability },
@@ -422,7 +440,7 @@ export const targetTechnicalGraphs = [technicalDesign, build, verify, observe, b
   productDesignHandoff, architectureDesignHandoff, handoffBuild, receivedBuild,
   receiveEscalation(productDesignHandoff, '0.1.9', ['technical_specs'], 'the unreadable or incomplete specification'),
   receiveEscalation(architectureDesignHandoff, '0.1.10', ['technical_specs'], 'the authorized architecture specification'),
-  receiveEscalation(compatibilityVerify, '0.1.12', ['pr_head'], 'the pinned PR head'), readinessBuild, councilBuild, scheduledBuild, scheduledContinue];
+  receiveEscalation(compatibilityVerify, '0.1.12', ['pr_head'], 'the pinned PR head'), readinessBuild, councilBuild, boundedBuild, scheduledBuild, scheduledContinue];
 export const technicalDecisionRules = Object.entries({
   'scheduling-plan-approval': [['principal-engineer', 'product-owner', 'cpo'], 'scheduling_plan'],
   'scheduling-amendment': [['principal-engineer', 'product-owner', 'cpo'], 'scheduling_amendment'],

@@ -127,7 +127,7 @@ function context() {
   const warning = skippedWarning(scan.skipped);
   if (timedOut) return warning + timeoutHint;
   if (!runs.length) return warning.trimEnd() || idleContext();
-  if (runs.length > 1) return warning + 'Multiple local PolyForge runs are active. Use polyforge confirmations to inspect pending personal proposals. Select a run explicitly before dispatch.';
+  if (runs.length > 1) return warning + 'Multiple local PolyForge runs are active. Use polyforge confirmations to inspect pending personal proposals. Select a run explicitly before dispatch. Use separate coordinator sessions per Epic. Keep independent runs moving while another awaits owner input.';
   const [{ runId, action, revision, routes = [], ends, spikeReturn, spikeReadiness, reviewHandoff, confirmationWarnings, modelDiscovery }] = runs;
   const hint = `PolyForge route: ${action}. Local run ${runId}. ` +
     `Use the run only for work the user authorized. Refresh with polyforge hook --run ${runId} ` +
