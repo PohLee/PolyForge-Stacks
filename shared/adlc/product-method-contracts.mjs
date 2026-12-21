@@ -582,7 +582,7 @@ export const previousContractedEntry = {
 };
 
 // Legacy generic QA takes a candidate. PR assurance takes a repository and exact head.
-export function targetEntryVersion(pack, graphId, input) {
+export function targetEntryVersion(pack, graphId, input, { portable = false } = {}) {
   if (pack.id !== 'adlc') return undefined;
   let version;
   if (graphId === 'bug-fast-lane' && input?.contract_pins) version = '0.1.1';
@@ -590,7 +590,7 @@ export function targetEntryVersion(pack, graphId, input) {
   if (graphId === 'requirements-baseline') version = '0.1.4';
   if (graphId === 'technical-design' && input?.contract_pins) version = input.architecture_authorization ? '0.1.10' : '0.1.9';
   if (graphId === 'implementation' && input?.contract_merge_receipt)
-    version = '0.1.16';
+    version = portable ? '0.1.16' : '0.1.15';
   if (graphId === 'verification' && input?.pr_head) version = '0.1.12';
   while (version) {
     if (pack.graphs.some(graph => graph.id === graphId && graph.version === version)) return version;

@@ -64,6 +64,22 @@ export function normalizeChecks(runs, statuses) {
   return { state, total, failing: failing.sort(), pending: pending.sort() };
 }
 
+// Only the operator can declare advisory contexts. Unknown checks stay blocking.
+export function classifyChecks(runs, statuses, policy) {
+  const { required, advisory } = policy;
+  if (![required, advisory].every(list => Array.isArray(list) && list.every(nonempty)) ||
+      !required.length || new Set([...required, ...advisory]).size !== required.length + advisory.length)
+    throw new RepositoryAdapterError('invalid-policy', 'Expected distinct required and advisory checks');
+  const group = optional => normalizeChecks(runs.filter(r => advisory.includes(r.name) === optional),
+    { statuses: statuses.filter(s => advisory.includes(s.context) === optional) });
+  const blocking = group(false);
+  const names = new Set([...runs.map(r => r.name), ...statuses.map(s => s.context)]);
+  const missing = required.filter(name => !names.has(name));
+  blocking.pending.push(...missing);
+  if (missing.length && !blocking.failing.length) blocking.state = 'pending';
+  return { ...blocking, missing, advisory: group(true) };
+}
+
 function classify(stderr, status) {
   const text = String(stderr);
   if (/HTTP 401|authentication|gh auth login|not logged in/i.test(text)) return ['unauthenticated', 'The GitHub CLI is not authenticated'];
@@ -104,7 +120,7 @@ export function createGhRepositoryAdapter(project, { run } = {}) {
       if (!isGitObjectId(json?.commit?.sha)) throw new RepositoryAdapterError('invalid-response', 'The repository returned an unexpected branch record');
       return { repository, branch, sha: json.commit.sha, protected: json.protected === true };
     },
-    checks({ repository, sha }) {
+    checks({ repository, sha, branch }) {
       subject({ repository });
       if (!isGitObjectId(sha)) throw new RepositoryAdapterError('invalid-subject', 'Expected a commit ID');
       const pages = (endpoint, field, identity) => {
@@ -134,7 +150,9 @@ export function createGhRepositoryAdapter(project, { run } = {}) {
       const checks = normalizeChecks(runs.rows, { statuses });
       if (statuses.length && combined !== 'success' && checks.state === 'passing')
         throw new RepositoryAdapterError('incomplete', 'The combined commit status does not agree with the listed checks');
-      return { repository, sha, ...checks };
+      const config = process.env.POLYFORGE_CHECK_POLICY;
+      const policy = config && branch && JSON.parse(config)[repository + '@' + branch];
+      return { repository, sha, ...(policy ? classifyChecks(runs.rows, statuses, policy) : checks) };
     },
   };
 }

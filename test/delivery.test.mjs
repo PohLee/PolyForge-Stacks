@@ -1,0 +1,132 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { coordinate, delivery } from '../runtime/delivery.mjs';
+import { metrics, captureRepair, repair, reusable, requireRepair } from '../runtime/delivery-policy.mjs';
+import { classifyChecks } from '../runtime/repository-adapter.mjs';
+
+const sha = 'a'.repeat(40);
+const ticket = (id, ...blockedBy) => ({ id, blockedBy, likelyFiles: ['src/' + id] });
+function fixture(runId = 'A') {
+  const plan = { id: 'plan', version: '1', baseCommit: sha,
+    tickets: [ticket('a'), ticket('b'), ticket('c','a'), ticket('d','c')] };
+  const state = { runId, revision: 1, project: '.', graphId: 'implementation', graphVersion: '0.1.16',
+    completed: { 'plan-tickets': {} }, events: [], reviews: [], artifactHistory: [], artifacts: { technical_tickets: { value: plan } } };
+  const view = { action: 'inspect', revision: 1, routes: [{ action: 'dispatch', nodeId: 'build-tickets' }] };
+  return { state, view, plan };
+}
+const pass = job => ({ id: job.id, status: 'done', headSha: job.headSha ?? sha });
+
+test('independent epics keep moving while owners, errors and direct dependencies wait', async () => {
+  const runs = [{ runId:'A' },{ runId:'B' },{ runId:'C', dependsOn:['A'] },{ runId:'D' }];
+  const read = ({runId}) => {
+    const f = fixture(runId);
+    if (runId === 'A') f.view.routes[0].owner = 'human-owner';
+    if (runId === 'D') throw Error('offline');
+    return f;
+  };
+  const sent = [];
+  const results = await delivery({runs}, {apply:'yes'}, read, job => { sent.push(job); return pass(job); });
+  assert.deepEqual([...new Set(sent.map(j => j.runId))], ['B']);
+  assert.equal(results[0].waits[0].reason, 'wait-human');
+  assert.equal(results[2].action,'wait-dependency');
+  assert.equal(results[3].action,'error');
+  assert.equal(sent.at(-1).phase,'ledger');
+  await assert.rejects(delivery({runs:[{runId:'A',dependsOn:['A']}]},{}), /cycle/);
+});
+
+test('preview, repeated claims, conflicts, prerequisites and stale receipts', async () => {
+  const {state,view,plan} = fixture();
+  assert.deepEqual((await coordinate(state,view)).jobs.map(j => j.ticketId),['a','b']);
+  plan.tickets[1].likelyFiles = ['src/A'];
+  assert.equal((await coordinate(state,view)).jobs.length,1);
+  plan.tickets[1].likelyFiles = ['src/b'];
+  const send = j => j.ticketId === 'a' && j.phase === 'functional' ? {...pass(j),headSha:'bad'} : pass(j);
+  const first = await coordinate(state,view,send);
+  assert.ok(first.jobs.some(j => j.status === 'failed'));
+  assert.ok(first.jobs.some(j => j.ticketId === 'b' && j.phase === 'self-review'));
+  assert.ok(!first.jobs.some(j => j.ticketId === 'c' || j.phase === 'ledger'));
+  state.revision = view.revision = 2;
+  assert.deepEqual((await coordinate(state,view,send)).jobs, first.jobs);
+  plan.tickets[0].blockedPrerequisites = ['DDL'];
+  const jobs = [];
+  await coordinate(state,view,j => { jobs.push(j); return pass(j); });
+  assert.deepEqual(jobs.at(-1).blocked,['a','c','d']);
+  assert.deepEqual(jobs.at(-1).tickets.map(t => t.ticketId),['b']);
+  state.graphVersion = '0.2.0';
+  await assert.rejects(coordinate(state,view),/portable/);
+});
+
+test('CI starts alongside independent review and head changes invalidate job IDs', async () => {
+  const {state,view} = fixture();
+  state.artifacts.implementation_pr = { value:{headSha:sha} };
+  view.routes = [{ action:'review', nodeId:'integrate-candidate' }];
+  const jobs = (await coordinate(state,view)).jobs;
+  assert.deepEqual(jobs.map(j => j.phase),['ci','review']);
+  state.artifacts.implementation_pr.value.headSha = 'b'.repeat(40);
+  const next = (await coordinate(state,view)).jobs;
+  assert.ok(next.every((job,i) => job.id !== jobs[i].id));
+});
+
+test('repair excludes downstream and overlapping paths, fails closed and revalidates evidence', async () => {
+  const {state,view,plan} = fixture();
+  const done = plan.tickets.map(t => ({ticketId:t.id,greenCommit:sha,selfReviewRef:'r',functional:{outcome:'pass',evidenceRef:'log'}}));
+  state.artifacts.completion_ledger = {value:{done}};
+  state.deliveryRepair = captureRepair(state,'ready',1,{ref:'finding',ticketIds:['a']});
+  assert.deepEqual([...reusable(state,plan).keys()],['b']);
+  assert.equal(reusable(state,{...plan,version:'2'}).size,0);
+  const first = await coordinate(state,view,pass);
+  assert.ok(!first.jobs.some(j => j.ticketId === 'b' && j.phase === 'develop'));
+  const second = await coordinate(state,view,j => j.phase === 'verify-reuse' ? {id:j.id,status:'invalid'} : pass(j));
+  assert.ok(second.jobs.some(j => j.ticketId === 'b' && j.phase === 'develop'));
+  plan.tickets[1].likelyFiles = ['src/a'];
+  assert.equal(reusable(state,plan).size,0);
+  state.deliveryRepair = captureRepair(state,'ready',2,{ref:'finding',ticketIds:['unknown']});
+  assert.equal(reusable(state,plan).size,0);
+  assert.ok(repair(state,'ready').required);
+});
+
+test('build review supersedes old gate scope and a failed reuse check invalidates its descendants', async () => {
+  const {state,view,plan} = fixture();
+  const done = plan.tickets.map(t => ({ticketId:t.id,greenCommit:sha,selfReviewRef:'r',functional:{outcome:'pass',evidenceRef:'log'}}));
+  state.artifacts.completion_ledger = {value:{done}};
+  state.deliveryRepair = captureRepair(state,'ready',1,{ref:'gate',ticketIds:['a']});
+  state.buildRepair = captureRepair(state,'build-tickets',1,{ref:'review',ticketIds:['b']});
+  const result = await coordinate(state,view,job => job.phase === 'verify-reuse' && job.ticketId === 'a'
+    ? {id:job.id,status:'invalid'} : pass(job));
+  assert.deepEqual(result.jobs.filter(j => j.phase === 'verify-reuse').map(j => j.ticketId), ['a']);
+  assert.deepEqual(result.jobs.filter(j => j.phase === 'develop').map(j => j.ticketId).sort(), ['a','b','c','d']);
+});
+
+test('second consecutive rejection requires technical resolution, approval resets the count', () => {
+  const {state} = fixture();
+  const node = { id:'plan-tickets', produces:['technical_tickets'] };
+  for (const attempt of [1,2]) state.reviews.push({nodeId:node.id,attempt,outcome:'rework',evidence:[{kind:'review_findings',summary:'scope'}]});
+  state.pendingReview = { [node.id]:{attempt:3} };
+  state.artifactHistory = [2,3].map(attempt => ({nodeId:node.id,attempt,name:'technical_tickets',value:attempt}));
+  assert.deepEqual(repair(state,node.id).changedArtifacts,['technical_tickets']);
+  assert.deepEqual(repair(state,node.id).findings,['scope']);
+  assert.throws(() => requireRepair(state,node,{}),/repairDecision/);
+  requireRepair(state,node,{technical_tickets:{value:{repairDecision:{rootCause:'x',choice:'y',evidenceRef:'z'}}}});
+  state.reviews.push({nodeId:node.id,outcome:'approve'});
+  assert.equal(repair(state,node.id),undefined);
+});
+
+test('elapsed intervals do not double-count parallel reviews or time after end', () => {
+  const events = [{type:'start'},{type:'submit',nodeId:'x',needsReview:true},{type:'submit',nodeId:'y',needsReview:true},
+    {type:'review',nodeId:'x',outcome:'rework'},{type:'review',nodeId:'y',outcome:'approve'},
+    {type:'submit',nodeId:'x',decisionPending:true},{type:'decision',decisionPending:false,idle:true},{type:'end'}]
+    .map((e,i) => ({...e,time:new Date(i*1000).toISOString()}));
+  assert.deepEqual(metrics({events}),{workMs:1000,reviewMs:3000,reworkMs:1000,decisionMs:1000,idleMs:1000});
+});
+
+test('only named advisory failures are separated, missing and unknown checks block', () => {
+  const policy = {required:['build'],advisory:['benchmark']};
+  const runs = [{name:'benchmark',status:'completed',conclusion:'failure'}];
+  assert.equal(classifyChecks(runs,[],policy).state,'pending');
+  const statuses = [{context:'build',state:'success'}];
+  const checks = classifyChecks(runs,statuses,policy);
+  assert.equal(checks.state,'passing');
+  assert.equal(checks.advisory.state,'failing');
+  assert.equal(classifyChecks(runs,[...statuses,{context:'new',state:'error'}],policy).state,'failing');
+  assert.throws(() => classifyChecks([],[],{...policy,advisory:['build']}),/distinct/);
+});

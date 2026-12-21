@@ -326,6 +326,14 @@ test('imports every reviewed product contract from the exact committed baseline'
   }
   const reviewState = JSON.parse(invoke('status', '--run', pilotRun).stdout);
   assert.deepEqual(reviewState.active, ['build-tickets']);
+  const runsFile = join(project, '.git', 'runs.json');
+  writeFileSync(runsFile, json({ runs: [{ runId: pilotRun }, { runId: 'not-started' }] }));
+  const preview = invoke('delivery', '--data', runsFile);
+  assert.equal(preview.status, 0, preview.stderr);
+  const [ready, missing] = JSON.parse(preview.stdout);
+  assert.equal(ready.action, 'inspect', JSON.stringify(ready));
+  assert.deepEqual(ready.jobs.map(j => [j.phase,j.ticketId,j.status]), [['develop','T','preview']]);
+  assert.equal(missing.action, 'error');
   assert.deepEqual(reviewState.reviews.filter(r => r.nodeId === planNode).map(r => r.session), ['review-session']);
   assert.deepEqual(readFileSync(checkpointPath), existing);
 

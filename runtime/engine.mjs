@@ -41,6 +41,7 @@ import { hasScopedProductPin, verifyInitialImplementationBaseline, verifyScopedP
 import { projectContractRun, validateDomain } from './domain.mjs';
 import { reviewHandoffs } from '../shared/adlc-creative-team/contracts/review-handoff.mjs';
 import { feasibilityGuidance, spikeExecutionGuidance } from '../shared/adlc/target-technical-graphs.mjs';
+import { enabled, repair, requireRepair, captureRepair, metrics } from './delivery-policy.mjs';
 import { previousContractedEntry, targetEntryVersion } from '../shared/adlc/product-method-contracts.mjs';
 import { reviewPacket, validateSelfReviews, validateSupervisorEvidence } from './review-evidence.mjs';
 import { schedulerStatus } from './scheduler-host.mjs';
@@ -397,6 +398,11 @@ function advance(c) {
       }
     }
   }
+  if (enabled(state)) {
+    const last = state.events.at(-1);
+    last.decisionPending = state.active.some(id => graph.nodes.find(n => n.id === id)?.type === 'decision');
+    last.idle = state.active.some(id => councilSeats.includes(id)) && !councilStarted(state);
+  }
   if (
     graph.workflowContract &&
     !state.active.length &&
@@ -437,7 +443,7 @@ export function start({
   if (runId === undefined) runId = randomUUID();
   if (!isRunId(runId)) fail('Invalid run ID');
   const { definition, digest } = loadDefinition(releaseRoot, stack);
-  const target = targetEntryVersion(definition, graphId, inputs);
+  const target = targetEntryVersion(definition, graphId, inputs, { portable: true });
   if (graphVersion && target) {
     let compatible = target;
     while (compatible && compatible !== graphVersion) compatible = previousContractedEntry[graphId]?.[compatible];
@@ -665,6 +671,7 @@ function workflowStatus(opts) {
   requireSchedulingHost(c);
   return {
     ...withholdSelfReview(c.state),
+    ...(enabled(c.state) && { deliveryMetrics: metrics(c.state) }),
     ...(delegatedSync.has(c.state) && { syncGrantId: delegatedSync.get(c.state).grant.id }),
     ...(c.state.scheduling ? { scheduler: schedulerStatus({ project: c.state.project, deliveryKey: c.state.runId }) } : {}),
     ...portableReviewSummary(c.state),
@@ -700,9 +707,15 @@ function workflowStatus(opts) {
         'build-tickets': 'Check each ticket diff against its acceptanceCheck once. Reuse passing evidence in selfReviewRef and record selfReviewMs. For a planned risk or a corrected finding attach focusedResult on the green commit. See Ticket self-review pilot in docs/running.md.'
       }[n.id];
       const waitingForStart = councilGraph(c.graph) && councilSeats.includes(id) && !councilStarted(c.state);
+      const optimization = enabled(c.state) && {
+        'plan-tickets': 'Record exact likelyFiles and only true dependencies. Keep unrelated tickets independently dispatchable.',
+        'build-tickets': 'Use delivery to start all ready tickets. Reuse verified evidence for unaffected work. On scoped rework cite supportingEvidence.reworkScope with ticketIds and ref.',
+        'implementation-gate': 'For scoped rework cite supportingEvidence.reworkScope with ticketIds and ref. Omit it if the impact is uncertain.'
+      }[id];
       const purpose = waitingForStart ? 'Wait for the operator to request PolyForge Juries ' + c.state.runId + ' in chat or run polyforge juries-start --run ' + c.state.runId :
-        [localPurpose || n.purpose, localSpike, acceptanceGuidance, readinessGuidance, selfReviewGuidance].filter(Boolean).join(' ');
+        [localPurpose || n.purpose, localSpike, acceptanceGuidance, readinessGuidance, selfReviewGuidance, optimization].filter(Boolean).join(' ');
       return { ...n, ...(purpose && { purpose }), fields, rules,
+        ...(repair(c.state, id) && { repair: repair(c.state, id) }),
         ...(role && { harnessAgentRole: role }), reviewPacket: packet, methods: c.definition.workflowMethods?.[c.graph.id] || [] };
     }),
   };
@@ -776,6 +789,7 @@ export function reviewBrief(opts, nodeId, { observations = false } = {}) {
     if (Object.keys(facts).length) measurements.push({ kind: record.name, version: record.version, facts });
   }
   return { runId: state.runId, revision: state.revision, graphId: graph.id, graphVersion: graph.version,
+    ...(repair(state, nodeId) && { repair: repair(state, nodeId) }),
     nodeId, attempt, supervisorRole: node.review.supervisorRole, candidateRefs, ...(observations && { measurements }),
     ...(graph.id === 'implementation' && graph.version === '0.1.15' && nodeId === 'inspect-spike' && {
       scopeReview: 'Reject full regression, duplicate checks or acceptance matrices hidden in a probe. Verify ordinary tests cannot resolve the uncertainty, each probe can change the decision, and the budget and early stop are minimal.'
@@ -1003,6 +1017,7 @@ export function submit(opts, payload) {
       (!observer?.roles.includes('evidence-attestor') || !payload.attestation.claims.executionVerified)
     )
       fail('Model seats need a signed observation of the actual execution');
+    requireRepair(c.state, n, payload.artifacts);
     checkDomain({
       ...c,
       node: n,
@@ -1085,7 +1100,7 @@ export function submit(opts, payload) {
       ...(deferClaims && { confirmation: 'owner-review' }),
       ...(verified.hostObservation && { hostObservation: verified.hostObservation }),
     });
-    event(c.state, 'submit', { nodeId: n.id, actor: payload.actor, session: payload.session, attempt });
+    event(c.state, 'submit', { ...(enabled(c.state) && { needsReview: !!n.review }), nodeId: n.id, actor: payload.actor, session: payload.session, attempt });
     if (n.review)
       c.state.pendingReview = {
         ...(c.state.pendingReview || {}),
@@ -1250,6 +1265,8 @@ export function review(opts, proposal) {
     else {
       if ((c.state.attempts[n.id] || 0) >= (n.review.maxSelfReviews || 0))
         fail('Review rework limit reached');
+      if (enabled(c.state) && n.id === 'build-tickets')
+        c.state.buildRepair = captureRepair(c.state, n.id, pending.attempt, payload.supportingEvidence?.reworkScope);
       retainLegacySubmissionAttestation(c.state, n.id);
       for (const [key, a] of Object.entries(c.state.artifacts))
         if (a.nodeId === n.id) delete c.state.artifacts[key];
@@ -1790,6 +1807,10 @@ export function decide(opts, proposal) {
       const count = (c.state.reworks?.[n.id] || 0) + 1;
       if (!n.reworkTarget || count > (n.maxReworks ?? 3)) fail('Rework limit reached or target missing');
       c.state.reworks = { ...(c.state.reworks || {}), [n.id]: count };
+      if (enabled(c.state) && n.id === 'implementation-gate') {
+        delete c.state.buildRepair;
+        c.state.deliveryRepair = captureRepair(c.state, n.reworkTarget, count, checked.supportingEvidence?.reworkScope);
+      }
       const affected = new Set(
         c.graph.nodes.filter((x) => canReach(c.graph, [n.reworkTarget], x.id, null)).map((x) => x.id),
       );
@@ -1814,6 +1835,7 @@ export function decide(opts, proposal) {
       authority: owner ? payload.authority : { keyId: payload.authority.keyId, signature: payload.authority.signature },
     });
     event(c.state, 'decision', {
+      ...(enabled(c.state) && n.reworkTarget && { target: n.reworkTarget }),
       nodeId: n.id,
       outcome: payload.outcome,
       actor: payload.actor,

@@ -140,7 +140,7 @@ export function observePullRequest(ctx, { repository, pullNumber, headSha }) {
   if (pull.baseSha && pull.baseSha !== target.sha)
     throw blocked('target-moved', { fact, capability: 'a consistent PR and target snapshot', operator: 'run owner',
       detail: 'The target changed during observation', resume: 'Retry to read the new target' });
-  const checks = call(fact, () => adapter.checks({ repository, sha: pull.headSha }));
+  const checks = call(fact, () => adapter.checks({ repository, sha: pull.headSha, branch: pull.baseRef }));
   requireCommits(ctx, fact, [pull.headSha, target.sha, ...(isGitObjectId(headSha) ? [headSha] : [])]);
   const upToDate = call(fact, () => ctx.git.isAncestor(target.sha, pull.headSha));
   const source = { type: 'repository', adapter: adapter.name, adapterVersion: adapter.version };
@@ -148,7 +148,8 @@ export function observePullRequest(ctx, { repository, pullNumber, headSha }) {
   const records = [
     observed(ctx, 'repository-pull', source, subject, pull),
     observed(ctx, 'repository-branch', source, { repository, branch: pull.baseRef }, { sha: target.sha, protected: target.protected === true }),
-    observed(ctx, 'repository-checks', source, { repository, sha: pull.headSha }, { state: checks.state, total: checks.total, failing: checks.failing, pending: checks.pending }),
+    observed(ctx, 'repository-checks', source, { repository, sha: pull.headSha }, { state: checks.state, total: checks.total, failing: checks.failing, pending: checks.pending,
+      ...(checks.advisory && { advisory: checks.advisory, missing: checks.missing }) }),
     observed(ctx, 'git-ancestry', { type: 'git' }, { ancestor: target.sha, descendant: pull.headSha }, { upToDate }),
   ];
   return { pull, target, checks, upToDate, records };

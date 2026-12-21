@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { delivery } from './delivery.mjs';
 import { readCheckpoint } from './engine.mjs';
 import { previewProposal } from './harness-confirmation.mjs';
 import { offerSyncGrant, revokeSyncGrant } from './sync-authorization.mjs';
@@ -63,6 +64,7 @@ const usage = `PolyForge portable runtime
   preview-decision|preview-attestation --run ID --data FILE [--project DIR]
   sign-start --stack ID --mode MODE --run ID --graph ID --version VERSION --inputs FILE --data FILE --key FILE --key-id ID
   submit|review|decide --run ID --data FILE [--project DIR]
+  delivery --data FILE [--project DIR] [--apply yes] [--ticks N]
   schedule preview [--run ID] [--policy FILE] [--project DIR]
   schedule request|checkpoint|resume --run ID --data FILE [--project DIR]
   schedule propose --run ID --data FILE [--project DIR]   (data: policy, pools, projectConfig, deliveryLimits)
@@ -110,6 +112,10 @@ try {
       throw Error('Expected --plan technical_tickets.json --data risk.json');
     const ids = normalTicketIds(JSON.parse(readFileSync(opts.plan, 'utf8')));
     result = checkBatch(JSON.parse(readFileSync(opts.data, 'utf8')), ids, opts.locale);
+  } else if (command === 'delivery') {
+    if (!opts.data || Object.keys(opts).some(k => !['data','project','apply','ticks'].includes(k)) ||
+        (opts.apply && opts.apply !== 'yes')) throw Error('Expected delivery --data FILE [--project DIR] [--apply yes] [--ticks N]');
+    result = await delivery(JSON.parse(readFileSync(opts.data, 'utf8')), opts);
   } else if (command === 'schedule') {
     if (['enable', 'plan', 'confirm-start', 'confirm-exit', 'confirm-never-started', 'reconcile'].includes(scheduleCommand)) {
       if (!opts.run || !opts.data || Object.keys(opts).some(option => !['run', 'data', 'project'].includes(option)))

@@ -768,6 +768,7 @@ export async function main(args) {
     'review-brief',
     'review-catalog',
     'check-risk',
+    'delivery',
     'schedule',
     'generate-locks',
     'import-baseline',
