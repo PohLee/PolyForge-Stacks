@@ -347,7 +347,7 @@ test('imports every reviewed product contract from the exact committed baseline'
     let routed;
     for (const [task, kind, value, gate, route] of [
       ['inspect-spike', 'spike_plan', { required: true, hypothesis: 'Can read the base', threshold: 'Read succeeds', budgetMinutes: 15, baseCommit: current, probes: ['Read base'] }, 'spike-route', 'required'],
-      ['run-spike', 'spike_conclusion', { outcome, elapsedMinutes: 3, probesRun: 1, observation: 'Read failed' }, 'spike-result', outcome],
+      ['run-spike', 'spike_conclusion', { outcome, elapsedMinutes: 3, probesRun: 1, observation: 'Read failed', executionRef: 'probe-1' }, 'spike-result', outcome],
     ]) {
       if (task === 'run-spike') {
         const { purpose } = JSON.parse(invoke('next', '--run', runId).stdout).instructions[0];
@@ -355,7 +355,8 @@ test('imports every reviewed product contract from the exact committed baseline'
         assert.doesNotMatch(purpose, /child issue|heartbeat/);
       }
       const artifacts = { [kind]: { version: '1', value } };
-      const submitted = step('submit', { nodeId: task, actor: 'author', session: 'author', artifacts });
+      const actor = task === 'run-spike' ? 'developer' : 'author';
+      const submitted = step('submit', { nodeId: task, actor, session: task, artifacts });
       assert.deepEqual(submitted.active, [gate]);
       routed = step('decide', { nodeId: gate, actor: 'fixture-pe', session: 'decision', outcome: route,
         rationale: 'Matches the reviewed result', evidence: ['routing_evidence'], supportingEvidence: { routing_evidence: { ref: task + '/' + kind } } });
@@ -447,7 +448,7 @@ test('imports every reviewed product contract from the exact committed baseline'
       ['inspect-spike', 'spike_plan', { required: true, hypothesis: 'Can read base', threshold: 'Read succeeds',
         budgetMinutes: 15, baseCommit: current,
         ...(!lean && { testGap: 'Needs isolated checkout', decisionImpact: 'Choose fallback', stopWhen: 'First read' }), probes: ['Read base'] }, 'pe', 'cto', 'spike-route', 'required'],
-      ['run-spike', 'spike_conclusion', { outcome: 'pass', elapsedMinutes: 3, probesRun: 1, observation: 'Read succeeded' },
+      ['run-spike', 'spike_conclusion', { outcome: 'pass', elapsedMinutes: 3, probesRun: 1, observation: 'Read succeeded', executionRef: 'probe-2' },
         'developer', 'pe', 'spike-result', 'pass'],
       ['plan-tickets', 'technical_tickets', { id: 'published-plan', version: '1', tickets: [ticket] },
         'planner', 'cto', 'build-tickets']

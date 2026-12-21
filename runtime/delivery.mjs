@@ -3,8 +3,12 @@ import { spawn } from 'node:child_process';
 import { resolve, isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { currentConfirmations } from '../install/harness-hook.mjs';
-import { hook, readCheckpoint } from './engine.mjs';
-import { enabled, commit, reusable, metrics, repair } from './delivery-policy.mjs';
+import { homedir } from 'node:os';
+import { readFileSync, existsSync } from 'node:fs';
+import { basename, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { hook, readCheckpoint, checkpointState } from './engine.mjs';
+import { enabled, commit, paths, reusable, metrics, repair } from './delivery-policy.mjs';
 
 const digest = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 
@@ -54,7 +58,7 @@ async function build(state, enqueue, waits) {
   validate(plan.tickets, 'id', 'blockedBy');
   const reuse = reusable(state, plan);
   const done = new Map(), busy = new Set(), blocked = new Set();
-  const files = t => (t.likelyFiles ?? []).map(f => f.replaceAll('\\','/').toLowerCase());
+  const files = paths;
   const overlaps = (a,b) => !a.length || !b.length || a.some(x => b.some(y =>
     x === y || x.startsWith(y + '/') || y.startsWith(x + '/') || /[*?]/.test(x+y)));
   for (const t of plan.tickets) if (t.blockedPrerequisites?.length) blocked.add(t.id);
@@ -63,15 +67,24 @@ async function build(state, enqueue, waits) {
     for (const t of plan.tickets) if (t.blockedBy.some(id => blocked.has(id))) blocked.add(t.id);
   }
   const remaining = plan.tickets.filter(t => !blocked.has(t.id));
-  while (remaining.length) {
+  const pending = new Map(), failed = new Map();
+  function failTicket(t, receipts) {
+    failed.set(t.id, { ticketId: t.id, receipts: receipts.map(r => r.id) });
+    busy.delete(t);
+    waits.push({ ticketId: t.id, reason: 'failed ticket needs lead review' });
+    for (let size = -1; size !== blocked.size;) {
+      size = blocked.size;
+      for (const next of remaining) if (next.blockedBy.some(id => failed.has(id) || blocked.has(id))) blocked.add(next.id);
+    }
+  }
+  while (remaining.length || pending.size) {
     const ready = [];
     for (const t of remaining) {
-      if (!t.blockedBy.every(id => done.has(id)) || [...busy].some(b => overlaps(files(t), files(b)))) continue;
+      if (blocked.has(t.id) || !t.blockedBy.every(id => done.has(id)) || [...busy].some(b => overlaps(files(t), files(b)))) continue;
       busy.add(t);
       ready.push(t);
     }
-    if (!ready.length) break;
-    await Promise.all(ready.map(async t => {
+    for (const t of ready) pending.set(t, (async () => {
       remaining.splice(remaining.indexOf(t),1);
       const base = { nodeId: 'build-tickets', ticketId: t.id, planDigest: digest(plan),
         dependencies: t.blockedBy.map(id => done.get(id).headSha) };
@@ -86,17 +99,22 @@ async function build(state, enqueue, waits) {
         if (receipt.status !== 'invalid') return;
       }
       const dev = await enqueue('develop', { ...base, isolatedWorktree: true });
+      if (dev.status === 'failed' && !dev.error) return failTicket(t,[dev]);
       if (dev.status !== 'done') return;
       const subject = { ...base, headSha: dev.headSha, readOnly: true };
       const checks = await Promise.all(['functional','self-review'].map(phase => enqueue(phase, subject)));
+      if (checks.every(c => !c.error && ['done','failed'].includes(c.status)) && checks.some(c => c.status === 'failed'))
+        return failTicket(t,checks);
       if (!checks.every(c => c.status === 'done')) return;
       done.set(t.id, { ticketId: t.id, headSha: dev.headSha, receipts: checks.map(c => c.id) });
       busy.delete(t);
-    }));
+    })().then(() => t));
+    if (!pending.size) break;
+    pending.delete(await Promise.race(pending.values()));
   }
   for (const t of remaining) waits.push({ ticketId: t.id, reason: 'dependency or shared file' });
-  if (done.size + blocked.size === plan.tickets.length)
-    await enqueue('ledger', { nodeId: 'build-tickets', repair: repair(state,'build-tickets'), tickets: plan.tickets.map(t => done.get(t.id)).filter(Boolean), blocked: [...blocked] });
+  if (done.size + failed.size + blocked.size === plan.tickets.length)
+    await enqueue('ledger', { nodeId: 'build-tickets', repair: repair(state,'build-tickets'), tickets: plan.tickets.map(t => done.get(t.id)).filter(Boolean), notDone: plan.tickets.map(t => failed.get(t.id)).filter(Boolean), blocked: plan.tickets.filter(t => blocked.has(t.id)).map(t => t.id) });
 }
 
 export async function coordinate(state, view, send) {
@@ -128,8 +146,8 @@ export async function coordinate(state, view, send) {
   if (commit(headSha)) tasks.push(enqueue('ci', { headSha, readOnly: true }));
   for (const route of view.routes) {
     const { action, nodeId } = route;
-    if (route.owner === 'human-owner' || !['dispatch','review','decide'].includes(action) || view.modelDiscovery) {
-      waits.push({ nodeId, reason: view.modelDiscovery || (route.owner === 'human-owner' ? 'wait-human' : action) });
+    if (route.owner === 'human-owner' || !['dispatch','review','decide'].includes(action) || (route.seat && view.modelDiscovery)) {
+      waits.push({ nodeId, reason: (route.seat && view.modelDiscovery) || (route.owner === 'human-owner' ? 'wait-human' : action) });
     } else if (nodeId === 'build-tickets' && action === 'dispatch') tasks.push(build(state, enqueue, waits));
     else tasks.push(enqueue(action, { nodeId, route, repair: repair(state,nodeId), ...(commit(headSha) && { headSha }) }));
   }
@@ -139,6 +157,25 @@ export async function coordinate(state, view, send) {
 
 function inspect(opts) {
   if (process.env.POLYFORGE_RUN_ID && process.env.POLYFORGE_RUN_ID !== opts.runId) throw Error('Run outside bound host');
+  const { releaseId } = checkpointState(opts.project, opts.runId);
+  const current = dirname(dirname(fileURLToPath(import.meta.url)));
+  if (releaseId !== basename(current)) {
+    if (!/^[a-f0-9]{64}$/.test(releaseId)) throw Error('Invalid pinned release ID');
+    // Read only the pinned definition. No executable code is loaded from the old release.
+    for (const base of [resolve(opts.project,'.agents/polyforge'),resolve(homedir(),'.polyforge')]) {
+      const meta = resolve(base,'release-manifests',releaseId+'.json');
+      if (!existsSync(meta)) continue;
+      const manifest = JSON.parse(readFileSync(meta,'utf8'));
+      if (createHash('sha256').update(JSON.stringify(manifest,null,2)+'\n').digest('hex') !== releaseId)
+        throw Error('Pinned release manifest integrity check failed');
+      const root = resolve(base,'releases',releaseId);
+      const file = 'dist/portable/adlc/definition.json';
+      if (createHash('sha256').update(readFileSync(resolve(root,file))).digest('hex') !== manifest[file])
+        throw Error('Pinned release definition integrity check failed');
+      opts.releaseRoot = root;
+      break;
+    }
+  }
   const view = hook(opts, { brief: true });
   const { state } = readCheckpoint(opts);
   const confirmations = currentConfirmations(state.project, opts.runId);

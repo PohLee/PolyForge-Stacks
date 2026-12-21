@@ -8,15 +8,18 @@ export function repair(state, nodeId) {
   if (!enabled(state)) return;
   const reviews = state.reviews.filter(r => r.nodeId === nodeId);
   const rejected = reviews.slice(reviews.findLastIndex(r => r.outcome === 'approve') + 1);
-  const gate = state.deliveryRepair;
+  const gate = state.completed?.[nodeId] ? undefined : state.deliveryRepair;
   const rounds = Math.max(rejected.length, gate?.target === nodeId ? gate.rounds : 0);
   if (!rounds) return;
-  const previous = rejected.at(-1);
+  const previous = reviews.at(-1);
+  const decision = gate?.target === nodeId && state.decisions?.findLast(d => d.nodeId === 'implementation-gate' && d.outcome === 'rework');
   const history = state.artifactHistory.filter(a => a.nodeId === nodeId);
   const changed = history.filter(a => a.attempt === state.pendingReview?.[nodeId]?.attempt &&
     !isDeepStrictEqual(a.value, history.find(b => b.attempt === previous?.attempt && b.name === a.name)?.value));
   return { rounds, changedArtifacts: changed.map(a => a.name),
-    findings: (Array.isArray(previous?.evidence) ? previous.evidence : []).filter(e => e?.kind === 'review_findings').map(e => e.summary),
+    findings: [...(rejected.at(-1)?.evidence ?? []), ...(decision?.evidence ?? [])]
+      .filter(e => e?.kind === 'review_findings').map(e => e.summary)
+      .concat([decision?.rationale, decision?.supportingEvidence?.reworkScope?.ref].filter(text)),
     instruction: 'Verify previous blockers, the delta and affected regressions. Report any new blocker. Preserve independent head checks.',
     ...(rounds >= 2 && { required: 'Record repairDecision with rootCause, choice and evidenceRef on the primary artifact before another review.' }) };
 }
@@ -38,6 +41,18 @@ export function captureRepair(state, target, rounds, scope) {
   return { ...result, scope, plan, done };
 }
 
+export function paths(ticket) {
+  const files = [];
+  for (const raw of ticket.likelyFiles ?? []) {
+    const path = raw.replaceAll('\\','/').toLowerCase();
+    if (!text(path) || path.startsWith('/') || /[:*?]|(^|\/)\.\.(\/|$)/.test(path)) return [];
+    const file = path.split('/').filter(p => p && p !== '.').join('/');
+    if (!file) return [];
+    files.push(file);
+  }
+  return files;
+}
+
 // Never carry an approval across a new candidate. Only immutable per-ticket facts qualify.
 export function reusable(state, plan) {
   const prior = state.buildRepair ?? state.deliveryRepair;
@@ -45,20 +60,21 @@ export function reusable(state, plan) {
   if (!prior?.scope || !commit(plan.baseCommit) || !text(plan.version) || !text(plan.id) ||
       !isDeepStrictEqual(prior.plan, plan)) return result;
   const affected = new Set(prior.scope.ticketIds);
-  const files = t => t.likelyFiles?.map(path => path.toLowerCase().replaceAll('\\','/'));
-  if (plan.tickets.some(t => !files(t)?.length || files(t).some(f => !text(f) || /[*?]|(^|\/)\.\.?(\/|$)/.test(f)))) return result;
+  const files = paths;
+  const rows = new Map(prior.done.map(row => [row.ticketId,row]));
+  if (rows.size !== prior.done.length || plan.tickets.some(t => !files(t).length)) return result;
   for (let size = -1; size !== affected.size;) {
     size = affected.size;
     const changed = plan.tickets.filter(t => affected.has(t.id)).flatMap(files);
     for (const t of plan.tickets) {
-      const row = prior.done.find(r => r.ticketId === t.id);
+      const row = rows.get(t.id);
       if (t.blockedBy.some(id => affected.has(id)) || files(t).some(f => changed.some(c =>
           f === c || f.startsWith(c + '/') || c.startsWith(f + '/'))) ||
           !commit(row?.greenCommit) || row.functional?.outcome !== 'pass' ||
           !text(row.functional.evidenceRef) || !text(row.selfReviewRef)) affected.add(t.id);
     }
   }
-  for (const row of prior.done) if (!affected.has(row.ticketId)) result.set(row.ticketId, row);
+  for (const { id } of plan.tickets) if (!affected.has(id)) result.set(id, rows.get(id));
   return result;
 }
 
@@ -74,7 +90,7 @@ export function metrics(state, now = Date.now()) {
       if (e.needsReview) pending.add(e.nodeId);
     }
     if (e.type === 'review') pending.delete(e.nodeId);
-    if (e.outcome === 'rework') repairs.add(e.target ?? e.nodeId);
+    if (e.outcome === 'rework') repairs.add(e.nodeId === 'implementation-gate' ? 'integrate-candidate' : e.target ?? e.nodeId);
     if (e.decisionPending !== undefined) decision = e.decisionPending;
     if (e.idle !== undefined) idle = e.idle;
     if (e.type === 'council-start') idle = false;

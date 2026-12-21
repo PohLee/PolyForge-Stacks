@@ -77,7 +77,7 @@ export function observationContext({ project, hostFacts = {}, env = process.env 
           throw blocked('untrusted-observer', { fact, capability: 'a trusted repository reader', operator: 'project operator',
             detail: 'An environment-selected command cannot certify repository facts',
             resume: 'Use the GitHub CLI or have a trusted host supply the repository reader' });
-        try { adapter = resolveRepositoryAdapter(project, { adapter: hostFacts.repository, env }); }
+        try { adapter = resolveRepositoryAdapter(project, { adapter: hostFacts.repository, checkPolicy: hostFacts.checkPolicy, env }); }
         catch (error) { throw adapterBlocker(fact, error); }
         resolved = true;
       }
@@ -149,7 +149,7 @@ export function observePullRequest(ctx, { repository, pullNumber, headSha }) {
     observed(ctx, 'repository-pull', source, subject, pull),
     observed(ctx, 'repository-branch', source, { repository, branch: pull.baseRef }, { sha: target.sha, protected: target.protected === true }),
     observed(ctx, 'repository-checks', source, { repository, sha: pull.headSha }, { state: checks.state, total: checks.total, failing: checks.failing, pending: checks.pending,
-      ...(checks.advisory && { advisory: checks.advisory, missing: checks.missing }) }),
+      ...(checks.advisory && { advisory: checks.advisory, missing: checks.missing, policy: checks.policy }) }),
     observed(ctx, 'git-ancestry', { type: 'git' }, { ancestor: target.sha, descendant: pull.headSha }, { upToDate }),
   ];
   return { pull, target, checks, upToDate, records };

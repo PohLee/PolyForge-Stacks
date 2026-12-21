@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { coordinate, delivery } from '../runtime/delivery.mjs';
 import { metrics, captureRepair, repair, reusable, requireRepair } from '../runtime/delivery-policy.mjs';
-import { classifyChecks } from '../runtime/repository-adapter.mjs';
+import { classifyChecks, createGhRepositoryAdapter } from '../runtime/repository-adapter.mjs';
 
 const sha = 'a'.repeat(40);
 const ticket = (id, ...blockedBy) => ({ id, blockedBy, likelyFiles: ['src/' + id] });
@@ -129,4 +129,69 @@ test('only named advisory failures are separated, missing and unknown checks blo
   assert.equal(checks.advisory.state,'failing');
   assert.equal(classifyChecks(runs,[...statuses,{context:'new',state:'error'}],policy).state,'failing');
   assert.throws(() => classifyChecks([],[],{...policy,advisory:['build']}),/distinct/);
+});
+
+test('file aliases serialize dispatch and ambiguous ledgers never qualify for reuse', async () => {
+  const {state,view,plan} = fixture();
+  const [a,b] = plan.tickets;
+  a.likelyFiles = ['src/dir/'];
+  b.likelyFiles = ['./src//dir/file'];
+  assert.deepEqual((await coordinate(state,view)).jobs.map(j => j.ticketId),['a']);
+  const done = plan.tickets.map(t => ({ticketId:t.id,greenCommit:sha,selfReviewRef:'r',functional:{outcome:'pass',evidenceRef:'log'}}));
+  state.deliveryRepair = {plan,done,scope:{ticketIds:['a']}};
+  assert.equal(reusable(state,plan).size,0);
+  b.likelyFiles = ['b'];
+  done.push({ticketId:'b',greenCommit:'BAD'});
+  assert.equal(reusable(state,plan).size,0);
+});
+
+test('ready successors start before unrelated checks finish and a rejected check reaches the lead', async () => {
+  const {state,view} = fixture();
+  const jobs = [];
+  let release;
+  const slow = new Promise(resolve => { release = resolve; });
+  await coordinate(state,view,async j => {
+    jobs.push(j);
+    if (j.ticketId === 'b') await slow;
+    if (j.ticketId === 'c') release();
+    if (j.ticketId === 'c' && j.phase === 'functional') return {...pass(j),status:'failed'};
+    return pass(j);
+  });
+  assert.equal(jobs.at(-1).phase,'ledger');
+  assert.deepEqual(jobs.at(-1).blocked,['d']);
+  assert.equal(jobs.at(-1).notDone[0].ticketId,'c');
+});
+
+test('gate findings compare against the approved artifact and time includes the rebuild', () => {
+  const {state} = fixture();
+  const nodeId = 'assess-spike-readiness';
+  state.deliveryRepair = {target:nodeId,rounds:2};
+  state.decisions = [{nodeId:'implementation-gate',outcome:'rework',rationale:'ordering',supportingEvidence:{reworkScope:{ref:'issue'}}}];
+  state.reviews = [{nodeId,attempt:1,outcome:'approve'}];
+  state.pendingReview = {[nodeId]:{attempt:2}};
+  state.artifactHistory = [1,2].map(attempt => ({nodeId,attempt,name:'readiness',value:1}));
+  assert.deepEqual(repair(state,nodeId).changedArtifacts,[]);
+  assert.deepEqual(repair(state,nodeId).findings,['ordering','issue']);
+  state.completed[nodeId] = {};
+  assert.equal(repair(state,nodeId),undefined);
+  state.events = [...state.decisions,{nodeId,type:'submit'},{nodeId:'integrate-candidate',type:'submit'}]
+    .map((e,i) => ({...e,time:new Date(i*1000).toISOString()}));
+  assert.equal(metrics(state,3000).reworkMs,2000);
+});
+
+test('only host policy can separate checks and protected checks cannot be advisory', () => {
+  const run = (_,args) => ({status:0,stdout:JSON.stringify(args.at(-1).includes('check-runs')
+    ? {total_count:1,check_runs:[{id:1,name:'bench',status:'completed',conclusion:'failure'}]}
+    : {total_count:1,sha,state:'success',statuses:[{context:'build',state:'success'}]})});
+  const input = {repository:'Org/Repo',branch:'Main',sha};
+  const checkPolicy = ({repository,branch}) => {
+    assert.equal(repository,'org/repo');
+    assert.equal(branch,'Main');
+    return {required:['build'],advisory:['bench'],protectedChecks:['build']};
+  };
+  assert.equal(createGhRepositoryAdapter('.', {run}).checks(input).state,'failing');
+  assert.equal(createGhRepositoryAdapter('.', {run,checkPolicy}).checks(input).state,'passing');
+  assert.throws(() => createGhRepositoryAdapter('.', {run,checkPolicy:() => ({
+    required:['build'],advisory:['bench'],protectedChecks:['bench']
+  })}).checks(input), /protected/);
 });

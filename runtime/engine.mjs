@@ -141,7 +141,7 @@ function save(project, state) {
 function lock(project, id, fn) {
   return withRunLocks(runStorage(project, { create: true }).roots, id, fn);
 }
-function checkpointState(project, runId, storage = runStorage(project)) {
+export function checkpointState(project, runId, storage = runStorage(project)) {
   const p = root(project);
   const state = readRunFile(location(p, runId, storage), runId);
   if (!sameProjectPath(p, state.project)) fail('Invalid checkpoint or project binding');
@@ -900,6 +900,12 @@ export function hook(opts, { brief = false, target } = {}) {
     if (brief) route.owner = ['wait-human','wait-juries-start','wait-seat'].includes(route.action) ? 'human-owner' :
       route.action === 'review' ? (node.harnessAgentRole || (s.approvalMode === 'harness' && node.review?.decisionType ?
         'human-owner' : node.review?.supervisorRole)) : node.role;
+    if (brief && enabled(s)) {
+      if (node.seat) route.seat = true;
+      if (route.action === 'review' && node.review?.decisionType && (!node.rules.length ||
+          node.rules.some(r => r.requiresHuman || (r.allowedKinds && !r.allowedKinds.includes('agent')))))
+        route.owner = 'human-owner';
+    }
     return route;
   }) : [];
   const discovery = s.approvalMode === 'harness' && !personalModels(s) && s.reviewCatalog?.source !== 'host' &&
@@ -1017,6 +1023,12 @@ export function submit(opts, payload) {
       (!observer?.roles.includes('evidence-attestor') || !payload.attestation.claims.executionVerified)
     )
       fail('Model seats need a signed observation of the actual execution');
+    if (enabled(c.state) && n.id === 'run-spike') {
+      const plan = c.state.artifacts.spike_plan;
+      const ref = payload.artifacts.spike_conclusion?.value?.executionRef;
+      if (!plan || plan.actor === payload.actor || plan.session === payload.session || typeof ref !== 'string' || !ref.trim())
+        fail('Spike requires a distinct developer, session and executionRef');
+    }
     requireRepair(c.state, n, payload.artifacts);
     checkDomain({
       ...c,
