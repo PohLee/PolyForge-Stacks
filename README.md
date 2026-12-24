@@ -3,7 +3,7 @@
 [![Shared Definitions CI](https://github.com/PohLee/PolyForge-Stacks/actions/workflows/definitions.yml/badge.svg)](https://github.com/PohLee/PolyForge-Stacks/actions/workflows/definitions.yml)
 [![Node.js >=24.11](https://img.shields.io/badge/node-%3E%3D24.11-339933?logo=node.js&logoColor=white)](package.json)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)](package.json)
-[![Stacks and Workflows](https://img.shields.io/badge/stacks-2%20%7C%2045%20workflows%20(70%20graphs)-0A66C2)](#stack-catalog)
+[![Stacks and Workflows](https://img.shields.io/badge/stacks-2%20%7C%2048%20workflows%20(84%20graphs)-0A66C2)](#stack-catalog)
 [![Harnesses](https://img.shields.io/badge/harnesses-Codex%20%7C%20Claude%20%7C%20OpenCode%20%7C%20Copilot%20%7C%20Gemini-6E56CF)](#supported-harnesses)
 [![License: GPLv3 / LGPL-2.1](https://img.shields.io/badge/license-GPLv3%20%2F%20LGPL--2.1-blue)](#contributing--licensing)
 
@@ -21,6 +21,8 @@ PolyForge Stacks is a zero-dependency **Agentic ADLC Workflow** and creative del
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/polyforge-adlc-workflow-light.png">
     <img alt="PolyForge Stacks — Agentic ADLC Workflow" src="docs/assets/polyforge-adlc-workflow-light.png" width="840">
   </picture>
+  <br>
+  <sub>This picture shows earlier gate labels and counts. The <a href="#agentic-adlc-software-factory-flow">factory flow</a> and <a href="#stack-catalog">stack catalog</a> below are current.</sub>
 </p>
 
 ---
@@ -46,9 +48,9 @@ flowchart LR
 ## Key Capabilities
 
 ### End-to-End Agentic ADLC & Creative Workflows
-Two composable stacks ship **45 workflows (70 versioned graphs)**, **76 domain methods/skills**, and **24 virtual roles**:
+Two composable stacks ship **48 workflows (84 versioned graphs)**, **78 domain methods/skills**, and **24 distinct virtual roles**:
 
-- **`adlc` (Engineering & Product Factory):** Request triage (`G1`), product discovery, requirements baselines (`G2`), multi-model product councils, system architecture, technical design, design-drift reconciliation, implementation, small-change & bug fast lanes, verification (`G4`), code delivery (`G5`), release management, production monitoring, competitive intelligence, and retro-correct guardrails.
+- **`adlc` (Engineering & Product Factory):** Request triage (`G1`), product discovery, requirements baselines (`G2`), multi-model product councils, system architecture, technical design (`G4`), design-drift reconciliation, implementation, small-change & bug fast lanes, verification and merge approval (`G5`), code delivery, release management, production monitoring, competitive intelligence, and retro-correct guardrails.
 - **`adlc-creative` (Design & Brand Studio):** Creative intake, brand foundation & naming, logo & identity kits, brand guidelines, concept sprints, product design discovery, UI candidate sprints & prototype experiments, SaaS/web design & website delivery, product UX, SEO migration, AI search & conversion optimization, `G3` visual contracts, design-system evolution, minor UI changes, and independent creative assurance (`interface-critique`, `interface-technical-audit`, `interface-adaptation-hardening`, `implementation-design-documentation`).
 
 ### Built-In Governance & Verification
@@ -66,14 +68,14 @@ Two composable stacks ship **45 workflows (70 versioned graphs)**, **76 domain m
 
 | Selectable Stack | Graph Pack | Version | Workflows | Graph Versions | Skills / Methods | Virtual Roles |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| `adlc` | `adlc` | `1.0.0` | 22 | 44 | 40 | 10 |
-| `adlc-creative` | `creative-team` | `1.0.0` | 23 | 26 | 36 | 14 |
+| `adlc` | `adlc` | `1.1.0` | 25 | 57 | 42 | 10 |
+| `adlc-creative` | `creative-team` | `1.0.1` | 23 | 27 | 36 | 15 |
 
 <details>
 <summary><strong>Explore virtual roles and highlights per stack</strong></summary>
 
 - **`adlc` virtual roles (10):** `cpo`, `internal-product-analyst`, `external-product-analyst`, `product-manager`, `product-owner`, `cto-caio`, `principal-engineer`, `lead-engineer`, `qa-engineer`, `security-engineer`.
-- **`adlc-creative` virtual roles (14):** `head-of-design`, `design-director`, `creative-director`, `design-ops-producer`, `design-researcher`, `product-designer`, `interaction-designer`, `design-systems-designer`, `design-engineer`, `design-qa-accessibility`, `brand-strategist`, `brand-identity-designer`, `art-director`, `brand-voice-content`.
+- **`adlc-creative` virtual roles (15):** `head-of-design`, `design-director`, `creative-director`, `product-manager`, `design-ops-producer`, `design-researcher`, `product-designer`, `interaction-designer`, `design-systems-designer`, `design-engineer`, `design-qa-accessibility`, `brand-strategist`, `brand-identity-designer`, `art-director`, `brand-voice-content`.
 - Stack aliases `creative-team` and `adlc-creative-team` resolve automatically to `adlc-creative`.
 - Individual workflows carry their own version numbers to identify contracts and Core entry paths. There is no Marketing Pack or historical Pack catalog.
 
@@ -136,13 +138,13 @@ To distribute a self-contained archive, run this from the Stacks checkout. The `
 npm pack
 ```
 
-This produces `polyforge-stacks-1.0.0.tgz` in the repository root.
+This produces `polyforge-stacks-1.4.0.tgz` in the repository root.
 
 #### Initialize a Project
 Run against your target Git repository (replace placeholder paths with absolute paths):
 
 ```sh
-npx --package=/path/to/polyforge-stacks-1.0.0.tgz polyforge init \
+npx --package=/path/to/polyforge-stacks-1.4.0.tgz polyforge init \
   --scope project \
   --stacks adlc,adlc-creative \
   --project /path/to/your-project
@@ -151,7 +153,7 @@ npx --package=/path/to/polyforge-stacks-1.0.0.tgz polyforge init \
 Add `--harnesses` to generate client-specific skill/command entries alongside the default shared `.agents/skills/polyforge/SKILL.md`:
 
 ```sh
-npx --package=/path/to/polyforge-stacks-1.0.0.tgz polyforge init \
+npx --package=/path/to/polyforge-stacks-1.4.0.tgz polyforge init \
   --scope project \
   --stacks adlc,adlc-creative \
   --harnesses claude,opencode,gemini,copilot \
@@ -168,7 +170,7 @@ npx --package=/path/to/polyforge-stacks-1.0.0.tgz polyforge init \
 Install once under `~/.polyforge/` and link selected harness entries globally:
 
 ```sh
-npx --package=/path/to/polyforge-stacks-1.0.0.tgz polyforge init \
+npx --package=/path/to/polyforge-stacks-1.4.0.tgz polyforge init \
   --scope global \
   --stacks adlc,adlc-creative \
   --harnesses codex,claude
@@ -275,10 +277,13 @@ flowchart LR
     REQ["Request / Brief"] --> G1["G1: Triage and Admission"]
     G1 -->|"hold"| HOLD["backlog_held (Stop)"]
     G1 -->|"admit"| G2["G2: Discovery, PRD and Product Council"]
-    G2 --> G3["G3: Visual Contract, Architecture and Tech Design"]
-    G3 --> IMPL["Implementation and Fast Lanes"]
-    IMPL --> G4["G4: Verification and Design Assurance"]
-    G4 --> G5["G5: Code Delivery, Release and Monitoring"]
+    G2 -->|"interaction design required"| G3["G3: Visual Contract"]
+    G2 -->|"otherwise"| G4["G4: Architecture and Technical Design"]
+    G3 --> G4
+    G4 --> IMPL["Implementation and Fast Lanes"]
+    IMPL --> VERIFY["Verification and Design Assurance"]
+    VERIFY --> G5["G5: Merge Approval"]
+    G5 --> DELIVERY["Code Delivery, Release and Monitoring"]
 ```
 
 #### Governed Node Execution Loop
