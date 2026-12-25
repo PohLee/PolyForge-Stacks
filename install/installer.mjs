@@ -1024,7 +1024,7 @@ export async function main(args) {
     const adoption = out.adoption ? adoptionReport(project, old, base) : undefined;
     const harnessSkills = old && out.scope === 'project'
       ? Object.fromEntries((old.harnesses ?? []).map(harness => {
-        const file = projectHarnessPaths[harness];
+        const file = harness === 'codex' ? '.agents/skills/polyforge/SKILL.md' : projectHarnessPaths[harness];
         const target = path.join(project, file);
         assertFile(target);
         return [harness, !exists(target) ? 'missing'

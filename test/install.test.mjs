@@ -491,7 +491,7 @@ test('adoption doctor checks the installed session hook without running client s
     return report.adoption;
   };
   assert.equal(doctor().binding, 'unbound');
-  const init = run(pkg, project, 'init', '--scope', 'project', '--stacks', 'adlc', '--hooks');
+  const init = run(pkg, project, 'init', '--scope', 'project', '--stacks', 'adlc', '--harnesses', 'codex', '--hooks');
   assert.equal(init.status, 0, init.stderr);
   const file = path.join(project, '.codex/hooks.json');
   const settings = JSON.parse(fs.readFileSync(file));
@@ -761,7 +761,7 @@ test('update and rollback keep prior immutable releases', () => {
   const first = fixture('one'),
     second = fixture('two'),
     project = freshTemp('polyforge-update-');
-  let r = run(first, project, 'init', '--scope', 'project', '--stacks', 'adlc,creative-team', '--hooks');
+  let r = run(first, project, 'init', '--scope', 'project', '--stacks', 'adlc,creative-team', '--harnesses', 'codex', '--hooks');
   assert.equal(r.status, 0, r.stderr);
   const lockPath = path.join(project, '.agents/polyforge/stack.lock.json'),
     before = JSON.parse(fs.readFileSync(lockPath));
@@ -847,7 +847,7 @@ function nativeHookFixture(t, alternateCase = false, project = freshTemp('PolyFo
     return JSON.parse(result.stdout);
   };
   const cli = (...args) => decode(invoke([path.join(root, 'bin/polyforge.mjs'), ...args, '--project', alias]));
-  cli('init', '--scope', 'project', '--stacks', 'adlc', '--hooks');
+  cli('init', '--scope', 'project', '--stacks', 'adlc', '--harnesses', 'codex', '--hooks');
   const startRun = (runId) => cli('start', '--stack', 'adlc', '--graph', 'request-triage', '--mode', 'manual',
     '--inputs', inputs, '--run', runId);
   const hook = (explicit, preload) => invoke([
@@ -1377,7 +1377,7 @@ test('a bare worktree cannot roll back shared runs to a parent-based dispatcher'
   const bare = path.join(main, 'repo.git'), project = path.join(main, 'checkout');
   git('clone', '--bare', main, bare);
   git('-C', bare, 'worktree', 'add', '--detach', project, 'HEAD');
-  const init = run(root, project, 'init', '--scope', 'project', '--stacks', 'adlc', '--no-hooks');
+  const init = run(root, project, 'init', '--scope', 'project', '--stacks', 'adlc', '--harnesses', 'codex', '--no-hooks');
   assert.equal(init.status, 0, init.stderr);
   const file = path.join(project, '.agents/polyforge/stack.lock.json');
   const state = JSON.parse(fs.readFileSync(file));
@@ -1437,7 +1437,7 @@ test('linked runs survive worktree removal and remain bound to the original path
   git('worktree', 'remove', '--force', project);
   assert.deepEqual(fs.readFileSync(checkpoint), valid);
   add();
-  cli('init', '--scope', 'project', '--stacks', 'adlc', '--hooks');
+  cli('init', '--scope', 'project', '--stacks', 'adlc', '--harnesses', 'codex', '--hooks');
   assert.equal(cli('status', '--run', 'kept').runId, 'kept');
   assert.equal(cli('next', '--run', 'kept').runId, 'kept');
   assert.equal(drift().status, 'unknown-base');
