@@ -60,6 +60,24 @@ test('both projections match the reviewed definitions without importing Core', (
   assert.match(files.get('adlc/skills/sandboxed-execution.md'), /Docker/);
 });
 
+test('test authors and reviewers receive the same CI method through roles and workflow guides', () => {
+  const pack = packs.find(p => p.id === 'adlc');
+  const id = 'test-ci-governance';
+  const method = 'skills/' + id + '.md';
+  assert.ok(files.get('adlc/' + method).includes(pack.skills[id].content));
+  for (const role of ['cto-caio', 'principal-engineer', 'lead-engineer', 'qa-engineer', 'security-engineer']) {
+    assert.ok(pack.roles[role].skills.includes(id), role);
+    assert.ok(files.get('adlc/roles/' + role + '/instruction.md').includes('](../../' + method + ')'), role);
+  }
+  for (const workflow of ['technical-design', 'implementation', 'implementation-continue', 'small-change',
+    'bug-fast-lane', 'verification', 'maintenance-change', 'codebase-grooming', 'retro-correct', 'release-process']) {
+    for (const version of mapping.adlc.workflows[workflow].versions) {
+      const guide = 'adlc/workflows/' + workflow + '@' + version + '.md';
+      assert.ok(files.get(guide).includes('](../' + method + ')'), guide);
+    }
+  }
+});
+
 test('website methods reach the assigned workflow roles with usable guides and templates on both hosts', () => {
   const pack = packs.find(p => p.id === 'creative-team');
   const routes = {

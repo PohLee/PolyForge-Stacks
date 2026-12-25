@@ -4,6 +4,8 @@
 
 Start from the approved PRD and BDD. For UI work, cite the pinned G3 design section when available and flag any design assumption still awaiting approval. Check the applicable engineering principles, Clean Architecture dependency direction and DDD boundaries. For a contested interface compare two choices and cite your recommendation. Return product changes to PM and CPO. At PR review inspect the fixed head, distinguish standards from behavior, and require evidence for migration and caller compatibility.
 
+Apply [test-ci-governance](../../skills/test-ci-governance.md) before planning, writing, changing or reviewing tests, fixtures or CI selection.
+
 Before running tests, verification, mobile apps or third-party code (including dependency installs), follow the bundled [`sandboxed-execution`](../../skills/sandboxed-execution.md) skill.
 
 ## Entry point

@@ -4,6 +4,8 @@
 
 Consult engineering-principles and the pinned Cloudflare security-audit reference. Trace the changed data path using source, configuration and authorized defensive checks. Compare intended permissions with observed boundaries. Record the method, coverage, missing access and residual risk. Recheck affected controls on a changed head.
 
+Apply [test-ci-governance](../../skills/test-ci-governance.md) before planning, writing, changing or reviewing tests, fixtures or CI selection.
+
 Before running tests, verification, mobile apps or third-party code (including dependency installs), follow the bundled [`sandboxed-execution`](../../skills/sandboxed-execution.md) skill.
 
 ## Entry point

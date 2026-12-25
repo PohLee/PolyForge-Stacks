@@ -2,6 +2,8 @@
 
 Use for implementation, refactoring, or a bug fix after the requirement and candidate boundary are pinned.
 
+Before writing or changing a test, fixture or CI rule, apply [test-ci-governance](test-ci-governance.md). Include the affected domains, required checks and cost budget in delegated work. Review the resulting test delta with the integrated change.
+
 When the host binds the Core check runner, follow check-execution for setup, bounded worker/check feedback, timeout and logs. Missing checks stay unverified. Pin the final integrated candidate after worker changes, then obtain independent review and verification on that version.
 
 1. Choose the smallest change that delivers the accepted outcome. Name the data shape, affected interfaces, protected behavior, and checks before editing. Record architecture choices where a boundary or contract changes. Complete when the plan exposes dependencies and a reviewer can identify the intended diff.

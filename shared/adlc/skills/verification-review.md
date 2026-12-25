@@ -2,6 +2,8 @@
 
 Use after a fixed implementation candidate is pinned.
 
+For test or CI changes, apply [test-ci-governance](test-ci-governance.md). Independently derive the required scope from the diff and approved plan. Reconcile it with executed checks and review the cost of new coverage before accepting the result.
+
 For verification 0.1.11 read PE's riskProbe in modernize_report. Run the named check with the affected caller on the fixed candidate. Attach `compatibilityProof` to the verification manifest with `planRef: {id, version}`, headSha, callerVersion, procedure, observed and result. For a run, add environment, the predeclared checkName and receiptRef (github-check followed by a colon and the numeric check-run ID). G5 verifies the successful check on that SHA with the trusted CI App. If execution is unavailable, record unverified and its reason. A failure routes to rework. An unverified assumption routes to the existing exception process and needs successful re-verification before merge. When PE records non-applicability, QA omits compatibilityProof. A migration discovered in the actual PR still needs a probe.
 
 For a performance claim use benchmark-checklist. Record the operation, dataset and load, expected improvement, completed work, errors, baseline, repeated before/after measurements and noise. When available keep the same environment and alternate candidate order. For a state-model claim independently replay the identified invariant and negative control on the stated implementation revision.
