@@ -3,7 +3,7 @@
   "workflowContracts": "f3b9f6ff428408d99df0ff75716d37cd42acfbd08d395cae8f26cb512929f3ce",
   "runtime": {
     "approval-brief.mjs": "abe32bf2f08760850586951618cd44bdcc15667a4c9870d2bb7f1f0a54a57d23",
-    "cli.mjs": "9a11d1cc314103e965936cb3d5e59af822935262eb5b304d55bd427ab361f698",
+    "cli.mjs": "3487b4e12c11755a7e3b3f579d77f0e42b1c91f5e5709ebf0a1af15d98fc847c",
     "code-council.mjs": "ec1de585b6bbed16497ee0b35615cbec0bf1f3639d3838a1e72e1d13a15a9f3c",
     "composition.mjs": "9733808856e70b587cecc70738956eae6bf25cc668e765967963dc038a382a2e",
     "continuity-store.mjs": "ef58cec368e6f8b88914b1fb221e8c0a57051fcf986fddea1eb391ddb94f8ad0",

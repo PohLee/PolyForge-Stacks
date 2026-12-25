@@ -222,8 +222,10 @@ const workflowCommand = /^polyforge (?:quick-start|start|hook|next|status|list|c
 function launchesWorkflow(command, proj) {
   if (workflowCommand.test(command)) return true;
   // The runtime's confirmation commands name this Node executable by its absolute path.
+  // A path must not end in a backslash: Bash would read \" as an escaped quote and run what follows.
   const match = /^(?:& )?(?:"([^"\u201c\u201d\u201e\x60$!%\r\n]+)"|([a-zA-Z0-9_./:\\-]+)) (?:"([^"\u201c\u201d\u201e\x60$!%\r\n]+)"|([a-zA-Z0-9_./:\\-]+)) (.+)$/.exec(command);
   if (!match || !proj || !workflowCommand.test('polyforge ' + match[5])) return false;
+  if (match.slice(1, 5).some(part => part?.endsWith('\\'))) return false;
   try {
     const node = match[1] ?? match[2];
     if (!/^node(?:\.exe)?$/.test(node) && !(path.isAbsolute(node) &&

@@ -167,6 +167,11 @@ test('classifyPreToolUse allows read-only and documentation operations and gates
   assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command: confirm } }, project), null);
   assert.equal(classifyPreToolUse({ tool_name: 'PowerShell', tool_input: { command: '& ' + confirm } }, project), null);
   assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command: confirm.replace(process.execPath, path.join(release, 'polyforge.mjs')) } }, project)?.kind, 'shell-command');
+  const dispatcher = path.join(release, 'polyforge.mjs');
+  for (const [exe, script] of [['node', `"${dispatcher}\\"`], [`"${process.execPath}"`, `"${dispatcher}\\"`], [`"${process.execPath}\\"`, `"${dispatcher}"`]]) {
+    const command = `${exe} ${script} confirm "; touch pwned #"`;
+    assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command } }, project)?.kind, 'shell-command', command);
+  }
   assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command: 'git status' } }, project), null);
   assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command: 'git diff HEAD' } }, project), null);
   assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command: 'node --test test/install.test.mjs' } }, project)?.kind, 'shell-command');

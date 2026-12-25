@@ -223,7 +223,7 @@ try {
         mode,
         project,
         inputs,
-        nextCommand: `polyforge quick-start --type ${selectedType} --request ${JSON.stringify(requestText)} --mode ${mode} --project ${JSON.stringify(project.replaceAll('\\', '/'))}${opts.inputs ? ` --inputs ${JSON.stringify(opts.inputs)}` : ''}${opts.run ? ` --run ${JSON.stringify(opts.run)}` : ''}`,
+        nextCommand: `polyforge quick-start --type ${selectedType} --request ${JSON.stringify(requestText)} --mode ${mode} --project ${JSON.stringify(project.replaceAll('\\', '/'))}${opts.inputs ? ` --inputs ${JSON.stringify(opts.inputs.replaceAll('\\', '/'))}` : ''}${opts.run ? ` --run ${JSON.stringify(opts.run)}` : ''}`,
       };
     } else {
       const storage = runStorage(project, { create: true });
