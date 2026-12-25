@@ -5,7 +5,8 @@
     "workflows": {
       "request-triage": {
         "versions": [
-          "0.2.2"
+          "0.2.2",
+          "0.2.3"
         ],
         "skills": [
           "request-triage",
@@ -15,7 +16,8 @@
       },
       "product-discovery": {
         "versions": [
-          "0.2.3"
+          "0.2.3",
+          "0.2.4"
         ],
         "skills": [
           "product-discovery",
@@ -36,6 +38,7 @@
           "0.1.14",
           "0.1.15",
           "0.1.16",
+          "0.1.17",
           "0.2.0"
         ],
         "skills": [
@@ -52,7 +55,8 @@
           "0.1.9",
           "0.1.10",
           "0.1.11",
-          "0.1.12"
+          "0.1.12",
+          "0.1.13"
         ],
         "skills": [
           "test-ci-governance",
@@ -63,7 +67,8 @@
       },
       "small-change": {
         "versions": [
-          "0.2.1"
+          "0.2.1",
+          "0.2.2"
         ],
         "skills": [
           "test-ci-governance",
@@ -97,12 +102,23 @@
           "production-monitoring"
         ]
       },
+      "incident-intake": {
+        "versions": [
+          "0.1.0"
+        ],
+        "skills": [
+          "production-monitoring",
+          "systematic-debugging",
+          "request-triage"
+        ]
+      },
       "requirements-baseline": {
         "versions": [
           "0.1.1",
           "0.1.2",
           "0.1.3",
-          "0.1.4"
+          "0.1.4",
+          "0.1.5"
         ],
         "skills": [
           "target-product-workflow",
@@ -208,7 +224,8 @@
       "bug-fast-lane": {
         "versions": [
           "0.1.0",
-          "0.1.1"
+          "0.1.1",
+          "0.1.2"
         ],
         "skills": [
           "test-ci-governance",

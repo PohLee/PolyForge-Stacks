@@ -577,21 +577,30 @@ export function resolveSeatOrder(layers) {
 // Each new contracted entry accepts its immediate predecessor when explicitly pinned.
 export const previousContractedEntry = {
   'technical-design': { '0.1.9': '0.1.7', '0.1.10': '0.1.8' },
-  implementation: { '0.1.16': '0.1.15', '0.1.15': '0.1.14', '0.1.14': '0.1.13', '0.1.13': '0.1.12', '0.1.12': '0.1.11' },
-  verification: { '0.1.12': '0.1.11' }
+  implementation: { '0.1.17': '0.1.16', '0.1.16': '0.1.15', '0.1.15': '0.1.14', '0.1.14': '0.1.13', '0.1.13': '0.1.12', '0.1.12': '0.1.11' },
+  verification: { '0.1.13': '0.1.12', '0.1.12': '0.1.11' },
+  'bug-fast-lane': { '0.1.2': '0.1.1' },
+  'requirements-baseline': { '0.1.5': '0.1.4' },
+  'request-triage': { '0.2.3': '0.2.2' },
+  'product-discovery': { '0.2.4': '0.2.3' },
+  'small-change': { '0.2.2': '0.2.1' }
 };
 
 // Legacy generic QA takes a candidate. PR assurance takes a repository and exact head.
-export function targetEntryVersion(pack, graphId, input, { portable = false } = {}) {
+export function targetEntryVersion(pack, graphId, input, { verifiedIntakeRisk } = {}) {
   if (pack.id !== 'adlc') return undefined;
   let version;
-  if (graphId === 'bug-fast-lane' && input?.contract_pins) version = '0.1.1';
+  if (graphId === 'bug-fast-lane' && input?.contract_pins) version = '0.1.2';
   if (graphId === 'code-delivery' && input?.implementation_merge_request) version = '0.1.1';
-  if (graphId === 'requirements-baseline') version = '0.1.4';
+  if (graphId === 'requirements-baseline') version = '0.1.5';
+  if (graphId === 'small-change') version = '0.2.2';
+  if (['request-triage', 'product-discovery'].includes(graphId) &&
+      verifiedIntakeRisk && reviewTierForRisk(verifiedIntakeRisk).tier === 'low')
+    version = graphId === 'request-triage' ? '0.2.3' : '0.2.4';
   if (graphId === 'technical-design' && input?.contract_pins) version = input.architecture_authorization ? '0.1.10' : '0.1.9';
   if (graphId === 'implementation' && input?.contract_merge_receipt)
-    version = portable ? '0.1.16' : '0.1.15';
-  if (graphId === 'verification' && input?.pr_head) version = '0.1.12';
+    version = '0.1.17';
+  if (graphId === 'verification' && input?.pr_head) version = '0.1.13';
   while (version) {
     if (pack.graphs.some(graph => graph.id === graphId && graph.version === version)) return version;
     version = previousContractedEntry[graphId]?.[version];
@@ -690,6 +699,7 @@ export const adlcProjectConfigSchema = {
     pools: { type: 'object', additionalProperties: { type: 'object' } },
     automationMode: { enum: ['manual', 'assisted', 'full-auto'], default: 'manual' },
     allowFullAuto: { type: 'boolean', default: false },
+    intakeReviewRisk: { enum: ['low', 'medium', 'high'] },
     ciPaths: { type: 'array', items: nonemptyString },
     riskRules: { type: 'array', items: objectSchema({ id: nonemptyString, pathPattern: nonemptyString,
       floor: { enum: ['low', 'medium', 'high'] }, neverAutoMerge: nonemptyString }, ['id', 'pathPattern', 'floor']) },
@@ -775,6 +785,42 @@ export function assessDeterministicRisk({ changes, dependencyChanges, ciPaths = 
     if (levels.indexOf(rule.floor) > levels.indexOf(floor)) floor = rule.floor;
   }
   return { floor, neverAutoMerge: [...categories], rules };
+}
+
+export function reviewTierForRisk(risk, options = {}) {
+  const floor = risk?.floor;
+  const neverAutoMerge = Array.isArray(risk?.neverAutoMerge) ? risk.neverAutoMerge : [];
+  if (!['low', 'medium', 'high'].includes(floor)) {
+    throw new Error('risk.floor must be low, medium, or high');
+  }
+  if (floor === 'high' || neverAutoMerge.length > 0 || options.forceHigh === true) {
+    return {
+      tier: 'high',
+      maxSelfReviews: 5,
+      councilSeats: 3,
+      mechanicalChecksOnly: [],
+      skipShadowReview: false,
+      combineReviews: false
+    };
+  }
+  if (floor === 'medium') {
+    return {
+      tier: 'medium',
+      maxSelfReviews: 2,
+      councilSeats: 1,
+      mechanicalChecksOnly: ['format', 'schema', 'links', 'digest'],
+      skipShadowReview: false,
+      combineReviews: false
+    };
+  }
+  return {
+    tier: 'low',
+    maxSelfReviews: 1,
+    councilSeats: 0,
+    mechanicalChecksOnly: ['format', 'schema', 'links', 'digest'],
+    skipShadowReview: true,
+    combineReviews: true
+  };
 }
 
 export const metricDefinitions = Object.freeze({

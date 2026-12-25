@@ -6,8 +6,8 @@
    {
     "id": "adlc",
     "version": "1.1.0",
-    "releaseDigest": "sha256:d2a5a94a45ae8f9b29f0dbf489e9d9eb134e470af44cfc074dd94681df8ada24",
-    "graphVersions": 57
+    "releaseDigest": "sha256:9fb68c89d997860f443dce78ec01ce6497533f160dff92af9652962d9393dd44",
+    "graphVersions": 65
    },
    {
     "id": "creative-team",
@@ -18,11 +18,11 @@
   ]
  },
  "summary": {
-  "total": 5604,
+  "total": 6384,
   "counts": {
-   "equivalent": 4276,
-   "expected-removal": 1192,
-   "expected-tightening": 136,
+   "equivalent": 4868,
+   "expected-removal": 1370,
+   "expected-tightening": 146,
    "defect": 0,
    "unknown": 0
   },
@@ -47,7 +47,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 10,
+   "count": 16,
    "decisionTypes": [
     "backlog-human-approval",
     "discovery-disposition",
@@ -69,7 +69,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 10,
+   "count": 16,
    "decisionTypes": [
     "backlog-human-approval",
     "discovery-disposition",
@@ -91,7 +91,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 10,
+   "count": 16,
    "decisionTypes": [
     "backlog-human-approval",
     "discovery-disposition",
@@ -113,7 +113,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 10,
+   "count": 16,
    "decisionTypes": [
     "backlog-human-approval",
     "discovery-disposition",
@@ -135,7 +135,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 8,
+   "count": 10,
    "decisionTypes": [
     "requirements-acceptance"
    ]
@@ -155,7 +155,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 8,
+   "count": 10,
    "decisionTypes": [
     "requirements-acceptance"
    ]
@@ -175,7 +175,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 8,
+   "count": 10,
    "decisionTypes": [
     "requirements-acceptance"
    ]
@@ -195,7 +195,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 8,
+   "count": 10,
    "decisionTypes": [
     "requirements-acceptance"
    ]
@@ -523,7 +523,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 10,
+   "count": 12,
    "decisionTypes": [
     "implementation-merge-approval"
    ]
@@ -543,7 +543,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 40,
+   "count": 46,
    "decisionTypes": [
     "code-delivery-disposition",
     "implementation-acceptance",
@@ -567,7 +567,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 46,
+   "count": 54,
    "decisionTypes": [
     "code-delivery-disposition",
     "implementation-acceptance",
@@ -611,7 +611,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 50,
+   "count": 58,
    "decisionTypes": [
     "code-delivery-disposition",
     "implementation-acceptance",
@@ -636,7 +636,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 50,
+   "count": 58,
    "decisionTypes": [
     "code-delivery-disposition",
     "implementation-acceptance",
@@ -661,7 +661,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 14,
+   "count": 16,
    "decisionTypes": [
     "pr-verification-exception",
     "retro-governance-approval"
@@ -682,7 +682,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 14,
+   "count": 16,
    "decisionTypes": [
     "pr-verification-exception",
     "retro-governance-approval"
@@ -703,7 +703,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 14,
+   "count": 16,
    "decisionTypes": [
     "pr-verification-exception",
     "retro-governance-approval"
@@ -724,28 +724,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 14,
-   "decisionTypes": [
-    "pr-verification-exception",
-    "retro-governance-approval"
-   ]
-  },
-  {
-   "kind": "equivalent",
-   "decisionClass": "governance",
-   "mode": "manual",
-   "profile": "delegated-low-risk",
-   "legacy": "wait-human/human",
-   "next": "ask-user/owner-personal",
-   "reasons": [
-    "both-ask-person"
-   ],
-   "controlId": null,
-   "vectorId": null,
-   "ruleBasis": null,
-   "affectedUsers": null,
-   "migration": null,
-   "count": 14,
+   "count": 16,
    "decisionTypes": [
     "pr-verification-exception",
     "retro-governance-approval"
@@ -755,6 +734,27 @@
    "kind": "equivalent",
    "decisionClass": "governance",
    "mode": "manual",
+   "profile": "delegated-low-risk",
+   "legacy": "wait-human/human",
+   "next": "ask-user/owner-personal",
+   "reasons": [
+    "both-ask-person"
+   ],
+   "controlId": null,
+   "vectorId": null,
+   "ruleBasis": null,
+   "affectedUsers": null,
+   "migration": null,
+   "count": 16,
+   "decisionTypes": [
+    "pr-verification-exception",
+    "retro-governance-approval"
+   ]
+  },
+  {
+   "kind": "equivalent",
+   "decisionClass": "governance",
+   "mode": "manual",
    "profile": "no-delegation",
    "legacy": "wait-human/human",
    "next": "ask-user/owner-personal",
@@ -766,7 +766,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 14,
+   "count": 16,
    "decisionTypes": [
     "pr-verification-exception",
     "retro-governance-approval"
@@ -787,7 +787,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 746,
+   "count": 852,
    "decisionTypes": [
     "backlog-routing",
     "brand-evidence-disposition",
@@ -800,8 +800,10 @@
     "maintenance-host-route",
     "product-council-disposition",
     "request-triage",
+    "requirements-egm-routing",
     "review-disposition",
     "scheduling-plan-approval",
+    "small-change-admitted-review",
     "spike-readiness-review",
     "spike-return-receipt-review",
     "technical-routing",
@@ -843,7 +845,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 746,
+   "count": 852,
    "decisionTypes": [
     "backlog-routing",
     "brand-evidence-disposition",
@@ -856,8 +858,10 @@
     "maintenance-host-route",
     "product-council-disposition",
     "request-triage",
+    "requirements-egm-routing",
     "review-disposition",
     "scheduling-plan-approval",
+    "small-change-admitted-review",
     "spike-readiness-review",
     "spike-return-receipt-review",
     "technical-routing",
@@ -899,7 +903,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 746,
+   "count": 852,
    "decisionTypes": [
     "backlog-routing",
     "brand-evidence-disposition",
@@ -912,8 +916,10 @@
     "maintenance-host-route",
     "product-council-disposition",
     "request-triage",
+    "requirements-egm-routing",
     "review-disposition",
     "scheduling-plan-approval",
+    "small-change-admitted-review",
     "spike-readiness-review",
     "spike-return-receipt-review",
     "technical-routing",
@@ -955,7 +961,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 746,
+   "count": 852,
    "decisionTypes": [
     "backlog-routing",
     "brand-evidence-disposition",
@@ -968,8 +974,10 @@
     "maintenance-host-route",
     "product-council-disposition",
     "request-triage",
+    "requirements-egm-routing",
     "review-disposition",
     "scheduling-plan-approval",
+    "small-change-admitted-review",
     "spike-readiness-review",
     "spike-return-receipt-review",
     "technical-routing",
@@ -1011,13 +1019,15 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 224,
+   "count": 256,
    "decisionTypes": [
     "escalation-receipt-review",
     "grooming-host-route",
     "maintenance-host-route",
     "product-council-disposition",
+    "requirements-egm-routing",
     "scheduling-plan-approval",
+    "small-change-admitted-review",
     "small-change-independent-review",
     "spike-readiness-review",
     "spike-return-receipt-review",
@@ -1039,13 +1049,15 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 224,
+   "count": 256,
    "decisionTypes": [
     "escalation-receipt-review",
     "grooming-host-route",
     "maintenance-host-route",
     "product-council-disposition",
+    "requirements-egm-routing",
     "scheduling-plan-approval",
+    "small-change-admitted-review",
     "small-change-independent-review",
     "spike-readiness-review",
     "spike-return-receipt-review",
@@ -1067,7 +1079,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 50,
+   "count": 56,
    "decisionTypes": [
     "architecture-improvement-authorization",
     "grooming-remedy-approval",
@@ -1096,7 +1108,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 50,
+   "count": 56,
    "decisionTypes": [
     "architecture-improvement-authorization",
     "grooming-remedy-approval",
@@ -1125,7 +1137,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 50,
+   "count": 56,
    "decisionTypes": [
     "architecture-improvement-authorization",
     "grooming-remedy-approval",
@@ -1154,7 +1166,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 50,
+   "count": 56,
    "decisionTypes": [
     "architecture-improvement-authorization",
     "grooming-remedy-approval",
@@ -1183,7 +1195,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 32,
+   "count": 34,
    "decisionTypes": [
     "architecture-improvement-authorization",
     "pr-verification-acceptance",
@@ -1205,7 +1217,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 32,
+   "count": 34,
    "decisionTypes": [
     "architecture-improvement-authorization",
     "pr-verification-acceptance",
@@ -1227,7 +1239,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 10,
+   "count": 16,
    "decisionTypes": [
     "backlog-human-approval",
     "discovery-disposition",
@@ -1249,7 +1261,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 10,
+   "count": 16,
    "decisionTypes": [
     "backlog-human-approval",
     "discovery-disposition",
@@ -1271,7 +1283,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 8,
+   "count": 10,
    "decisionTypes": [
     "requirements-acceptance"
    ]
@@ -1291,7 +1303,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 8,
+   "count": 10,
    "decisionTypes": [
     "requirements-acceptance"
    ]
@@ -1398,7 +1410,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 40,
+   "count": 46,
    "decisionTypes": [
     "code-delivery-disposition",
     "implementation-acceptance",
@@ -1443,7 +1455,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 524,
+   "count": 598,
    "decisionTypes": [
     "backlog-routing",
     "brand-evidence-disposition",
@@ -1471,7 +1483,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 524,
+   "count": 598,
    "decisionTypes": [
     "backlog-routing",
     "brand-evidence-disposition",
@@ -1499,7 +1511,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 18,
+   "count": 22,
    "decisionTypes": [
     "grooming-remedy-approval",
     "grooming-report-disposition",
@@ -1525,7 +1537,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 18,
+   "count": 22,
    "decisionTypes": [
     "grooming-remedy-approval",
     "grooming-report-disposition",
@@ -1656,7 +1668,7 @@
    "ruleBasis": "Plan 2.1: commitments need an explicit delegation. Without one the decision goes to the authority holder.",
    "affectedUsers": "Assisted and Autonomous projects whose current rules let an agent role settle this decision type.",
    "migration": "Issue a task or project delegation (P1-1) before the new path is enabled. The legacy path keeps running until then.",
-   "count": 10,
+   "count": 12,
    "decisionTypes": [
     "implementation-merge-approval"
    ]
@@ -1676,7 +1688,7 @@
    "ruleBasis": "Plan 2.1: commitments need an explicit delegation. Without one the decision goes to the authority holder.",
    "affectedUsers": "Assisted and Autonomous projects whose current rules let an agent role settle this decision type.",
    "migration": "Issue a task or project delegation (P1-1) before the new path is enabled. The legacy path keeps running until then.",
-   "count": 46,
+   "count": 54,
    "decisionTypes": [
     "code-delivery-disposition",
     "implementation-acceptance",

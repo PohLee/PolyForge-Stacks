@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { readCheckpoint, startRefreshSuccessor, withRefreshSource } from './engine.mjs';
 import { confirmation, localOwner } from './harness-confirmation.mjs';
 import { gitFacts } from './git-facts.mjs';
+import { refreshQueueHead, verificationQueueBlock } from './merge-queue.mjs';
 import { RepositoryAdapterError, resolveBranchWriter } from './repository-adapter.mjs';
 import {
   HostEvidenceError, observationContext, observeContractPins, observePullRequest,
@@ -88,6 +89,7 @@ function finish(opts, g, store, token, newHead, impact) {
   const { state, pr, ctx, live } = g;
   const subject = { repository: pr.repository, pullNumber: pr.pullNumber };
   const started = store.update(subject, (record, log) => {
+    refreshQueueHead(state.project, pr, newHead);
     const successor = startRefreshSuccessor(opts, { predecessor: state, kind: g.kind ?? 'sync', headSha: newHead,
       targetTip: g.targetTip ?? live.target.sha, generation: token.generation, impact, repair: g.repair });
     record.pendingWrite = null;
@@ -223,6 +225,8 @@ function synchronize(opts, g, store, token, data) {
 export function refreshPullRequest(opts, data = {}) {
   if (Object.keys(data).some(key => !['repair', 'resume'].includes(key))) fail('Refresh data accepts repair and resume');
   const { state, pr } = context(opts);
+  const queue = verificationQueueBlock(state.project, pr);
+  if (queue?.reason === 'not-queue-head') return { status: 'wait-merge-queue', queue };
   const now = opts.hostFacts?.now ?? (() => new Date());
   const store = refreshStore(state.project, { now });
   const subject = { repository: pr.repository, pullNumber: pr.pullNumber };

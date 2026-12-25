@@ -1,0 +1,99 @@
+name: Check PR verification evidence
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_call:
+    inputs:
+      pr_number:
+        type: number
+        required: false
+      head_sha:
+        type: string
+        required: false
+      evidence_path:
+        type: string
+        required: false
+      run_id:
+        type: string
+        required: false
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        type: number
+        required: true
+      head_sha:
+        type: string
+        required: true
+      evidence_path:
+        type: string
+        required: false
+      run_id:
+        type: string
+        required: false
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+jobs:
+  verify-evidence:
+    if: github.event_name != 'pull_request_target' || vars.POLYFORGE_PR_EVIDENCE_GATE == 'enabled'
+    runs-on: ubuntu-latest
+    steps:
+      # Evidence is published by a trusted maintainer to the protected default branch.
+      # This job neither checks out nor executes the pull request.
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/${{ github.event.repository.default_branch }}
+          path: trusted-evidence
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: validator
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Resolve the exact pull request head
+        id: subject
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_HEAD_SHA: ${{ inputs.head_sha }}
+          INPUT_PR_NUMBER: ${{ inputs.pr_number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          HEAD_SHA="${PR_HEAD_SHA:-$INPUT_HEAD_SHA}"
+          NUMBER="${PR_NUMBER:-$INPUT_PR_NUMBER}"
+          [[ "$HEAD_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ && "$NUMBER" =~ ^[1-9][0-9]*$ ]]
+          LIVE_HEAD="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq .head.sha)"
+          [[ "$HEAD_SHA" == "$LIVE_HEAD" ]]
+          printf 'head=%s\nnumber=%s\n' "$HEAD_SHA" "$NUMBER" >> "$GITHUB_OUTPUT"
+      - name: Check an approved verification record
+        id: verify
+        shell: bash
+        env:
+          HEAD_SHA: ${{ steps.subject.outputs.head }}
+          NUMBER: ${{ steps.subject.outputs.number }}
+          EVIDENCE_PATH: ${{ inputs.evidence_path }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          RECORD="${EVIDENCE_PATH:-.polyforge/evidence/pr-verification/$NUMBER.json}"
+          EVIDENCE="$(mktemp)"
+          git -C trusted-evidence cat-file blob "HEAD:$RECORD" > "$EVIDENCE"
+          ARGS=(--commit "$HEAD_SHA" --repository "$GITHUB_REPOSITORY" --pr "$NUMBER" --evidence "$EVIDENCE")
+          if [ -n "$RUN_ID" ]; then ARGS+=(--run-id "$RUN_ID"); fi
+          node validator/scripts/check-pr-evidence.mjs "${ARGS[@]}"
+      - name: Report verification on the checked PR head
+        if: always() && steps.subject.outcome == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ steps.subject.outputs.head }}
+          STATE: ${{ steps.verify.outcome == 'success' && 'success' || 'failure' }}
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+            -f state="$STATE" -f context=polyforge/pr-evidence \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

@@ -90,7 +90,7 @@ test('W3 versions declare contract pins and preserve legacy pins', () => {
     assert.ok(graph(id).requiredRunInputs.includes('contract_pins'));
     assert.ok(graph(id).nodes.filter(n => n.type === 'task').every(n => n.requiredInputs.includes('contract_pins')));
     if (id !== 'bug-fast-lane') assert.equal(pack.graphs.filter(g => g.id === id).length,
-      ({ 'technical-design': 11, verification: 6, implementation: 11 })[id] ?? 2);
+      ({ 'technical-design': 11, verification: 7, implementation: 12 })[id] ?? 2);
   }
 });
 
@@ -232,8 +232,8 @@ test('versionless starts validate the first Graph while explicit versions stay p
   const args = { packId: 'adlc', actor: { kind: 'agent', id: 'pe', executionId: 'execution', roles: ['principal-engineer'] } };
   await assert.rejects(api.startRun({ ...args, graphId: 'bug-fast-lane' }), /contract_pins/);
   const contract_pins = ['product', 'technical'].map(section => ({ contractId: 'C1', section, commit: 'a'.repeat(40) }));
-  for (const [graphId, input] of [['bug-fast-lane', { contract_pins }], ['code-delivery', { contract_pins, implementation_merge_request: {} }]]) {
-    assert.equal((await api.startRun({ ...args, graphId, input })).graphVersion, '0.1.1');
+  for (const [graphId, input, expected] of [['bug-fast-lane', { contract_pins }, '0.1.2'], ['code-delivery', { contract_pins, implementation_merge_request: {} }, '0.1.1']]) {
+    assert.equal((await api.startRun({ ...args, graphId, input })).graphVersion, expected);
   }
   await assert.rejects(api.startRun({ ...args, graphId: 'implementation', packVersion: '0.3.2' }), /host adapter/);
   const legacy = pack.graphs.find(item => item.id === 'implementation');

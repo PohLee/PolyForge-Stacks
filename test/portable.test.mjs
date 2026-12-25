@@ -150,7 +150,7 @@ test('G1 applies to every high-cost entry, manual research and all held terminal
   assert.equal(admissionRoute({...plan,writesPlanned:false},'manual'),'skip');
   assert.throws(() => checkAdmissionRoute({...plan,newHighCostEpic:true},'autonomous','write'),/G1/);
   const gated = packs[0].graphs.filter(g => g.nodes.some(n => n.id === 'g1'));
-  assert.deepEqual(gated.map(g => g.id).sort(),['external-intel-rerank','product-discovery','request-triage']);
+  assert.deepEqual([...new Set(gated.map(g => g.id))].sort(),['external-intel-rerank','product-discovery','request-triage']);
   for (const graph of gated) {
     const held = graph.edges.find(e => e.from === 'g1' && e.when === 'hold').to;
     assert.equal(graph.nodes.find(n => n.id === held).output,'backlog_held');

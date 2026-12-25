@@ -9,14 +9,15 @@ import { isRunId } from '../runtime/run-id.mjs';
 import { hasPaperclipAssignment } from '../runtime/harness-context.mjs';
 import { localIgnoreContent, projectPath, runStorage, sameProjectPath } from '../runtime/project-path.mjs';
 import { hookConfigPaths, hookConfigWrites, hookHarnesses, hookLauncher, inspectHookRegistration, openCodePlugin, openCodeSource } from './hook-registration.mjs';
-import { currentConfirmations, readPendingConfirmation, recordConfirmation, deliveryRule, directWork } from './harness-hook.mjs';
+import { currentConfirmations, readEnforcementMode, readPendingConfirmation, recordConfirmation, deliveryRule, directWork } from './harness-hook.mjs';
 import { checkedMode, initialRouting, routingFile, savedMode } from './project-routing.mjs';
 
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const relativePath = (root, p) => path.relative(root, p).split(path.sep).join('/');
 const digest = (data) => crypto.createHash('sha256').update(data).digest('hex');
 const exists = (p) => fs.existsSync(p);
-const read = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
+const stripBom = (text) => text.replace(/^\uFEFF/, '');
+const read = (p) => JSON.parse(stripBom(fs.readFileSync(p, 'utf8')));
 const json = (x) => `${JSON.stringify(x, null, 2)}\n`;
 const mkdir = (p) => {
   noSymlinkParents(p, true);
@@ -205,6 +206,10 @@ function parse(args) {
   let command = args.shift() || 'init';
   while (args.length) {
     const a = args.shift();
+    if (a === '-h') {
+      out.help = true;
+      continue;
+    }
     if (!a.startsWith('--')) throw Error(`Unexpected argument ${a}`);
     const k = a.slice(2);
     if (['check', 'dry-run', 'rollback', 'bind', 'help', 'hooks', 'no-hooks', 'adoption'].includes(k)) out[k] = true;
@@ -214,6 +219,30 @@ function parse(args) {
     }
   }
   return { command, out };
+}
+const harnessMarkers = {
+  codex: '.codex',
+  claude: '.claude',
+  gemini: '.gemini',
+  opencode: '.opencode',
+  copilot: '.github/hooks',
+};
+export function detectHarnesses(project, env = process.env) {
+  const override = env?.POLYFORGE_DETECT_HARNESSES;
+  if (typeof override === 'string' && override.trim()) {
+    return [...new Set(list(override))];
+  }
+  const detected = Object.entries(harnessMarkers).filter(([, marker]) => exists(path.join(project, marker)));
+  if (detected.length) return detected.map(([name]) => name);
+  const home = env.USERPROFILE || env.HOME || os.homedir();
+  const globalMarkers = {
+    codex: env.CODEX_HOME || path.join(home, '.codex'),
+    claude: env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'),
+    gemini: path.join(home, '.gemini'),
+    opencode: path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'opencode'),
+    copilot: path.join(home, '.copilot'),
+  };
+  return Object.keys(globalMarkers).filter(name => exists(globalMarkers[name]));
 }
 function list(value) {
   return (value || '')
@@ -485,13 +514,14 @@ function probeIdleHook(project, harness, release) {
     encoding: 'utf8', timeout: 5000, windowsHide: true,
   });
   if (result.status !== 0 || !result.stdout.trim()) return 'failed';
-  const response = JSON.parse(result.stdout);
+  const response = JSON.parse(stripBom(result.stdout));
   const output = ['copilot', 'opencode'].includes(harness) ? response : response.hookSpecificOutput;
   return output?.additionalContext?.includes(release.slice(0, 12)) ? 'passed' : 'failed';
 }
 
 function adoptionReport(project, state, base) {
-  if (!state) return { binding: 'unbound' };
+  const enforcementMode = readEnforcementMode(project);
+  if (!state) return { binding: 'unbound', enforcementMode };
   const check = (inspect) => {
     try { return inspect(); } catch { return 'invalid'; }
   };
@@ -508,9 +538,16 @@ function adoptionReport(project, state, base) {
   const instructions = check(() => readAgents(project, state).current ? 'verified' : 'missing');
   const skill = check(() => managed('.agents/skills/polyforge/SKILL.md'));
   const hooks = state.nativeHooks ?? [];
+  const selectedHarnesses = [...new Set([...hooks, ...(state.harnesses ?? [])])];
+  const harnessSkills = {};
   const sessionStart = {};
   const hookWarnings = [];
   let healthy = [release, instructions, skill].every(value => value === 'verified');
+  for (const harness of selectedHarnesses) {
+    if (!Object.hasOwn(projectHarnessPaths, harness)) continue;
+    harnessSkills[harness] = check(() => managed(projectHarnessPaths[harness]));
+    if (harnessSkills[harness] !== 'verified') healthy = false;
+  }
   const launcher = check(() => {
     const status = managed(hookLauncher);
     return status === 'changed' && state.managed?.[hookLauncher] === undefined ? 'unmanaged' : status;
@@ -552,14 +589,43 @@ function adoptionReport(project, state, base) {
     return read(globalLock).release === state.release ? 'same' : 'different (project pin takes precedence)';
   });
   if (!healthy) process.exitCode = 1;
-  return { binding: state.scope, release, instructions, skill, globalDefault,
-    sessionStart: hooks.length ? sessionStart : 'disabled', ...(hookWarnings.length && { hookWarnings }) };
+  return {
+    binding: state.scope,
+    release,
+    instructions,
+    skill,
+    ...(Object.keys(harnessSkills).length && { harnessSkills }),
+    enforcementMode,
+    globalDefault,
+    sessionStart: hooks.length ? sessionStart : 'disabled',
+    ...(hookWarnings.length && { hookWarnings }),
+  };
 }
+
+const commandHelps = {
+  storage: 'Usage: polyforge storage list [--project DIR]\n       polyforge storage prune [--dry-run] [--run ID] [--key HASH] [--abandoned] [--project DIR]\n',
+  confirm: 'Usage: polyforge confirm <code> [--project DIR]\n',
+  decline: 'Usage: polyforge decline <code> [--project DIR]\n',
+  confirmations: 'Usage: polyforge confirmations [--project DIR]\n',
+  'quick-start': 'Usage: polyforge quick-start [--request TEXT] [--type bug|feature|small-change|verification|requirements] [--mode manual|assisted|autonomous] [--project DIR] [--run ID] [--dry-run yes]\n',
+  exempt: 'Usage: polyforge exempt --reason TEXT [--project DIR] [--ttl-minutes N]\n',
+  'verify-pr': 'Usage: polyforge verify-pr --commit SHA [--evidence FILE] [--run ID] [--project DIR]\n',
+  'adoption-metric': 'Usage: polyforge adoption-metric [--commits SHA,SHA] [--merged-prs N,N] [--data FILE] [--project DIR]\n',
+  queue: 'Usage: polyforge queue enqueue|dequeue|inspect|advance [--pr NUMBER] [--head-sha SHA] [--branch NAME] [--base-branch NAME] [--data FILE] [--project DIR]\n',
+  start: 'Usage: polyforge start --stack ID --graph ID --mode manual|assisted|autonomous --inputs FILE [--version VERSION] [--project DIR] [--run ID]\n',
+  status: 'Usage: polyforge status --run ID [--project DIR]\n',
+  next: 'Usage: polyforge next --run ID [--project DIR]\n',
+  hook: 'Usage: polyforge hook --run ID [--project DIR]\n',
+  recover: 'Usage: polyforge recover --run ID [--project DIR]\n       polyforge recover --scope project|global [--project PATH]\n',
+  submit: 'Usage: polyforge submit --run ID --data FILE [--project DIR]\n',
+  review: 'Usage: polyforge review --run ID --data FILE [--project DIR]\n',
+  decide: 'Usage: polyforge decide --run ID --data FILE [--project DIR]\n',
+};
 
 function usage() {
   const storage = '       polyforge storage list [--project DIR]\n' +
     '       polyforge storage prune [--dry-run] [--run ID] [--key HASH] [--abandoned] [--project DIR]\n';
-  return `Usage: polyforge init|install --scope project|global --stacks adlc,adlc-creative [--harnesses codex,claude,opencode,copilot,gemini] [--project PATH] [--bind] [--hooks] [--default-mode manual|assisted|autonomous]\n       polyforge update --scope project|global [--check|--dry-run|--rollback] [--project PATH] [--hooks|--no-hooks]\n       polyforge doctor|recover --scope project|global [--project PATH]\n       polyforge doctor --adoption [--scope project] [--project PATH]\n       polyforge generate-locks --commit COMMIT [--contract ID] [--root PATH] [--project PATH]\n       polyforge import-baseline --commit COMMIT [--contract ID] [--for implementation] [--root PATH] [--project PATH]\n       polyforge sign-contract-revision --commit COMMIT --contract ID --key FILE --key-id ID [--root PATH] [--project PATH]\n       polyforge import-contract-revision --commit COMMIT --contract ID [--root PATH] [--project PATH]\n       polyforge confirmations [--project PATH]\n${storage}       polyforge confirm|decline <code> [--project PATH]\nProject installs can enable native lifecycle hooks. Global installs require at least one harness.\n`;
+  return `Usage: polyforge init|install --scope project|global --stacks adlc,adlc-creative [--harnesses codex,claude,opencode,copilot,gemini] [--project PATH] [--bind] [--hooks] [--default-mode manual|assisted|autonomous]\n       polyforge update --scope project|global [--check|--dry-run|--rollback] [--project PATH] [--hooks|--no-hooks]\n       polyforge doctor|recover --scope project|global [--project PATH]\n       polyforge doctor --adoption [--scope project] [--project PATH]\n       polyforge quick-start [--request TEXT] [--type bug|feature|small-change|verification|requirements] [--mode manual|assisted|autonomous] [--project DIR] [--dry-run yes]\n       polyforge exempt --reason TEXT [--project DIR] [--ttl-minutes N]\n       polyforge verify-pr --commit SHA [--evidence FILE] [--run ID] [--project DIR]\n       polyforge adoption-metric [--commits SHA,SHA] [--merged-prs N,N] [--data FILE] [--project DIR]\n       polyforge queue enqueue|dequeue|inspect|advance [--pr NUMBER] [--head-sha SHA] [--branch NAME] [--base-branch NAME] [--data FILE] [--project DIR]\n       polyforge generate-locks --commit COMMIT [--contract ID] [--root PATH] [--project PATH]\n       polyforge import-baseline --commit COMMIT [--contract ID] [--for implementation] [--root PATH] [--project PATH]\n       polyforge sign-contract-revision --commit COMMIT --contract ID --key FILE --key-id ID [--root PATH] [--project PATH]\n       polyforge import-contract-revision --commit COMMIT --contract ID [--root PATH] [--project PATH]\n       polyforge confirmations [--project PATH]\n${storage}       polyforge confirm|decline <code> [--project PATH]\nProject installs can enable native lifecycle hooks. Global installs require at least one harness.\n`;
 }
 function planProjectBinding(project, home, stacks, bundle) {
   const previousContext = context;
@@ -732,6 +798,15 @@ function legacyConfirmationCodes(project, installation) {
 }
 
 export async function main(args) {
+  const wantsHelp = args.includes('--help') || args.includes('-h');
+  if (args[0] === '--help' || args[0] === '-h' || args[0] === 'help') {
+    console.log(usage());
+    return;
+  }
+  if (wantsHelp && Object.hasOwn(commandHelps, args[0])) {
+    console.log(commandHelps[args[0]]);
+    return;
+  }
   if (args[0] === 'storage') {
     if (hasPaperclipAssignment()) throw Error('Continue in the assigned Paperclip task.');
     const { manageStorage } = await import('./storage.mjs');
@@ -750,11 +825,12 @@ export async function main(args) {
     console.log(json({ action: 'host', dispatch: false }));
     return;
   }
-  if (args[0] === '--help' || args[0] === '-h') {
-    console.log(usage());
-    return;
-  }
   const runtimeCommands = [
+    'quick-start',
+    'exempt',
+    'verify-pr',
+    'adoption-metric',
+    'queue',
     'drift',
     'refresh',
     'sync-grant',
@@ -791,6 +867,10 @@ export async function main(args) {
     'hook',
     'grooming',
   ];
+  if (wantsHelp && runtimeCommands.includes(args[0])) {
+    console.log(commandHelps[args[0]] ?? `Usage: polyforge ${args[0]} [options]\n\n${usage()}`);
+    return;
+  }
   if (runtimeCommands.includes(args[0]) || (args[0] === 'recover' && args.includes('--run'))) {
     if (args[0] === 'handoff') {
       args = args.flatMap((arg) => {
@@ -871,7 +951,7 @@ export async function main(args) {
     });
     if (result.error) throw result.error;
     if (['hook','status-brief'].includes(command) && result.status === 0)
-      console.log(json(showConfirmationRoutes(project, JSON.parse(result.stdout))));
+      console.log(json(showConfirmationRoutes(project, JSON.parse(stripBom(result.stdout)))));
     process.exitCode = result.status ?? 1;
     return;
   }
@@ -936,12 +1016,22 @@ export async function main(args) {
   }
   const ownerRoot = out.scope === 'project' ? project : home;
   const lockBytes = exists(lock) ? fs.readFileSync(lock, 'utf8') : null;
-  const old = lockBytes === null ? null : JSON.parse(lockBytes);
+  const old = lockBytes === null ? null : JSON.parse(stripBom(lockBytes));
   const expectedLock = { path: lock, bytes: lockBytes };
   if (old) validateState(old, ownerRoot, out.scope);
   if (out.scope === 'project' && old?.scope === 'global') base = path.join(home, '.polyforge');
   if (command === 'doctor') {
     const adoption = out.adoption ? adoptionReport(project, old, base) : undefined;
+    const harnessSkills = old && out.scope === 'project'
+      ? Object.fromEntries((old.harnesses ?? []).map(harness => {
+        const file = harness === 'codex' ? '.agents/skills/polyforge/SKILL.md' : projectHarnessPaths[harness];
+        const target = path.join(project, file);
+        assertFile(target);
+        return [harness, !exists(target) ? 'missing'
+          : digest(fs.readFileSync(target)) === old.managed?.[file] ? 'verified' : 'changed'];
+      }))
+      : undefined;
+    if (harnessSkills && Object.values(harnessSkills).some(status => status !== 'verified')) process.exitCode = 1;
     console.log(
       json({
         scope: out.scope,
@@ -953,6 +1043,7 @@ export async function main(args) {
         nativeHooks: old?.nativeHooks ?? [],
         unfinished: exists(path.join(transactionBase, 'transaction.json')),
         discovery: 'Not verified',
+        harnessSkills,
         adoption,
       }),
     );
@@ -1053,7 +1144,13 @@ export async function main(args) {
   const stacks = [...new Set((out.stacks ? list(out.stacks) : old?.stacks || []).map(normalize))];
   if (!stacks.length || stacks.some((s) => !available.includes(s)))
     throw Error('Choose at least one valid stack: ' + available.join(', '));
-  const harnesses = out.harnesses ? list(out.harnesses) : old?.harnesses || [];
+  const detectedHarnesses =
+    out.scope === 'project' && ['init', 'install'].includes(command) && !out.harnesses && !old?.harnesses
+      ? detectHarnesses(project, process.env)
+      : null;
+  const harnesses = out.harnesses
+    ? list(out.harnesses)
+    : old?.harnesses || detectedHarnesses || [];
   if (harnesses.some((h) => !harnessPaths[h])) throw Error('Unknown harness');
   if (out.scope === 'global' && !harnesses.length) throw Error('Global installation requires --harnesses');
   if (old) checkManaged(old, ownerRoot);

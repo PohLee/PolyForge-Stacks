@@ -228,5 +228,29 @@ export const lifecycleGraphs = [
     ],
     edges: [edge('collect-snapshot', 'compare-snapshots'), edge('compare-snapshots', 'watch-route'),
       edge('watch-route', 'watch-unchanged', 'no-material-change'), edge('watch-route', 'watch-review', 'review-required')]
+  },
+  {
+    id: 'incident-intake', version: '0.1.0', start: 'triage-incident',
+    requiredRunInputs: ['incident_brief'],
+    description: 'Consume a sourced incident brief from release observation or production monitoring and route it to bug fast-lane, request triage, watch, or closure.',
+    nodes: [
+      task('triage-incident', 'qa-engineer', 'cto-caio',
+        'Validate the sourced incident_brief, assess user impact, reproducibility, deployed candidate identity, and severity. Recommend routing to bug-fast-lane, request-triage, watch, or close with evidence.',
+        ['incident_triage'], { requiredInputs: ['incident_brief'], deliveryMilestone: true }),
+      decision('incident-route', 'cto-caio', 'monitoring-triage', ['bug-fast-lane', 'request-triage', 'watch', 'close'], {
+        requiredInputs: ['incident_triage'], candidateNodes: ['triage-incident'], candidateKinds: ['incident_triage']
+      }),
+      end('incident-bug-fast-lane', 'bug_fast_lane_handoff'),
+      end('incident-request-triage', 'request_triage_handoff'),
+      end('incident-watch', 'watch_scheduled'),
+      end('incident-closed', 'incident_closed')
+    ],
+    edges: [
+      edge('triage-incident', 'incident-route'),
+      edge('incident-route', 'incident-bug-fast-lane', 'bug-fast-lane'),
+      edge('incident-route', 'incident-request-triage', 'request-triage'),
+      edge('incident-route', 'incident-watch', 'watch'),
+      edge('incident-route', 'incident-closed', 'close')
+    ]
   }
 ];

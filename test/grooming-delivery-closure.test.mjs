@@ -33,7 +33,7 @@ function groomingEnv(t) {
 }
 const deliver = (t, options = {}) => d.deliver(t, { env: groomingEnv(t), ...options });
 
-/** A real verification@0.1.12 run, ordinary or maintenance-admitted, completed up to its merge request. */
+/** A real verification run, ordinary (older pinned 0.1.12) or maintenance-admitted (current), completed up to its merge request. */
 function completeVerification(t, route, { mode = 'assisted' } = {}) {
   const env = deliver(t, { mode, destination: route === 'verification' ? 'verification' : 'maintenance-change' });
   let receipt; let maintenance;
@@ -41,7 +41,8 @@ function completeVerification(t, route, { mode = 'assisted' } = {}) {
     ({ m: maintenance } = d.maintenanceToCandidate(env, { pull }));
     receipt = maintenance.inspect().maintenance_admission_receipt;
   }
-  const v = d.verificationRun(env, 'verify-' + route, { pull, receipt, scenarios: receipt ? ['AC-1', 'replay'] : ['AC-1'] });
+  const v = d.verificationRun(env, 'verify-' + route, { pull, receipt, scenarios: receipt ? ['AC-1', 'replay'] : ['AC-1'],
+    ...(route === 'verification' && { graphVersion: '0.1.12' }) });
   v.start();
   d.verifyToG5(v, pull);
   if (maintenance) maintenance.decide('verify-maintenance', 'le', 'verification-requested', ['maintenance_contract'], { verificationRunRef: v.opts.runId });

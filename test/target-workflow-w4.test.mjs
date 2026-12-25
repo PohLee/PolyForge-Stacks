@@ -595,7 +595,7 @@ test('merge producers match the published graph definitions', () => {
   }
   assert.deepEqual(pack.graphs.filter(item =>
     item.nodes.some(node => node.produces?.includes('contract_publication_request'))).map(item => [item.id, item.version]),
-  [['requirements-baseline', '0.1.2'], ['requirements-baseline', '0.1.3'], ['requirements-baseline', '0.1.4']]);
+  [['requirements-baseline', '0.1.2'], ['requirements-baseline', '0.1.3'], ['requirements-baseline', '0.1.4'], ['requirements-baseline', '0.1.5']]);
 });
 
 const graphDigest = graph => createHash('sha256').update(JSON.stringify(graph)).digest('hex');

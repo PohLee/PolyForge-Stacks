@@ -70,8 +70,12 @@ export const PolyForge = async ({ worktree, directory, client }) => {
 // identical launcher: it is preserved by every write and reported as a duplicate-execution
 // risk instead. Non-command and unrelated handlers are never owned. Settings are only
 // parsed, never executed.
-const hookEvents = (harness) => harness === 'copilot' ? ['sessionStart', 'userPromptSubmitted']
-  : ['SessionStart', harness === 'gemini' ? 'BeforeAgent' : 'UserPromptSubmit'];
+const stripBom = (text) => text.replace(/^\uFEFF/, '');
+const hookEvents = (harness) => {
+  if (harness === 'copilot') return ['sessionStart', 'userPromptSubmitted'];
+  if (harness === 'gemini') return ['SessionStart', 'BeforeAgent'];
+  return ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'Stop'];
+};
 const runsLauncher = (harness, handler) =>
   handler?.type === 'command' && handler.command === hookCommand(harness);
 // Grouped clients (Codex, Claude, Gemini) nest handlers under `{ matcher?, hooks: [] }`;
@@ -113,7 +117,7 @@ export function inspectHookRegistration(project, harness, assertFile) {
   const file = path.join(project, registrations[harness]);
   assertFile(file);
   if (!fs.existsSync(file)) return { registration: 'missing', managed: [], scoped: [] };
-  const settings = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const settings = JSON.parse(stripBom(fs.readFileSync(file, 'utf8')));
   const uses = launcherUses(harness, settings);
   const found = (registration) => ({ registration, managed: uses.filter((use) => use.unconditional),
     scoped: uses.filter((use) => !use.unconditional) });
@@ -144,7 +148,7 @@ export function hookConfigWrites(project, previous, selected, assertFile, confir
     const copilot = harness === 'copilot';
     const events = hookEvents(harness);
     const original = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
-    const settings = original === null ? (copilot ? { version: 1 } : {}) : JSON.parse(original);
+    const settings = original === null ? (copilot ? { version: 1 } : {}) : JSON.parse(stripBom(original));
     if (!settings || typeof settings !== 'object' || Array.isArray(settings) ||
         (settings.hooks && (typeof settings.hooks !== 'object' || Array.isArray(settings.hooks))) ||
         (copilot && settings.version !== 1)) throw new Error(`Invalid hook settings: ${relative}`);

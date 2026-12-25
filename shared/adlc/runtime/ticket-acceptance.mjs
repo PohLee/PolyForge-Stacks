@@ -7,10 +7,10 @@ const requireFact = (condition, message) => { if (!condition) throw new Error(me
 
 export function ticketAcceptanceEnabled(graph, policy) {
   if (policy === undefined) return false;
-  const supported = (policy?.version === 1 && ['0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(graph?.version)) ||
-    (policy?.version === 2 && ['0.1.14', '0.1.15', '0.1.16'].includes(graph?.version));
+  const supported = (policy?.version === 1 && ['0.1.13', '0.1.14', '0.1.15', '0.1.16', '0.1.17'].includes(graph?.version)) ||
+    (policy?.version === 2 && ['0.1.14', '0.1.15', '0.1.16', '0.1.17'].includes(graph?.version));
   requireFact(graph?.id === 'implementation' && supported && Object.keys(policy).length === 1,
-    'Ticket acceptance v1 requires implementation@0.1.13, 0.1.14, 0.1.15 or 0.1.16. The v2 ticket self-review pilot requires 0.1.14, 0.1.15 or 0.1.16.');
+    'Ticket acceptance v1 requires implementation@0.1.13, 0.1.14, 0.1.15, 0.1.16 or 0.1.17. The v2 ticket self-review pilot requires 0.1.14, 0.1.15, 0.1.16 or 0.1.17.');
   return true;
 }
 

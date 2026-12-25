@@ -14,18 +14,19 @@ test('published pack registers with the core validator and has the lifecycle inv
   const engine = new GraphEngine();
   await engine.registerPack(pack);
   assert.deepEqual(pack.graphs.map(graph => graph.id), [
-    'request-triage', 'product-discovery', 'implementation', 'verification', 'small-change',
-    'release-process', 'release-observation', 'production-monitoring', 'requirements-baseline', 'product-experiment', 'competitive-watch',
+    'request-triage', 'request-triage', 'product-discovery', 'product-discovery', 'implementation', 'verification', 'small-change', 'small-change',
+    'release-process', 'release-observation', 'production-monitoring', 'requirements-baseline', 'product-experiment', 'competitive-watch', 'incident-intake',
     'system-architecture', 'code-delivery', 'technical-design', 'design-drift',
     'system-architecture-workflow', 'code-delivery-workflow', 'architecture-review-composed', 'architecture-review-composed',
-    'external-intel-rerank', 'requirements-baseline', 'requirements-baseline', 'requirements-baseline',
+    'external-intel-rerank', 'requirements-baseline', 'requirements-baseline', 'requirements-baseline', 'requirements-baseline',
     'technical-design', 'implementation', 'verification', 'code-delivery', 'bug-fast-lane', 'verification',
     'architecture-improvement', 'technical-design', 'retro-correct', 'retro-correct', 'technical-design', 'technical-design', 'implementation', 'verification', 'bug-fast-lane',
     'technical-design', 'technical-design', 'implementation', 'verification', 'technical-design', 'technical-design', 'implementation', 'implementation', 'technical-design', 'technical-design', 'verification', 'implementation', 'implementation', 'implementation', 'implementation', 'implementation', 'implementation-continue',
+    'verification', 'bug-fast-lane', 'implementation',
     'codebase-grooming', 'maintenance-change'
   ]);
   assert.equal(Object.keys(pack.roles).length, 10);
-  assert.equal(new Set(pack.graphs.map(graph => `${graph.id}@${graph.version}`)).size, 57);
+  assert.equal(new Set(pack.graphs.map(graph => `${graph.id}@${graph.version}`)).size, 65);
 });
 
 test('all ADLC roles reference the same bundled sandboxed execution skill', () => {
@@ -54,7 +55,11 @@ test('every task role and supervisor maps to a documented blueprint', () => {
     if (node.role) assert.ok(ids.has(node.role), `${graph.id}/${node.id} uses unknown role ${node.role}`);
     if (node.review) {
       assert.ok(ids.has(node.review.supervisorRole), `${graph.id}/${node.id} has unknown supervisor`);
-      assert.equal(node.review.maxSelfReviews, graph.id === 'small-change' ? 1 : 5);
+      const expectedMax = graph.id === 'small-change' ? 1
+        : (graph.id === 'request-triage' && graph.version === '0.2.3') ? 1
+        : (graph.id === 'product-discovery' && graph.version === '0.2.4' && node.id !== 'synthesize-discovery') ? 1
+        : 5;
+      assert.equal(node.review.maxSelfReviews, expectedMax, `${graph.id}@${graph.version}/${node.id}`);
     }
     if (node.type === 'task' && node.produces?.length) assert.equal(node.decisionTraceRequired, true, `${graph.id}/${node.id} needs a decision trace`);
     for (const author of node.independentOf ?? []) {
@@ -99,7 +104,7 @@ test('ADLC department heads report to the company CEO without changing review es
     assert.match(role.documents.role, /## Artifact review\n\nDefault review escalation role:/);
     assert.match(role.documents.instruction, /organizational reporting line.*Graph node/s);
   }
-  assert.deepEqual(pack.graphs.filter(graph => graph.id !== 'small-change').map(graph => graph.version), ['0.2.2', '0.2.3', '0.1.7', '0.1.7', '0.1.0', '0.1.0', '0.1.0', '0.1.1', '0.1.0', '0.1.0', '0.1.1', '0.1.0', '0.1.0', '0.1.0', '1.0.1', '1.0.0', '1.0.13', '1.0.14', '0.1.0', '0.1.2', '0.1.3', '0.1.4', '0.1.1', '0.1.8', '0.1.8', '0.1.1', '0.1.0', '0.1.9', '0.1.0', '0.1.2', '0.1.1', '0.1.0', '0.1.3', '0.1.4', '0.1.9', '0.1.10', '0.1.1', '0.1.5', '0.1.6', '0.1.10', '0.1.11', '0.1.7', '0.1.8', '0.1.11', '0.1.12', '0.1.9', '0.1.10', '0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16', '0.2.0', '0.1.0', '0.1.0', '0.1.0']);
+  assert.deepEqual(pack.graphs.filter(graph => graph.id !== 'small-change').map(graph => graph.version), ['0.2.2', '0.2.3', '0.2.3', '0.2.4', '0.1.7', '0.1.7', '0.1.0', '0.1.0', '0.1.0', '0.1.1', '0.1.0', '0.1.0', '0.1.0', '0.1.1', '0.1.0', '0.1.0', '0.1.0', '1.0.1', '1.0.0', '1.0.13', '1.0.14', '0.1.0', '0.1.2', '0.1.3', '0.1.4', '0.1.5', '0.1.1', '0.1.8', '0.1.8', '0.1.1', '0.1.0', '0.1.9', '0.1.0', '0.1.2', '0.1.1', '0.1.0', '0.1.3', '0.1.4', '0.1.9', '0.1.10', '0.1.1', '0.1.5', '0.1.6', '0.1.10', '0.1.11', '0.1.7', '0.1.8', '0.1.11', '0.1.12', '0.1.9', '0.1.10', '0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16', '0.2.0', '0.1.0', '0.1.13', '0.1.2', '0.1.17', '0.1.0', '0.1.0']);
   assert.equal(pack.policies.cpoCtoConflict.protocolVersion, 2);
 });
 
@@ -115,7 +120,7 @@ test('Markdown decision models expose the standard modes and the isolated pilot 
     assert.ok(matches[0].requiredEvidence.length > 0);
   }
   assert.deepEqual(standardRules.filter(rule => rule.mode === 'manual' && !rule.requiresHuman).map(rule => rule.type),
-    ['product-council-disposition']);
+    ['requirements-egm-routing', 'product-council-disposition', 'small-change-admitted-review']);
   const [pilot, extra] = pack.decisionRules.filter(rule => rule.type === pilotType);
   assert.equal(extra, undefined);
   assert.deepEqual([pilot.mode, pilot.allowedKinds, pilot.allowedRoles, pilot.requiresHuman],
@@ -167,7 +172,7 @@ test('implementation rejection restarts the plan with a bounded audit-preserving
 
 test('important artifact tasks self review and hand off to an independent reviewer', () => {
   for (const graph of pack.graphs) for (const node of graph.nodes.filter(item => item.type === 'task' && item.produces?.length)) {
-    if (graph.id === 'implementation' && graph.version === '0.1.16' && ['inspect-spike', 'run-spike'].includes(node.id)) {
+    if (graph.id === 'implementation' && ['0.1.16', '0.1.17'].includes(graph.version) && ['inspect-spike', 'run-spike'].includes(node.id)) {
       assert.equal(node.review, undefined);
       continue;
     }
@@ -175,7 +180,7 @@ test('important artifact tasks self review and hand off to an independent review
       assert.equal(node.review, undefined);
       continue;
     }
-    if (['implementation', 'implementation-continue'].includes(graph.id) && ['0.1.14', '0.1.15', '0.1.16', '0.2.0', '0.1.0'].includes(graph.version) &&
+    if (['implementation', 'implementation-continue'].includes(graph.id) && ['0.1.14', '0.1.15', '0.1.16', '0.1.17', '0.2.0', '0.1.0'].includes(graph.version) &&
         ['council-a', 'council-b', 'council-c', 'publish-code-council'].includes(node.id)) {
       assert.equal(node.review, undefined, 'Council positions and their publication receipt go directly to implementation acceptance');
       continue;
@@ -191,7 +196,11 @@ test('important artifact tasks self review and hand off to an independent review
       assert.equal(node.review, undefined, `${node.id} is a signed position rather than an artifact approval`);
       continue;
     }
-    assert.equal(node.review?.maxSelfReviews, graph.id === 'small-change' ? 1 : 5, `${graph.id}/${node.id} has the wrong self-review limit`);
+    const expectedMax = graph.id === 'small-change' ? 1
+      : (graph.id === 'request-triage' && graph.version === '0.2.3') ? 1
+      : (graph.id === 'product-discovery' && graph.version === '0.2.4' && node.id !== 'synthesize-discovery') ? 1
+      : 5;
+    assert.equal(node.review?.maxSelfReviews, expectedMax, `${graph.id}/${node.id} has the wrong self-review limit`);
     assert.ok(node.review.supervisorRole !== node.role, `${graph.id}/${node.id} lacks independent reviewer role`);
   }
   const grooming = pack.graphs.find(item => item.id === 'codebase-grooming');

@@ -1,5 +1,5 @@
 import { lifecycleGraphs } from './lifecycle-graphs.mjs';
-import { validateSeatDeclaration } from './product-method-contracts.mjs';
+import { reviewTierForRisk, validateSeatDeclaration } from './product-method-contracts.mjs';
 
 const task = (id, role, purpose, produces, requiredInputs = []) =>
   ({ id, type: 'task', role, purpose, produces, requiredInputs, decisionTraceRequired: true,
@@ -163,5 +163,38 @@ const councilRequirements = {
     ...councilIds.flatMap(id => [edge('draft-requirements', id), edge(id, 'product-council-join')]),
     edge('product-council-join', 'product-council-route'), edge('product-council-route', 'challenge-requirements', 'pass')]
 };
-export const admissionGraphs = [requestTriage, productDiscovery];
-export const targetWorkflowGraphs = [externalIntel, requirements, interactionRequirements, councilRequirements];
+const lowerSelfReviewCap = (graph, version, maxSelfReviews = 2, skipNodeIds = []) => ({
+  ...graph,
+  version,
+  nodes: graph.nodes.map(node =>
+    node.review && !skipNodeIds.includes(node.id)
+      ? { ...node, review: { ...node.review, maxSelfReviews } }
+      : node
+  )
+});
+const lowRiskCap = reviewTierForRisk({ floor: 'low' }).maxSelfReviews;
+const requestTriageLowRisk = lowerSelfReviewCap(requestTriage, '0.2.3', lowRiskCap);
+const productDiscoveryLowRisk = lowerSelfReviewCap(productDiscovery, '0.2.4', lowRiskCap, ['synthesize-discovery']);
+
+const automatedEgmRequirements = {
+  ...councilRequirements,
+  version: '0.1.5',
+  description: 'PM synthesizes sourced PRD and BDD. Three independent product council reviews and an automated EGM routing gate precede exact-revision human G2 approval.',
+  nodes: [
+    ...councilRequirements.nodes,
+    decide('egm-route', 'cpo', 'requirements-egm-routing', ['pass', 'rework', 'escalate'], 'challenge-requirements', 'egm_report', {
+      requiredInputs: ['egm_report', 'readiness_report'],
+      reworkTarget: 'draft-requirements',
+      maxReworks: 2
+    })
+  ],
+  edges: [
+    ...councilRequirements.edges.filter(link => !(link.from === 'challenge-requirements' && link.to === 'prepare-g2')),
+    edge('challenge-requirements', 'egm-route'),
+    edge('egm-route', 'prepare-g2', 'pass'),
+    edge('egm-route', 'prepare-g2', 'escalate')
+  ]
+};
+
+export const admissionGraphs = [requestTriage, requestTriageLowRisk, productDiscovery, productDiscoveryLowRisk];
+export const targetWorkflowGraphs = [externalIntel, requirements, interactionRequirements, councilRequirements, automatedEgmRequirements];

@@ -446,6 +446,48 @@ const scheduledContinue = {
   edges: [{ from: 'resume-checkpoint', to: 'build-tickets' }, ...scheduledBuild.edges.filter(edge => continuationIds.has(edge.from) && continuationIds.has(edge.to))]
 };
 
+const escalatedVerify = receiveEscalation(compatibilityVerify, '0.1.12', ['pr_head'], 'the pinned PR head');
+const directReworkVerify = {
+  ...escalatedVerify,
+  version: '0.1.13',
+  maxRunResets: 12,
+  description: 'G-T3 evidence-based PR assurance with direct code-rework exit, early escalation, and verification_decision producer for release-process.',
+  nodes: escalatedVerify.nodes.map(node => {
+    if (node.id === 'review-head') {
+      return {
+        ...node,
+        purpose: node.purpose + ' Escalate early at any round when findings require CTO/human arbitration, or route unfixed P0/P1/P2 defects directly to rework-code.'
+      };
+    }
+    if (node.id === 'review-route') {
+      return { ...node, outcomes: ['pass', 'rework', 'rework-code', 'escalate'] };
+    }
+    if (node.id === 'request-merge') {
+      return {
+        ...node,
+        produces: [...node.produces, 'verification_decision'],
+        purpose: node.purpose + ' Also emit the validated verification_decision artifact binding decisionId, candidateRefs, outcome, decidedAt, decidedBy, prHead, manifestRef, riskLevel and neverAutoMerge for release-process.'
+      };
+    }
+    return node;
+  }),
+  edges: [...escalatedVerify.edges, { from: 'review-route', to: 'pr-rework', when: 'rework-code' }]
+};
+const directFixBug = {
+  ...provenBug,
+  version: '0.1.2',
+  description: 'G-T4 issue triage, red-first bug fix with direct fix-defect rework target, and PR handoff to G-T3.',
+  nodes: provenBug.nodes.map(node =>
+    node.id === 'implementation-gate' ? { ...node, reworkTarget: 'fix-defect' } : node)
+};
+const directTicketBuild = {
+  ...feasibilityBuild,
+  version: '0.1.17',
+  description: 'G-T2 implementation with direct build-tickets rework target on implementation-gate.',
+  nodes: feasibilityBuild.nodes.map(node =>
+    node.id === 'implementation-gate' ? { ...node, reworkTarget: 'build-tickets' } : node)
+};
+
 export const targetTechnicalGraphs = [technicalDesign, build, verify, observe, bug, automatedVerify,
   improvement, architectureDesign, principleRetro, retrospective,
   productPublication, architecturePublication, leadBuild, independentVerify, provenBug,
@@ -453,7 +495,8 @@ export const targetTechnicalGraphs = [technicalDesign, build, verify, observe, b
   productDesignHandoff, architectureDesignHandoff, handoffBuild, receivedBuild,
   receiveEscalation(productDesignHandoff, '0.1.9', ['technical_specs'], 'the unreadable or incomplete specification'),
   receiveEscalation(architectureDesignHandoff, '0.1.10', ['technical_specs'], 'the authorized architecture specification'),
-  receiveEscalation(compatibilityVerify, '0.1.12', ['pr_head'], 'the pinned PR head'), readinessBuild, councilBuild, boundedBuild, feasibilityBuild, scheduledBuild, scheduledContinue];
+  escalatedVerify, readinessBuild, councilBuild, boundedBuild, feasibilityBuild, scheduledBuild, scheduledContinue,
+  directReworkVerify, directFixBug, directTicketBuild];
 export const technicalDecisionRules = Object.entries({
   'scheduling-plan-approval': [['principal-engineer', 'product-owner', 'cpo'], 'scheduling_plan'],
   'scheduling-amendment': [['principal-engineer', 'product-owner', 'cpo'], 'scheduling_amendment'],

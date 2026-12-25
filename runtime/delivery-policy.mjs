@@ -1,6 +1,77 @@
 import { isDeepStrictEqual } from 'node:util';
 
-export const enabled = state => state.graphId === 'implementation' && state.graphVersion === '0.1.16';
+const IMPLEMENTATION_POLICY = Object.freeze({
+  kind: 'implementation',
+  ticketDag: true,
+  repairTracking: true,
+  ciProbe: true,
+  acceptanceGate: 'implementation-gate',
+  acceptanceOutcome: 'accept',
+  buildNode: 'build-tickets',
+  planNode: 'plan-tickets',
+  freshSessionPerNode: true,
+});
+
+const VERIFICATION_POLICY = Object.freeze({
+  kind: 'verification',
+  ticketDag: false,
+  repairTracking: false,
+  ciProbe: true,
+  acceptanceGate: 'g5',
+  acceptanceOutcome: 'accept',
+  freshSessionPerNode: true,
+});
+
+const BUG_FAST_LANE_POLICY = Object.freeze({
+  kind: 'bug-fast-lane',
+  ticketDag: false,
+  repairTracking: false,
+  ciProbe: true,
+  acceptanceGate: 'implementation-gate',
+  acceptanceOutcome: 'accept',
+  freshSessionPerNode: true,
+});
+
+const REQUIREMENTS_BASELINE_POLICY = Object.freeze({
+  kind: 'requirements-baseline',
+  ticketDag: false,
+  repairTracking: false,
+  ciProbe: false,
+  acceptanceGate: 'requirements-gate',
+  acceptanceOutcome: 'accept',
+  freshSessionPerNode: true,
+});
+
+const SMALL_CHANGE_POLICY = Object.freeze({
+  kind: 'small-change',
+  ticketDag: false,
+  repairTracking: false,
+  ciProbe: false,
+  acceptanceGate: 'pilot-acceptance',
+  acceptanceOutcome: 'accept',
+  freshSessionPerNode: true,
+});
+
+const DRIVER_POLICIES = Object.freeze({
+  'implementation@0.1.16': IMPLEMENTATION_POLICY,
+  'implementation@0.1.17': IMPLEMENTATION_POLICY,
+  'verification@0.1.12': VERIFICATION_POLICY,
+  'verification@0.1.13': VERIFICATION_POLICY,
+  'bug-fast-lane@0.1.1': BUG_FAST_LANE_POLICY,
+  'bug-fast-lane@0.1.2': BUG_FAST_LANE_POLICY,
+  'requirements-baseline@0.1.4': REQUIREMENTS_BASELINE_POLICY,
+  'requirements-baseline@0.1.5': REQUIREMENTS_BASELINE_POLICY,
+  'small-change@0.2.1': SMALL_CHANGE_POLICY,
+  'small-change@0.2.2': SMALL_CHANGE_POLICY,
+});
+
+export function driverPolicy(state) {
+  if (!state?.graphId || !state?.graphVersion) return null;
+  return DRIVER_POLICIES[`${state.graphId}@${state.graphVersion}`] ?? null;
+}
+
+export const driverEnabled = state => driverPolicy(state) !== null;
+export const enabled = state => driverPolicy(state)?.kind === 'implementation';
 export const commit = value => typeof value === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
 const text = value => typeof value === 'string' && value.trim().length > 0;
 

@@ -19,9 +19,11 @@ import {
   validateOutputContract,
   validateDecisionContract,
 } from '../shared/adlc/evidence-contracts.mjs';
+import { checkVerificationDecision } from '../shared/adlc/lifecycle-evidence.mjs';
 import { validateGrillRecord } from '../shared/adlc/backlog.mjs';
 import {
   canAgentApproveMerge,
+  reviewPasses,
   samePins,
   technicalValidators,
   validateTechnicalInputs,
@@ -363,7 +365,7 @@ export function validateDomain({
     }
   }
   const hasIndependentReview = independentReview(contractRun);
-  if (graph.id === 'implementation' && ['0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(graph.version) && ['submit', 'recover'].includes(action)) {
+  if (graph.id === 'implementation' && ['0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16', '0.1.17'].includes(graph.version) && ['submit', 'recover'].includes(action)) {
     const decision = state.decisions?.findLast(d => d.nodeId === 'spike-result');
     const receiver = 'receive-' + decision?.outcome + '-return';
     const record = action === 'submit' ? payload.artifacts?.spike_return_receipt : state.artifacts?.spike_return_receipt;
@@ -379,6 +381,7 @@ export function validateDomain({
     snapshot.decisions.push(source.decision);
   }
   if (action === 'start' || action === 'recover') {
+    if (graph.id === 'incident-intake') run(() => technicalValidators.incident_brief(state.inputs?.incident_brief));
     const input = graph.evidenceInputSource === 'workflowInput' ? state.inputs?.workflowInput : state.inputs;
     if (input?.previous_architecture && graph.nodes?.some((n) => n.outputContract === 'architecture-baseline'))
       run(() => validateRunContracts(snapshot, { inputContracts: ['architecture-context'] }, {
@@ -420,7 +423,7 @@ export function validateDomain({
             present(source?.id) &&
               sameProjectPath(state.project, source.project) &&
               source.graph?.id === 'request-triage' &&
-              source.graph?.version === '0.2.2' &&
+              ['0.2.2', '0.2.3'].includes(source.graph?.version) &&
               source.packId === 'adlc' &&
               source.status === 'completed' &&
               source.nodeStates &&
@@ -495,11 +498,16 @@ export function validateDomain({
       });
     } else {
       for (const [kind, record] of entries)
-        if (technicalValidators[kind]) run(() => technicalValidators[kind](record.value));
+        if (technicalValidators[kind]) run(() => {
+          technicalValidators[kind](record.value);
+          if (kind === 'incident_brief')
+            requireThat(record.value.sourceRunId === state.runId && record.value.sourceGraph === graph.id,
+              'Incident brief must bind the producing run and graph');
+        });
     }
-    if (graph.id === 'implementation' && ['0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(graph.version) && node.id === 'inspect-spike')
+    if (graph.id === 'implementation' && ['0.1.13', '0.1.14', '0.1.15', '0.1.16', '0.1.17'].includes(graph.version) && node.id === 'inspect-spike')
       run(() => checkPreparedSpike(payload.artifacts?.spike_plan?.value, completedArtifact(state, 'assess-spike-readiness', 'spike_readiness'), graph.version));
-    if (graph.id === 'implementation' && ['0.1.15', '0.1.16'].includes(graph.version) && node.id === 'run-spike')
+    if (graph.id === 'implementation' && ['0.1.15', '0.1.16', '0.1.17'].includes(graph.version) && node.id === 'run-spike')
       run(() => checkSpikeExecution(payload.artifacts?.spike_conclusion?.value, completedArtifact(state, 'inspect-spike', 'spike_plan')));
     if (compatibilityReview(contractRun)) {
       if (node.id === 'modernize')
@@ -574,6 +582,13 @@ export function validateDomain({
         const { decision, subject } = approvedSubject(state, 'g5', 'accept', 'verification_manifest');
         const pr = state.inputs?.pr_head,
           context = value(state, {}, 'merge_context');
+        if (node.produces?.includes('verification_decision')) {
+          const evidence = payload.artifacts?.verification_decision?.value;
+          checkVerificationDecision(evidence, { decisionId: decision.id, manifest: subject, prHead: pr });
+          requireThat(evidence.decidedBy === decision.actor && evidence.riskLevel === context?.riskLevel &&
+            JSON.stringify(evidence.neverAutoMerge) === JSON.stringify(context?.neverAutoMerge),
+            'Verification decision must preserve the G5 actor and risk');
+        }
         requireThat(
           r.runId === state.runId &&
             r.decisionId === decision.id &&
@@ -708,9 +723,9 @@ export function validateDomain({
           `${graph.id} requires a technical contract pin`,
         );
       if (['implementation', 'verification', 'code-delivery'].includes(graph.id)) {
-        const initialBaseline = graph.id === 'implementation' && ['0.1.11', '0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(graph.version) &&
+        const initialBaseline = graph.id === 'implementation' && ['0.1.11', '0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16', '0.1.17'].includes(graph.version) &&
           state.initialContractBaseline?.source === 'initial-project-baseline';
-        const localRevision = graph.id === 'implementation' && ['0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(graph.version) &&
+        const localRevision = graph.id === 'implementation' && ['0.1.13', '0.1.14', '0.1.15', '0.1.16', '0.1.17'].includes(graph.version) &&
           state.localContractRevision?.source === 'local-contract-revision';
         validateTechnicalInputs(graph.id, state.inputs ?? {}, { initialBaseline, localRevision });
         if (initialBaseline && state.mode === 'assisted')
@@ -750,6 +765,27 @@ export function validateDomain({
       if (graph.id === 'bug-fast-lane' && node.id === 'bug-triage-route')
         requireThat(outcome === completedArtifact(state, 'triage-bug', 'bug_triage')?.outcome,
           'Decision route must match the completed bug triage');
+      if (node.id === 'review-route') {
+        const report = completedArtifact(state, 'review-head', 'pr_reviews') ?? state.artifacts?.pr_reviews?.value;
+        if (outcome === 'pass') {
+          requireThat(report, 'Missing current PR review');
+          if (state.inputs?.pr_head?.headSha)
+            requireThat(report.headSha === state.inputs.pr_head.headSha, 'PR review head does not match current PR head');
+          requireThat(reviewPasses(report), 'Blocking reviews must pass');
+        } else if (outcome === 'rework-code') {
+          requireThat(node.outcomes?.includes('rework-code'), 'rework-code outcome is not supported by this graph version');
+        }
+      }
+      if (node.id === 'egm-route' && outcome === 'pass') {
+        if (graph.id === 'requirements-baseline') {
+          const report = completedArtifact(state, 'challenge-requirements', 'egm_report');
+          requireThat(report && egmConverged(report), 'EGM report must converge before passing egm-route');
+        }
+        if (graph.id === 'technical-design') {
+          const report = completedArtifact(state, 'comprehension-review', 'implementation_egm');
+          requireThat(report?.passed === true, 'Implementation EGM must pass before passing egm-route');
+        }
+      }
       if (graph.id === 'minor-ui-change' && node.id === 'minor-disposition' && outcome === 'accepted') {
         const evaluation = completedArtifact(state, 'independent-evaluation', 'minor_ui_evaluation');
         assertMinorEvaluation(evaluation);
@@ -808,7 +844,7 @@ export function validateDomain({
           );
         if (!egmConverged(review))
           requireThat(manifest.unresolvedEscalations.length > 0, 'EGM nonconvergence must be escalated');
-        if (graph.version === '0.1.4') checkCouncilManifest(council(state), manifest);
+        if (['0.1.4', '0.1.5'].includes(graph.version)) checkCouncilManifest(council(state), manifest);
         requireThat(
           attested(
             payload,
