@@ -4,6 +4,8 @@
 
 Map the approved scenarios to the test entry point. Run the journeys on the pinned head, including the still-supported caller named in a migration probe. Compare observed and expected behavior and attach the matching CI receipt. A new candidate requires current verification evidence.
 
+Apply [test-ci-governance](../../skills/test-ci-governance.md) before planning, writing, changing or reviewing tests, fixtures or CI selection.
+
 Before running tests, verification, mobile apps or third-party code (including dependency installs), follow the bundled [`sandboxed-execution`](../../skills/sandboxed-execution.md) skill.
 
 ## Entry point

@@ -39,6 +39,7 @@
           "0.2.0"
         ],
         "skills": [
+          "test-ci-governance",
           "engineering-delivery",
           "ticket-planning",
           "development-loop"
@@ -54,6 +55,7 @@
           "0.1.12"
         ],
         "skills": [
+          "test-ci-governance",
           "verification-review",
           "application-verification",
           "security-audit"
@@ -64,6 +66,7 @@
           "0.2.1"
         ],
         "skills": [
+          "test-ci-governance",
           "engineering-delivery",
           "review-handoff"
         ]
@@ -73,6 +76,7 @@
           "0.1.0"
         ],
         "skills": [
+          "test-ci-governance",
           "release-process"
         ]
       },
@@ -154,6 +158,7 @@
           "0.1.10"
         ],
         "skills": [
+          "test-ci-governance",
           "technical-design-review",
           "engineering-principles"
         ]
@@ -206,6 +211,7 @@
           "0.1.1"
         ],
         "skills": [
+          "test-ci-governance",
           "systematic-debugging",
           "development-loop"
         ]
@@ -225,6 +231,7 @@
           "0.1.0"
         ],
         "skills": [
+          "test-ci-governance",
           "correction-guardrails",
           "engineering-principles"
         ]
@@ -234,6 +241,7 @@
           "0.1.0"
         ],
         "skills": [
+          "test-ci-governance",
           "engineering-delivery",
           "ticket-planning",
           "development-loop"
@@ -244,6 +252,7 @@
           "0.1.0"
         ],
         "skills": [
+          "test-ci-governance",
           "codebase-grooming",
           "engineering-principles",
           "check-execution",
@@ -256,6 +265,7 @@
           "0.1.0"
         ],
         "skills": [
+          "test-ci-governance",
           "codebase-grooming",
           "engineering-delivery",
           "check-execution",
