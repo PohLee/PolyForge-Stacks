@@ -250,3 +250,21 @@ test('generic delivery keeps ticking while a worker is still running', async () 
   }, job => ({ id: job.id, status: 'running' }));
   assert.equal(reads, 2);
 });
+
+test('generic delivery starts a dependent released during the same pass', async () => {
+  let done = false;
+  const sent = [];
+  const read = ({ runId }) => runId === 'D1'
+    ? { state: { runId, revision: done ? 2 : 1, project: '.', graphId: 'custom', graphVersion: '1.0.0', completed: {}, artifacts: {},
+          ends: done ? [{ nodeId: 'end', output: 'ok' }] : [] },
+        view: done ? { action: 'ended', revision: 2, routes: [] } : { action: 'inspect', revision: 1, routes: [{ action: 'dispatch', nodeId: 'first' }] } }
+    : { state: { runId, revision: 1, project: '.', graphId: 'custom', graphVersion: '1.0.0', completed: {}, artifacts: {} },
+        view: { action: 'inspect', revision: 1, routes: [{ action: 'dispatch', nodeId: 'second' }] } };
+  await delivery({ runs: [{ runId: 'D1', successOutputs: ['ok'] }, { runId: 'B1', dependsOn: ['D1'] }] },
+    { apply: 'yes', generic: true, ticks: 2 }, read, job => {
+      sent.push(job.nodeId);
+      if (job.runId === 'D1') done = true;
+      return pass(job);
+    });
+  assert.deepEqual(sent, ['first', 'second']);
+});

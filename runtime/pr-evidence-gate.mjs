@@ -129,6 +129,9 @@ function verifyEvidenceFile({ evidencePath, commitSha, runId, pullRequest }) {
   checks.gapCount = manifestEval.gaps.length;
   if (!manifestEval.commitMatched) checks.commitMatched = false;
   errors.push(...manifestEval.errors);
+  const g5 = evidence.verificationDecision;
+  if (g5?.outcome !== 'accept' || g5.prHead?.headSha !== commitSha)
+    errors.push('Evidence lacks an accepted G5 decision for this commit.');
   if (pullRequest) {
     try {
       const decision = validateVerificationDecision(evidence.verificationDecision);

@@ -223,7 +223,7 @@ try {
         mode,
         project,
         inputs,
-        nextCommand: `polyforge quick-start --type ${selectedType} --request ${JSON.stringify(requestText)} --mode ${mode} --project ${JSON.stringify(project)}${opts.inputs ? ` --inputs ${JSON.stringify(opts.inputs)}` : ''}${opts.run ? ` --run ${JSON.stringify(opts.run)}` : ''}`,
+        nextCommand: `polyforge quick-start --type ${selectedType} --request ${JSON.stringify(requestText)} --mode ${mode} --project ${JSON.stringify(project.replaceAll('\\', '/'))}${opts.inputs ? ` --inputs ${JSON.stringify(opts.inputs)}` : ''}${opts.run ? ` --run ${JSON.stringify(opts.run)}` : ''}`,
       };
     } else {
       const storage = runStorage(project, { create: true });
@@ -248,8 +248,8 @@ try {
         mode,
         runId: started.runId,
         requestFile,
-        nextAction: `polyforge next --run ${started.runId} --project ${project}`,
-        hookAction: `polyforge hook --run ${started.runId} --project ${project}`,
+        nextAction: `polyforge next --run ${started.runId} --project ${JSON.stringify(project.replaceAll('\\', '/'))}`,
+        hookAction: `polyforge hook --run ${started.runId} --project ${JSON.stringify(project.replaceAll('\\', '/'))}`,
         run: started,
       };
     }

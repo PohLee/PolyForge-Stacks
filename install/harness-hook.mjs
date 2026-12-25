@@ -21,7 +21,7 @@ const editTools = new Set([
   'edit_file', 'write_file', 'create_file', 'replace_file_content',
   'multi_replace_file_content', 'write_to_file',
 ]);
-const shellTools = new Set(['Bash', 'bash', 'shell', 'execute', 'run_command', 'Terminal']);
+const shellTools = new Set(['Bash', 'bash', 'PowerShell', 'shell', 'execute', 'run_command', 'Terminal']);
 const protectedPath = /(?:^|\/)(?:\.polyforge|\.agents|\.claude|\.codex|\.gemini|\.opencode|\.github|\.git)(?:\/|$)/i;
 const gitCommitPattern = /(?:^|[;&|(\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*git\b(?:\s+(?:-C|-c)\s+\S+|\s+--?[A-Za-z0-9-]+(?:=\S+)?)*\s+commit\b/;
 const ghPrCreatePattern = /(?:^|[;&|(\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*gh\b[^\n;&|]*\bpr\s+create\b/;
@@ -216,14 +216,19 @@ function extractEditPaths(toolName, toolInput) {
   return paths;
 }
 
-const workflowCommand = /^polyforge (?:quick-start|start|hook|next|status|list|confirm|decline|import-baseline)(?: (?:[a-zA-Z0-9_./:@+=,-]+|"[^"\x60$!%\\\r\n]*"))+$/;
+// PowerShell also ends a string at typographic double quotes, so those are rejected too.
+const workflowCommand = /^polyforge (?:quick-start|start|hook|next|status|list|confirmations|confirm|decline|import-baseline)(?: (?:[a-zA-Z0-9_./:@+=,-]+|"[^"\u201c\u201d\u201e\x60$!%\\\r\n]*"))+$/;
 
 function launchesWorkflow(command, proj) {
   if (workflowCommand.test(command)) return true;
-  const match = /^node(?:\.exe)? (?:"([^"\x60$!%\r\n]+)"|([a-zA-Z0-9_./:\\-]+)) (.+)$/.exec(command);
-  if (!match || !proj || !workflowCommand.test('polyforge ' + match[3])) return false;
+  // The runtime's confirmation commands name this Node executable by its absolute path.
+  const match = /^(?:& )?(?:"([^"\u201c\u201d\u201e\x60$!%\r\n]+)"|([a-zA-Z0-9_./:\\-]+)) (?:"([^"\u201c\u201d\u201e\x60$!%\r\n]+)"|([a-zA-Z0-9_./:\\-]+)) (.+)$/.exec(command);
+  if (!match || !proj || !workflowCommand.test('polyforge ' + match[5])) return false;
   try {
-    return realpathSync.native(path.resolve(proj, match[1] ?? match[2])) === realpathSync.native(projectDispatcher(proj));
+    const node = match[1] ?? match[2];
+    if (!/^node(?:\.exe)?$/.test(node) && !(path.isAbsolute(node) &&
+        realpathSync.native(node) === realpathSync.native(process.execPath))) return false;
+    return realpathSync.native(path.resolve(proj, match[3] ?? match[4])) === realpathSync.native(projectDispatcher(proj));
   } catch {
     return false;
   }

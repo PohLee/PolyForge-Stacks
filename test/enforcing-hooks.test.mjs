@@ -157,6 +157,16 @@ test('classifyPreToolUse allows read-only and documentation operations and gates
   assert.equal(classifyPreToolUse({ tool_name: 'Write', tool_input: { file_path: 'polyforge-inputs/nested/request.json' } }, project)?.kind, 'source-edit');
   for (const command of ['polyforge confirm ABC123 --project .', 'polyforge decline ABC123 --project .', 'polyforge import-baseline --commit abc123'])
     assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command } }, project), null, command);
+  assert.equal(classifyPreToolUse({ tool_name: 'PowerShell', tool_input: { command: 'git commit -m x' } }, project)?.kind, 'git-commit');
+  assert.equal(classifyPreToolUse({ tool_name: 'PowerShell', tool_input: { command: 'Set-Content a.js 1' } }, project)?.kind, 'shell-command');
+  assert.equal(classifyPreToolUse({ tool_name: 'PowerShell', tool_input: { command: 'polyforge start --request "a\u201d; Remove-Item x; \u201cb"' } }, project)?.kind, 'shell-command');
+  const release = path.join(project, '.agents', 'polyforge', 'releases', 'a'.repeat(64), 'bin');
+  fs.mkdirSync(release, { recursive: true });
+  fs.writeFileSync(path.join(release, 'polyforge.mjs'), '');
+  const confirm = `"${process.execPath}" "${path.join(release, 'polyforge.mjs')}" confirm ABC123 --project .`;
+  assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command: confirm } }, project), null);
+  assert.equal(classifyPreToolUse({ tool_name: 'PowerShell', tool_input: { command: '& ' + confirm } }, project), null);
+  assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command: confirm.replace(process.execPath, path.join(release, 'polyforge.mjs')) } }, project)?.kind, 'shell-command');
   assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command: 'git status' } }, project), null);
   assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command: 'git diff HEAD' } }, project), null);
   assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command: 'node --test test/install.test.mjs' } }, project)?.kind, 'shell-command');

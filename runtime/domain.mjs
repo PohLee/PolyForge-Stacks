@@ -423,7 +423,7 @@ export function validateDomain({
             present(source?.id) &&
               sameProjectPath(state.project, source.project) &&
               source.graph?.id === 'request-triage' &&
-              source.graph?.version === '0.2.2' &&
+              ['0.2.2', '0.2.3'].includes(source.graph?.version) &&
               source.packId === 'adlc' &&
               source.status === 'completed' &&
               source.nodeStates &&

@@ -259,7 +259,7 @@ export function validatePortableGrooming({ state, graph, node, action, payload }
       requireGroomingCapability(capabilities, STANDALONE_MAINTENANCE.capability);
   }
   if (state.inputs?.standalone_maintenance_admission !== undefined)
-    throw new Error('Only verification@0.1.12 accepts standalone_maintenance_admission');
+    throw new Error('Only verification@0.1.12 or 0.1.13 accepts standalone_maintenance_admission');
   if (action === 'recover') {
     if (graph.id === MAINTENANCE_WORKFLOW) verifyLocalHandoff(state.project, validateGroomingHandoff(state.inputs.grooming_handoff), MAINTENANCE_WORKFLOW);
     return;

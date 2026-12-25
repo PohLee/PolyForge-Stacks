@@ -67,7 +67,10 @@ test('verifyPrEvidence passes for valid evidence file with matching exact commit
       runId: 'verify-001',
       graphId: 'verification',
       verificationManifest: passingManifest(sha),
+      verificationDecision: { outcome: 'accept', prHead: { headSha: sha } },
     };
+    writeFileSync(evidencePath, JSON.stringify({ ...bundle, verificationDecision: { outcome: 'hold', prHead: { headSha: sha } } }));
+    assert.equal(verifyPrEvidence({ project, commitSha: sha, evidencePath }).ok, false);
     writeFileSync(evidencePath, '\uFEFF' + JSON.stringify(bundle, null, 2), 'utf8');
 
     const result = verifyPrEvidence({ project, commitSha: sha, evidencePath });
@@ -316,6 +319,7 @@ test('scripts/check-pr-evidence.mjs exits 0 on valid evidence and 1 on failure',
       commitSha: sha,
       runId: 'cli-run',
       verificationManifest: passingManifest(sha),
+      verificationDecision: { outcome: 'accept', prHead: { headSha: sha } },
     }));
 
     const okRun = runCli(['--project', project, '--commit', sha, '--evidence', evidencePath, '--run-id', 'cli-run']);

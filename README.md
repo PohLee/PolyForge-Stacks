@@ -3,7 +3,7 @@
 [![Shared Definitions CI](https://github.com/PohLee/PolyForge-Stacks/actions/workflows/definitions.yml/badge.svg)](https://github.com/PohLee/PolyForge-Stacks/actions/workflows/definitions.yml)
 [![Node.js >=24.11](https://img.shields.io/badge/node-%3E%3D24.11-339933?logo=node.js&logoColor=white)](package.json)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)](package.json)
-[![Stacks and Workflows](https://img.shields.io/badge/stacks-2%20%7C%2048%20workflows%20(84%20graphs)-0A66C2)](#stack-catalog)
+[![Stacks and Workflows](https://img.shields.io/badge/stacks-2%20%7C%2049%20workflows%20(92%20graphs)-0A66C2)](#stack-catalog)
 [![Harnesses](https://img.shields.io/badge/harnesses-Codex%20%7C%20Claude%20%7C%20OpenCode%20%7C%20Copilot%20%7C%20Gemini-6E56CF)](#supported-harnesses)
 [![License: GPLv3 / LGPL-2.1](https://img.shields.io/badge/license-GPLv3%20%2F%20LGPL--2.1-blue)](#contributing--licensing)
 
@@ -48,7 +48,7 @@ flowchart LR
 ## Key Capabilities
 
 ### End-to-End Agentic ADLC & Creative Workflows
-Two composable stacks ship **48 workflows (84 versioned graphs)**, **78 domain methods/skills**, and **24 distinct virtual roles**:
+Two composable stacks ship **49 workflows (92 versioned graphs)**, **78 domain methods/skills**, and **24 distinct virtual roles**:
 
 - **`adlc` (Engineering & Product Factory):** Request triage (`G1`), product discovery, requirements baselines (`G2`), multi-model product councils, system architecture, technical design (`G4`), design-drift reconciliation, implementation, small-change & bug fast lanes, verification and merge approval (`G5`), code delivery, release management, production monitoring, competitive intelligence, and retro-correct guardrails.
 - **`adlc-creative` (Design & Brand Studio):** Creative intake, brand foundation & naming, logo & identity kits, brand guidelines, concept sprints, product design discovery, UI candidate sprints & prototype experiments, SaaS/web design & website delivery, product UX, SEO migration, AI search & conversion optimization, `G3` visual contracts, design-system evolution, minor UI changes, and independent creative assurance (`interface-critique`, `interface-technical-audit`, `interface-adaptation-hardening`, `implementation-design-documentation`).
