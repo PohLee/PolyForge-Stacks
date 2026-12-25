@@ -1042,7 +1042,7 @@ export async function main(args) {
         harnesses: old?.harnesses,
         nativeHooks: old?.nativeHooks ?? [],
         unfinished: exists(path.join(transactionBase, 'transaction.json')),
-        discovery: 'Checked managed entries on disk',
+        discovery: 'Not verified',
         harnessSkills,
         adoption,
       }),

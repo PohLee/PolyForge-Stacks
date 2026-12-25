@@ -24,11 +24,11 @@ function personalDecision(t, previousPackage, extraInputs = {}, project = freshT
   const write = (name, value) => fs.writeFileSync(path.join(project, name), JSON.stringify(value));
   if (previousPackage) {
     const previous = invoke([path.join(previousPackage, 'bin/polyforge.mjs'), 'init', '--scope', 'project',
-      '--stacks', 'adlc-creative', '--project', project]);
+      '--stacks', 'adlc-creative', '--harnesses', 'codex', '--project', project]);
     assert.equal(previous.status, 0, previous.stderr);
   }
   const installed = previousPackage ? cli('update', '--scope', 'project') :
-    cli('init', '--scope', 'project', '--stacks', 'adlc-creative');
+    cli('init', '--scope', 'project', '--stacks', 'adlc-creative', '--harnesses', 'codex');
   write('inputs.json', { scope: 'none', surfaceMode: 'none', explorationMode: 'none', ...extraInputs });
   const run = ['--run', 'personal'];
   const started = cli('start', ...run, '--stack', 'adlc-creative', '--graph', 'creative-intake',
@@ -497,6 +497,9 @@ test('adoption doctor checks the installed session hook without running client s
   const settings = JSON.parse(fs.readFileSync(file));
   const modified = JSON.stringify(settings);
   fs.writeFileSync(file, modified);
+  const plainDoctor = run(pkg, project, 'doctor', '--scope', 'project');
+  assert.equal(plainDoctor.status, 0, plainDoctor.stderr);
+  assert.deepEqual(JSON.parse(plainDoctor.stdout).harnessSkills, { codex: 'verified' });
   const report = doctor();
   assert.equal(report.binding, 'project');
   assert.equal(report.release, 'verified');
