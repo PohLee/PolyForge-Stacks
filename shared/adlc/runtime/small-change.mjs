@@ -4,19 +4,35 @@ const conditions = (phase, reason, details = {}) => ({ phase, outcome: 'standard
 const safePath = path => typeof path === 'string' && /^[a-zA-Z0-9_./-]+$/.test(path) &&
   path.split('/').every(part => part && !part.startsWith('.'));
 
-export async function assessSmallChangeAdmission(request, inspect) {
-  const issue = scopeIssue(request);
+export async function assessSmallChangeAdmission(request, inspect, options = {}) {
+  const issue = scopeIssue(request, options);
   if (issue) return issue;
   let observed;
   try { observed = await inspect({ phase: 'admission', input:request.input }); }
   catch { return conditions('admission', 'Trusted checkout inspection was unavailable'); }
-  return evaluateAdmission(request, observed);
+  return evaluateAdmission(request, observed, options);
 }
 
-function scopeIssue(request) {
+function isNonManualSmallChangeVersion(version) {
+  if (typeof version !== 'string') return false;
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+  if (!match) return false;
+  const [, major, minor, patch] = match.map(Number);
+  return major > 0 || minor > 2 || (minor === 2 && patch >= 2);
+}
+
+function scopeIssue(request, options = {}) {
   const { input = {}, mode = 'manual' } = request;
   const scope = input.pilot_scope;
-  if (mode !== 'manual' || input.parentRunId || input.handoffId || input.planId || input.planItemId ||
+  const allowNonManual = options.allowNonManual === true
+    || isNonManualSmallChangeVersion(request.graphVersion);
+  const autonomousApproved = options.autonomousApproved === true
+    || (typeof input.autonomous_approval?.decisionId === 'string'
+      && input.autonomous_approval.decisionId.trim().length > 0);
+  const modeAllowed = mode === 'manual'
+    || (allowNonManual && mode === 'assisted')
+    || (allowNonManual && mode === 'autonomous' && autonomousApproved);
+  if (!modeAllowed || input.parentRunId || input.handoffId || input.planId || input.planItemId ||
       !scope || !['documentation', 'defect', 'scoped-change'].includes(scope.kind) ||
       scope.rollback !== 'single-commit' || !scope.reviewer || !scope.checkId ||
       !Array.isArray(input.product_decision_refs) || !input.product_decision_refs.includes(scope.approvalId) || !input.versioned_requirement?.id ||
@@ -28,8 +44,8 @@ function scopeIssue(request) {
   }
 }
 
-export function evaluateAdmission(request, observed) {
-  const issue = scopeIssue(request);
+export function evaluateAdmission(request, observed, options = {}) {
+  const issue = scopeIssue(request, options);
   if (issue) return issue;
   const scope = request.input.pilot_scope;
   if (!observed?.key || observed.head !== scope.baseSha || !Array.isArray(observed.allowedPaths) ||

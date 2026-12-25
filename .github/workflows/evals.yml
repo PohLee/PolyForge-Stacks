@@ -1,0 +1,40 @@
+name: Lifecycle and efficiency evals
+on:
+  pull_request:
+    paths:
+      - 'shared/adlc/skills/**'
+      - 'shared/adlc/roles/**'
+      - 'shared/adlc/policies/**'
+      - 'shared/adlc/decision/**'
+      - 'shared/adlc/efficiency/**'
+      - 'scripts/lifecycle-inventory.mjs'
+      - 'test/lifecycle-*.test.mjs'
+      - 'test/efficiency-*.test.mjs'
+      - '.github/workflows/evals.yml'
+  push:
+    paths:
+      - 'shared/adlc/skills/**'
+      - 'shared/adlc/roles/**'
+      - 'shared/adlc/policies/**'
+      - 'shared/adlc/decision/**'
+      - 'shared/adlc/efficiency/**'
+      - 'scripts/lifecycle-inventory.mjs'
+      - 'test/lifecycle-*.test.mjs'
+      - 'test/efficiency-*.test.mjs'
+      - '.github/workflows/evals.yml'
+permissions:
+  contents: read
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Run lifecycle inventory
+        run: npm run lifecycle:inventory
+      - name: Run lifecycle and efficiency eval tests
+        run: node --test test/lifecycle-decision-contract.test.mjs test/lifecycle-entry-samples.test.mjs test/lifecycle-replay-case.test.mjs test/efficiency-*.test.mjs

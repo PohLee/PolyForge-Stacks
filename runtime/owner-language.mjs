@@ -75,6 +75,7 @@ export const decisions = new Map([
   ["revalidate-approval", "Check that approvals still match the current code and evidence"],
   ["admit-maintenance", "Admit a behavior-preserving maintenance change"],
   ["verify-maintenance", "Send the maintenance change for verification"],
+  ["incident-route", "Decide how to handle the reported incident"],
 ]);
 export const labels = new Map([
   ["audit", "Start a new review"],
@@ -205,6 +206,9 @@ export const labels = new Map([
   ["continue", "Continue rework"],
   ["resume", "Resume agents"],
   ["exception", "Review an exception"],
+  ["rework-code", "Return for code fixes"],
+  ["bug-fast-lane", "Route to bug fast lane"],
+  ["request-triage", "Route to request triage"],
 ]);
 const terms = new Map([
   ...decisions,
@@ -287,6 +291,7 @@ const zhTitles = new Map([
   ["revalidate-approval", "\u6838\u5bf9\u5ba1\u6279\u4f9d\u636e\u662f\u5426\u4ecd\u4e0e\u5f53\u524d\u4ee3\u7801\u548c\u8bc1\u636e\u4e00\u81f4"],
   ["admit-maintenance", "\u786e\u8ba4\u662f\u5426\u5141\u8bb8\u5f00\u5c55\u4e0d\u6539\u53d8\u73b0\u6709\u884c\u4e3a\u7684\u7ef4\u62a4\u5de5\u4f5c"],
   ["verify-maintenance", "\u5c06\u7ef4\u62a4\u53d8\u66f4\u9001\u4ea4\u9a8c\u8bc1"],
+  ["incident-route", "\u51b3\u5b9a\u5982\u4f55\u5904\u7406\u4e0a\u62a5\u7684\u4e8b\u6545"],
   ["triage-disposition", "\u5224\u65ad\u65b0\u8bf7\u6c42\u5982\u4f55\u5904\u7406"],
   ["admission-route", "\u51b3\u5b9a\u662f\u5426\u767b\u8bb0\u5f85\u529e\u4e8b\u9879"],
   ["g1", "\u786e\u8ba4\u662f\u5426\u5c06\u9700\u6c42\u5217\u5165\u5f85\u529e\u6e05\u5355"],
@@ -533,6 +538,9 @@ const zhLabels = new Map([
   ["continue", "\u7ee7\u7eed\u4fee\u6539"],
   ["resume", "\u8ba9\u4ee3\u7406\u7ee7\u7eed"],
   ["exception", "\u5ba1\u67e5\u4f8b\u5916\u60c5\u51b5"],
+  ["rework-code", "\u9000\u56de\u4fee\u6539\u4ee3\u7801"],
+  ["bug-fast-lane", "\u8f6c\u5165\u7f3a\u9677\u5feb\u901f\u901a\u9053"],
+  ["request-triage", "\u8f6c\u5165\u8bf7\u6c42\u5206\u8bca"],
 ]);
 
 const zhSkip = '\u65e0\u9700\u5b9e\u9a8c\uff0c\u7ee7\u7eed\u63a8\u8fdb';

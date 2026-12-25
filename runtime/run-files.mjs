@@ -4,7 +4,7 @@ import path from 'node:path';
 import { isRunId } from './run-id.mjs';
 
 export function readRunFile(file, runId) {
-  const state = JSON.parse(readFileSync(file, 'utf8'));
+  const state = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
   const { checksum, ...body } = state;
   if (checksum !== createHash('sha256').update(JSON.stringify(body)).digest('hex'))
     throw Error('Checkpoint checksum mismatch. Restore a verified backup.');

@@ -119,11 +119,57 @@ export const pack = {
       { id: 'delivery', label: 'Delivery work', kind: 'run-list', graphIds: ['request-triage', 'product-discovery', 'product-experiment', 'requirements-baseline', 'technical-design', 'implementation', 'implementation-continue', 'bug-fast-lane', 'architecture-improvement', 'retro-correct', 'small-change', 'verification', 'design-drift', 'system-architecture', 'code-delivery', 'system-architecture-workflow', 'architecture-review-composed', 'code-delivery-workflow', 'maintenance-change'] },
       { id: 'grooming', label: 'Codebase grooming', kind: 'run-list', graphIds: ['codebase-grooming', 'maintenance-change'] },
       { id: 'product-learning', label: 'Product learning', kind: 'run-list', graphIds: ['product-experiment', 'competitive-watch', 'external-intel-rerank'] },
-      { id: 'release', label: 'Release and observation', kind: 'run-list', graphIds: ['release-process', 'release-observation', 'production-monitoring'] },
+      { id: 'release', label: 'Release and observation', kind: 'run-list', graphIds: ['release-process', 'release-observation', 'production-monitoring', 'incident-intake'] },
       { id: 'decisions', label: 'Product decisions and history', kind: 'decision-history' }
     ]
   },
-  handoffContracts: [],
+  handoffContracts: [
+    {
+      contract: 'verification-to-release-process',
+      version: '1',
+      sourceGraphId: 'verification',
+      sourceVersion: '0.1.13',
+      sourceNode: 'request-merge',
+      targetPackId: 'adlc',
+      targetGraphId: 'release-process',
+      targetVersion: '0.1.0',
+      targetNode: 'plan-release',
+      eventArtifactKind: 'verification_decision',
+      artifact: 'verification_decision',
+      validator: 'validateVerificationDecision',
+      module: '@polyforge/stacks/adlc'
+    },
+    {
+      contract: 'release-observation-to-incident-intake',
+      version: '1',
+      sourceGraphId: 'release-observation',
+      sourceVersion: '0.1.0',
+      sourceNode: 'release-incident-handoff',
+      targetPackId: 'adlc',
+      targetGraphId: 'incident-intake',
+      targetVersion: '0.1.0',
+      targetNode: 'triage-incident',
+      eventArtifactKind: 'incident_brief',
+      artifact: 'incident_brief',
+      validator: 'validateIncidentBrief',
+      module: '@polyforge/stacks/adlc'
+    },
+    {
+      contract: 'production-monitoring-to-incident-intake',
+      version: '1',
+      sourceGraphId: 'production-monitoring',
+      sourceVersion: '0.1.0',
+      sourceNode: 'record-incident',
+      targetPackId: 'adlc',
+      targetGraphId: 'incident-intake',
+      targetVersion: '0.1.0',
+      targetNode: 'triage-incident',
+      eventArtifactKind: 'incident_brief',
+      artifact: 'incident_brief',
+      validator: 'validateIncidentBrief',
+      module: '@polyforge/stacks/adlc'
+    }
+  ],
   productMethodContracts: [
     ['request_brief', 'validateRequestBrief'], ['evidence_ledger', 'validateEvidenceLedger'],
     ['experiment_record', 'validateExperimentRecord'], ['requirements_handoff', 'validateRequirementsHandoff'],
@@ -155,6 +201,7 @@ export const pack = {
     'release-process': ['product-owner', 'cto-caio', 'human-owner'],
     'release-observation': ['lead-engineer', 'cto-caio', 'human-owner'],
     'production-monitoring': ['qa-engineer', 'cto-caio', 'human-owner'],
+    'incident-intake': ['qa-engineer', 'cto-caio', 'lead-engineer', 'human-owner'],
     'system-architecture-workflow': ['principal-engineer', 'cto-caio', 'human-owner'],
     'code-delivery-workflow': ['principal-engineer', 'cto-caio', 'human-owner'],
     'architecture-review-composed': ['principal-engineer', 'cto-caio', 'human-owner'],
@@ -255,9 +302,10 @@ export {
   contractTypes, validateContractSlug, deriveContractSlug, contractIdFromDecision, contractFolderName,
   parseContractFolder, validateContractPath, validateContractText, validateContractDocument,
   validateReviewFindings, validateVerificationManifest, judgeVerificationManifest, validateReturnRequest,
-  contractPathFence, checkContractPathFence, adlcProjectConfigSchema, assessDeterministicRisk, metricDefinitions, validateSeatDeclaration,
+  contractPathFence, checkContractPathFence, adlcProjectConfigSchema, assessDeterministicRisk, reviewTierForRisk, metricDefinitions, validateSeatDeclaration,
   resolveSeatOrder, checkSeatConstraints
 } from './product-method-contracts.mjs';
+export { validateVerificationDecision, validateIncidentBrief } from './evidence-contracts.mjs';
 export { effectivePriority, dedupeKey, routeIssue, grillSla, validateIntelTrigger, validateLegalSignal } from './backlog.mjs';
 export { jiraBacklogPlan, jiraSourceLabel, jiraDedupeJql, jiraSourceEventMatches } from './backlog.mjs';
 export { jiraPriorityName, jiraPriorityLevel } from './backlog.mjs';

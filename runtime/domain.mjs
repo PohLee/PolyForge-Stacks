@@ -22,6 +22,7 @@ import {
 import { validateGrillRecord } from '../shared/adlc/backlog.mjs';
 import {
   canAgentApproveMerge,
+  reviewPasses,
   samePins,
   technicalValidators,
   validateTechnicalInputs,
@@ -363,7 +364,7 @@ export function validateDomain({
     }
   }
   const hasIndependentReview = independentReview(contractRun);
-  if (graph.id === 'implementation' && ['0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(graph.version) && ['submit', 'recover'].includes(action)) {
+  if (graph.id === 'implementation' && ['0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16', '0.1.17'].includes(graph.version) && ['submit', 'recover'].includes(action)) {
     const decision = state.decisions?.findLast(d => d.nodeId === 'spike-result');
     const receiver = 'receive-' + decision?.outcome + '-return';
     const record = action === 'submit' ? payload.artifacts?.spike_return_receipt : state.artifacts?.spike_return_receipt;
@@ -497,9 +498,9 @@ export function validateDomain({
       for (const [kind, record] of entries)
         if (technicalValidators[kind]) run(() => technicalValidators[kind](record.value));
     }
-    if (graph.id === 'implementation' && ['0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(graph.version) && node.id === 'inspect-spike')
+    if (graph.id === 'implementation' && ['0.1.13', '0.1.14', '0.1.15', '0.1.16', '0.1.17'].includes(graph.version) && node.id === 'inspect-spike')
       run(() => checkPreparedSpike(payload.artifacts?.spike_plan?.value, completedArtifact(state, 'assess-spike-readiness', 'spike_readiness'), graph.version));
-    if (graph.id === 'implementation' && ['0.1.15', '0.1.16'].includes(graph.version) && node.id === 'run-spike')
+    if (graph.id === 'implementation' && ['0.1.15', '0.1.16', '0.1.17'].includes(graph.version) && node.id === 'run-spike')
       run(() => checkSpikeExecution(payload.artifacts?.spike_conclusion?.value, completedArtifact(state, 'inspect-spike', 'spike_plan')));
     if (compatibilityReview(contractRun)) {
       if (node.id === 'modernize')
@@ -708,9 +709,9 @@ export function validateDomain({
           `${graph.id} requires a technical contract pin`,
         );
       if (['implementation', 'verification', 'code-delivery'].includes(graph.id)) {
-        const initialBaseline = graph.id === 'implementation' && ['0.1.11', '0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(graph.version) &&
+        const initialBaseline = graph.id === 'implementation' && ['0.1.11', '0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16', '0.1.17'].includes(graph.version) &&
           state.initialContractBaseline?.source === 'initial-project-baseline';
-        const localRevision = graph.id === 'implementation' && ['0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(graph.version) &&
+        const localRevision = graph.id === 'implementation' && ['0.1.13', '0.1.14', '0.1.15', '0.1.16', '0.1.17'].includes(graph.version) &&
           state.localContractRevision?.source === 'local-contract-revision';
         validateTechnicalInputs(graph.id, state.inputs ?? {}, { initialBaseline, localRevision });
         if (initialBaseline && state.mode === 'assisted')
@@ -750,6 +751,23 @@ export function validateDomain({
       if (graph.id === 'bug-fast-lane' && node.id === 'bug-triage-route')
         requireThat(outcome === completedArtifact(state, 'triage-bug', 'bug_triage')?.outcome,
           'Decision route must match the completed bug triage');
+      if (node.id === 'review-route') {
+        const report = completedArtifact(state, 'review-head', 'pr_reviews') ?? state.artifacts?.pr_reviews?.value;
+        if (outcome === 'pass') {
+          requireThat(report, 'Missing current PR review');
+          if (state.inputs?.pr_head?.headSha)
+            requireThat(report.headSha === state.inputs.pr_head.headSha, 'PR review head does not match current PR head');
+          requireThat(reviewPasses(report), 'Blocking reviews must pass');
+        } else if (outcome === 'rework-code') {
+          requireThat(node.outcomes?.includes('rework-code'), 'rework-code outcome is not supported by this graph version');
+        }
+      }
+      if (node.id === 'egm-route' && outcome === 'pass') {
+        const implEgm = completedArtifact(state, 'comprehension-review', 'implementation_egm') ?? state.artifacts?.implementation_egm?.value;
+        const reqEgm = completedArtifact(state, 'challenge-requirements', 'egm_report') ?? state.artifacts?.egm_report?.value;
+        if (implEgm) requireThat(implEgm.passed === true, 'Implementation EGM must pass before passing egm-route');
+        if (reqEgm) requireThat(egmConverged(reqEgm), 'EGM report must converge before passing egm-route');
+      }
       if (graph.id === 'minor-ui-change' && node.id === 'minor-disposition' && outcome === 'accepted') {
         const evaluation = completedArtifact(state, 'independent-evaluation', 'minor_ui_evaluation');
         assertMinorEvaluation(evaluation);
@@ -808,7 +826,7 @@ export function validateDomain({
           );
         if (!egmConverged(review))
           requireThat(manifest.unresolvedEscalations.length > 0, 'EGM nonconvergence must be escalated');
-        if (graph.version === '0.1.4') checkCouncilManifest(council(state), manifest);
+        if (['0.1.4', '0.1.5'].includes(graph.version)) checkCouncilManifest(council(state), manifest);
         requireThat(
           attested(
             payload,

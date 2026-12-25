@@ -12,9 +12,11 @@ export function checkedMode(value) {
   return value;
 }
 
+const stripBom = (text) => text.replace(/^\uFEFF/, '');
+
 export function savedMode(file) {
   try {
-    return checkedMode(JSON.parse(readFileSync(file, 'utf8'))?.defaultMode);
+    return checkedMode(JSON.parse(stripBom(readFileSync(file, 'utf8')))?.defaultMode);
   } catch (error) {
     if (error.code === 'ENOENT') return undefined;
     throw error;
@@ -26,7 +28,7 @@ function assistedReadiness(project, stacks) {
   if (!file || !path.isAbsolute(file)) return 'Assisted routing needs an absolute POLYFORGE_AUTHORITY path.';
   let config;
   try {
-    config = JSON.parse(readFileSync(file, 'utf8'));
+    config = JSON.parse(stripBom(readFileSync(file, 'utf8')));
   } catch {
     return 'The authority configuration could not be read.';
   }
@@ -40,7 +42,7 @@ function assistedReadiness(project, stacks) {
   });
   const has = (kind, role) => keys.some(key => key.kind === kind && key.roles.includes(role));
   for (const stack of stacks) {
-    const definition = JSON.parse(readFileSync(new URL('../dist/portable/' + stack + '/definition.json', import.meta.url), 'utf8'));
+    const definition = JSON.parse(stripBom(readFileSync(new URL('../dist/portable/' + stack + '/definition.json', import.meta.url), 'utf8')));
     const entry = stack === 'adlc' ? 'implementation' : 'creative-intake';
     if (!definition.graphStartRoles[entry].some(role => starter.roles.includes(role)))
       return 'The starter needs a permitted role for ' + entry + '.';

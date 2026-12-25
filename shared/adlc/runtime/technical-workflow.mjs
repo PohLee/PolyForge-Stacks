@@ -6,6 +6,7 @@ import {
   assessDeterministicRisk, judgeVerificationManifest, validateCompletionLedger, validateReturnRequest,
   validateReviewFindings, validateVerificationManifest
 } from '../product-method-contracts.mjs';
+import { validateVerificationDecision } from '../evidence-contracts.mjs';
 
 const nonempty = value => typeof value === 'string' && Boolean(value.trim());
 const dimensions = ['security', 'performance', 'logic', 'data-migration', 'tests', 'api-maintainability'];
@@ -275,6 +276,7 @@ export const technicalValidators = {
   merge_pr_head: payload => payload,
   implementation_merge_request: payload => payload,
   implementation_merge_observation: payload => payload,
+  verification_decision: validateVerificationDecision,
 };
 
 // Registration still selects an exact trusted graph. Later patches inherit
@@ -286,6 +288,19 @@ export function verificationPolicy(graph) {
     throw new Error('Unrecognized verification Graph version');
   const patch = +match[1];
   return { automationCeiling: patch >= 9, independentReview: patch >= 10, compatibilityProof: patch >= 11 };
+}
+
+export function verificationFlowPolicy(graph) {
+  if (graph?.id !== 'verification') return {};
+  const match = /^0\.1\.(0|[1-9]\d*)$/.exec(graph.version);
+  if (!match || !Number.isSafeInteger(+match[1]) || +match[1] < 7)
+    throw new Error('Unrecognized verification Graph version');
+  const patch = +match[1];
+  return {
+    allowEarlyEscalation: patch >= 13,
+    directCodeRework: patch >= 13,
+    producesVerificationDecision: patch >= 13
+  };
 }
 
 export function checkModernizeBasis(report, headSha, currentBase) {
@@ -311,9 +326,9 @@ export function checkPreparedSpike(plan, report, version) {
   technicalValidators.spike_plan(plan);
   assert(report?.outcome === 'ready' && plan.required && plan.baseCommit === report.baseCommit,
     'The spike plan must use the ready assessment and its exact base commit');
-  if (!['0.1.15', '0.1.16'].includes(version)) return;
+  if (!['0.1.15', '0.1.16', '0.1.17'].includes(version)) return;
   assert(plan.budgetMinutes <= 60, 'Spike budget exceeds 60 minutes. Return to PE to narrow the experiment.');
-  if (version === '0.1.16') {
+  if (['0.1.16', '0.1.17'].includes(version)) {
     assert(Array.isArray(plan.probes) && plan.probes.length === 1 && nonempty(plan.probes[0]),
       'Specify one minimal feasibility probe. Move acceptance checks to tickets.');
     return;

@@ -8,7 +8,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hook, readCheckpoint, checkpointState } from './engine.mjs';
-import { enabled, commit, paths, reusable, metrics, repair } from './delivery-policy.mjs';
+import { driverPolicy, commit, paths, reusable, metrics, repair } from './delivery-policy.mjs';
 
 const digest = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 
@@ -148,10 +148,90 @@ async function build(state, enqueue, waits) {
     await enqueue('ledger', { nodeId: 'build-tickets', repair: repair(state,'build-tickets'), tickets: plan.tickets.map(t => done.get(t.id)).filter(Boolean), notDone: plan.tickets.map(t => failed.get(t.id)).filter(Boolean), blocked: plan.tickets.filter(t => blocked.has(t.id)).map(t => t.id) });
 }
 
-export async function coordinate(state, view, send) {
-  if (!enabled(state) || state.scheduling || view.revision !== state.revision) throw Error('Expected a stable portable implementation@0.1.16 checkpoint');
+const isHumanWait = route => route.owner === 'human-owner' ||
+  ['wait-human', 'waiting_human', 'pendingHuman'].includes(route.action) ||
+  route.pendingHuman === true || route.waiting_human === true;
+
+const isViewHumanWait = view => ['waiting_human', 'wait-human', 'wait-confirmation'].includes(view?.action) ||
+  view?.pendingHuman === true || view?.waiting_human === true;
+
+const isViewEnded = (state, view) => ['ended', 'superseded', 'frozen', 'held'].includes(view?.action) ||
+  (Array.isArray(state?.ends) && state.ends.length > 0 && (!Array.isArray(state?.active) || state.active.length === 0));
+
+const isExecutableRoute = (route, view) => !isHumanWait(route) &&
+  ['dispatch', 'review', 'decide'].includes(route.action) && !(route.seat && view?.modelDiscovery);
+
+export async function driveWorkflow(state, view, options = {}) {
+  const maxSteps = Number.isInteger(options.maxSteps) && options.maxSteps > 0 ? options.maxSteps : 50;
+  const steps = [];
+  let currentState = state;
+  let currentView = view;
+  while (true) {
+    if (isViewEnded(currentState, currentView)) {
+      return { runId: currentState?.runId, status: 'ended', reason: currentView?.action ?? 'ended', steps, state: currentState, view: currentView };
+    }
+    if (isViewHumanWait(currentView)) {
+      return { runId: currentState?.runId, status: 'waiting_human', reason: currentView?.action ?? 'waiting_human', steps, state: currentState, view: currentView };
+    }
+    if (currentView?.action && currentView.action !== 'inspect') {
+      return { runId: currentState?.runId, status: 'stopped', reason: currentView.action, steps, state: currentState, view: currentView };
+    }
+    const routes = Array.isArray(currentView?.routes) ? currentView.routes : [];
+    const executable = routes.filter(route => isExecutableRoute(route, currentView));
+    if (!executable.length) {
+      const pendingHuman = routes.filter(isHumanWait);
+      if (pendingHuman.length) {
+        return { runId: currentState?.runId, status: 'waiting_human', reason: 'wait-human', pendingHuman, steps, state: currentState, view: currentView };
+      }
+      const waits = routes.map(route => ({ nodeId: route.nodeId, reason: (route.seat && currentView?.modelDiscovery) || route.action }));
+      return { runId: currentState?.runId, status: 'stopped', reason: waits.length ? 'waiting' : 'no-executable-step', waits, steps, state: currentState, view: currentView };
+    }
+    if (steps.length >= maxSteps) {
+      return { runId: currentState?.runId, status: 'max-steps', reason: 'max-steps', steps, state: currentState, view: currentView };
+    }
+    const step = executable[0];
+    if (typeof options.runNode !== 'function') {
+      return { runId: currentState?.runId, status: 'ready', reason: 'preview', nextStep: step, steps, state: currentState, view: currentView };
+    }
+    const outcome = await options.runNode({ step, state: currentState, view: currentView, freshSession: true });
+    steps.push({ index: steps.length, nodeId: step.nodeId, action: step.action, freshSession: true, outcome });
+    const nextState = outcome?.state ?? currentState;
+    const nextView = outcome?.view ?? currentView;
+    if (outcome?.waiting_human || outcome?.pendingHuman || ['waiting_human', 'wait-human', 'pendingHuman'].includes(outcome?.status)) {
+      return { runId: nextState?.runId, status: 'waiting_human', reason: outcome.reason ?? 'wait-human', steps, state: nextState, view: nextView };
+    }
+    if (outcome?.status === 'ended') {
+      return { runId: nextState?.runId, status: 'ended', reason: outcome.reason ?? 'ended', steps, state: nextState, view: nextView };
+    }
+    if (['failed', 'error'].includes(outcome?.status)) {
+      return { runId: nextState?.runId, status: 'error', reason: outcome.error ?? outcome.reason ?? 'step-failed', steps, state: nextState, view: nextView };
+    }
+    if (outcome?.state && outcome?.view) {
+      currentState = outcome.state;
+      currentView = outcome.view;
+    } else if (typeof options.inspect === 'function') {
+      const refreshed = await options.inspect(nextState, nextView);
+      currentState = refreshed.state;
+      currentView = refreshed.view;
+    } else if (outcome?.view) {
+      currentState = nextState;
+      currentView = outcome.view;
+    } else {
+      return { runId: nextState?.runId, status: 'stopped', reason: 'no-state-update', steps, state: nextState, view: currentView };
+    }
+  }
+}
+
+export async function coordinate(state, view, send, opts = {}) {
+  const policy = driverPolicy(state);
+  const generic = opts?.generic === true;
+  if ((!policy && !generic) || state.scheduling || view.revision !== state.revision)
+    throw Error('Expected a stable portable workflow checkpoint');
   const jobs = [], waits = [];
-  const result = { runId: state.runId, action: view.action, metrics: metrics(state), jobs, waits };
+  const stateMetrics = Array.isArray(state.events)
+    ? metrics(state)
+    : { workMs: 0, reviewMs: 0, decisionMs: 0, reworkMs: 0, idleMs: 0 };
+  const result = { runId: state.runId, action: view.action, metrics: stateMetrics, jobs, waits };
   if (view.action !== 'inspect') return result;
   async function enqueue(phase, data) {
     const job = { project: state.project, runId: state.runId, revision: state.revision, phase, ...data };
@@ -172,15 +252,18 @@ export async function coordinate(state, view, send) {
       return Object.assign(row, { status: receipt.status, headSha: receipt.headSha });
     } catch (error) { return Object.assign(row, { status: 'failed', error: error.message }); }
   }
-  const headSha = state.artifacts.implementation_pr?.value?.headSha;
+  const headSha = policy?.ticketDag
+    ? state.artifacts?.implementation_pr?.value?.headSha
+    : (state.artifacts?.implementation_pr?.value?.headSha ?? state.inputs?.pr_head?.headSha);
   const tasks = [];
-  if (commit(headSha)) tasks.push(enqueue('ci', { headSha, readOnly: true }));
+  if ((policy?.ciProbe ?? false) && commit(headSha)) tasks.push(enqueue('ci', { headSha, readOnly: true }));
   for (const route of view.routes) {
     const { action, nodeId } = route;
-    if (route.owner === 'human-owner' || !['dispatch','review','decide'].includes(action) || (route.seat && view.modelDiscovery)) {
-      waits.push({ nodeId, reason: (route.seat && view.modelDiscovery) || (route.owner === 'human-owner' ? 'wait-human' : action) });
-    } else if (nodeId === 'build-tickets' && action === 'dispatch') tasks.push(build(state, enqueue, waits));
-    else tasks.push(enqueue(action, { nodeId, route, repair: repair(state,nodeId), ...(commit(headSha) && { headSha }) }));
+    if (isHumanWait(route) || !['dispatch','review','decide'].includes(action) || (route.seat && view.modelDiscovery)) {
+      waits.push({ nodeId, reason: (route.seat && view.modelDiscovery) || (isHumanWait(route) ? 'wait-human' : action) });
+    } else if (policy?.ticketDag && nodeId === policy.buildNode && action === 'dispatch') tasks.push(build(state, enqueue, waits));
+    else if (policy?.ticketDag) tasks.push(enqueue(action, { nodeId, route, repair: repair(state,nodeId), ...(commit(headSha) && { headSha }) }));
+    else tasks.push(enqueue(action, { nodeId, route, freshSession: true, ...(commit(headSha) && { headSha }) }));
   }
   await Promise.all(tasks);
   return result;
@@ -196,7 +279,7 @@ function inspect(opts) {
     for (const base of [resolve(opts.project,'.agents/polyforge'),resolve(homedir(),'.polyforge')]) {
       const meta = resolve(base,'release-manifests',releaseId+'.json');
       if (!existsSync(meta)) continue;
-      const manifest = JSON.parse(readFileSync(meta,'utf8'));
+      const manifest = JSON.parse(readFileSync(meta,'utf8').replace(/^\uFEFF/, ''));
       if (createHash('sha256').update(JSON.stringify(manifest,null,2)+'\n').digest('hex') !== releaseId)
         throw Error('Pinned release manifest integrity check failed');
       const root = resolve(base,'releases',releaseId);
@@ -234,11 +317,14 @@ export async function delivery({ runs }, opts, read = inspect, send = dispatch) 
         if (error) throw Error(error);
         const upstream = dependsOn.filter(id => {
           const prior = snapshots.get(id);
-          return prior.view?.action !== 'ended' || !enabled(prior.state) ||
-            prior.state.completed['implementation-gate']?.outcome !== 'accept';
+          const priorPolicy = driverPolicy(prior.state);
+          const accepted = priorPolicy
+            ? prior.state.completed?.[priorPolicy.acceptanceGate]?.outcome === priorPolicy.acceptanceOutcome
+            : opts.generic === true && prior.view?.action === 'ended';
+          return prior.view?.action !== 'ended' || (!priorPolicy && opts.generic !== true) || !accepted;
         });
         if (upstream.length) return { runId, action: 'wait-dependency', upstream };
-        return await coordinate(state, view, opts.apply === 'yes' ? send : null);
+        return await coordinate(state, view, opts.apply === 'yes' ? send : null, { generic: opts.generic === true });
       } catch (error) { return { runId, action: 'error', error: error.message }; }
     }));
     if (!results.some(r => r.action === 'inspect' && r.jobs.length)) break;

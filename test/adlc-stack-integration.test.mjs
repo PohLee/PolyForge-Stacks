@@ -58,7 +58,7 @@ test('both product routes converge on a draft, all three reviews and EGM before 
   const api = createAdlcHostApi({ engine, resolveActor: ({ claimedActor }) => claimedActor, runValidationDigest });
   const run = await api.startRun({ graphId: 'requirements-baseline', packId: pack.id, packVersion: pack.version,
     input: { accepted_intent: { id: 'intent', version: '1' } }, actor: owner });
-  assert.equal(run.graph.version, '0.1.4');
+  assert.equal(run.graph.version, '0.1.5');
   assert.ok(pack.roles['product-manager'].skills.includes('to-spec'));
   assert.match(run.graph.nodes.find(n => n.id === 'draft-requirements').purpose, /bundled to-spec/);
   for (const mode of ['manual', 'assisted', 'autonomous']) {
@@ -76,7 +76,7 @@ test('both product routes converge on a draft, all three reviews and EGM before 
   assert.deepEqual(outgoing('product-council-route'), ['challenge-requirements']);
   for (const id of ids) assert.deepEqual(outgoing(id), ['product-council-join']);
   assert.ok(pack.decisionRules.filter(rule => rule.type === 'requirements-acceptance').every(rule => rule.requiresHuman));
-  assert.equal(targetEntryVersion(pack, 'verification', { pr_head: {} }), '0.1.12');
+  assert.equal(targetEntryVersion(pack, 'verification', { pr_head: {} }), '0.1.13');
   assert.equal(targetEntryVersion(pack, 'verification', { implementation_candidate: {} }), undefined);
 });
 
@@ -309,6 +309,7 @@ test('engine sends a council objection back to PM, reruns all seats, then reache
   await work('challenge-requirements', { readiness_report: { id: 'readiness', version: '2' },
     egm_report: { id: 'egm', version: '2', deliverables: docs, scope: 'small', complianceRelevant: false,
       rounds: [{ reviewers: { 'naive-reader': 'ran', 'bdd-testability': 'ran' }, findings: [] }] } });
+  await decide('egm-route', 'pass');
   await work('prepare-g2', { approval_manifest: { id: 'manifest', version: '2', deliverables: docs,
     egmReportRef: 'egm', councilRefs: ids.map(nodeId => ({ nodeId, id: nodeId, version: '2' })),
     supersedes: null, assumptions: [], unresolvedEscalations: [] } });

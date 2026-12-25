@@ -121,7 +121,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     if(typeof digest!=='string'||!digest.trim()) throw new Error('Trusted runValidationDigest returned an invalid digest');
     return digest;
   };
-  const councilGraph = run => run.graph.id === 'requirements-baseline' && run.graph.version === '0.1.4';
+  const councilGraph = run => run.graph.id === 'requirements-baseline' && ['0.1.4', '0.1.5'].includes(run.graph.version);
   const currentCouncil = run => readProductCouncil(run, (node, kind) => latestPayload(run, node, kind));
   function implementationPull(run) {
     return latestPayload(run, 'integrate-candidate', 'implementation_pr');
@@ -176,7 +176,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
   }
   const automatedMerge = run => independentReview(run) || (run.graph.id === 'verification' && run.graph.version === automatedVerificationVersion);
   const architectureDesign = run => run.graph.id === 'technical-design' && architectureDesignVersions.includes(run.graph.version);
-  const leadImplementation = run => run.graph.id === 'implementation' && ['0.1.9', '0.1.10', '0.1.11', '0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(run.graph.version);
+  const leadImplementation = run => run.graph.id === 'implementation' && ['0.1.9', '0.1.10', '0.1.11', '0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16', '0.1.17'].includes(run.graph.version);
   function checkReceivedSpike(run, nodeId, receipt, actorId) {
     const gate = run.nodeStates['spike-result'];
     if (gate?.status !== 'completed') throw new Error('Spike return requires a completed spike-result decision');
@@ -189,7 +189,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
   const pinnedTechnicalRun = run => automatedMerge(run) || architectureDesign(run) ||
     technicalVersions[run.graph.id] === run.graph.version ||
     leadImplementation(run) || designHandoff(run) ||
-    (run.graph.id === 'bug-fast-lane' && run.graph.version === '0.1.1') ||
+    (run.graph.id === 'bug-fast-lane' && ['0.1.1', '0.1.2'].includes(run.graph.version)) ||
     (run.graph.id === 'technical-design' && ['0.1.1', '0.1.5'].includes(run.graph.version));
   const technicalRun = run => pinnedTechnicalRun(run) || improvement(run) || retrospective(run);
   function checkRetroPrinciples(run, report) {
@@ -280,7 +280,14 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
         break;
       }
       case 'egm-route':
-        if (outcome === 'pass') equal(read('comprehension-review', 'implementation_egm')?.passed, true);
+        if (outcome === 'pass') {
+          if (run.graph.id === 'requirements-baseline') {
+            const report = read('challenge-requirements', 'egm_report');
+            if (!report || !egmConverged(report)) throw new Error('EGM report must converge before passing egm-route');
+          } else {
+            equal(read('comprehension-review', 'implementation_egm')?.passed, true);
+          }
+        }
         break;
       case 'authorize-tech-debt':
         if (actor.kind !== 'agent' || !actor.roles.includes('cto-caio')) throw new Error('Architecture authorization requires the CTO');
@@ -319,9 +326,15 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     const read = (node, kind) => latestPayload(run, node, kind);
     switch (nodeId) {
       case 'review-route': {
-        const limit = run.graph.nodes.find(node => node.id === nodeId).maxReworks;
-        if (independentReview(run) && outcome === 'escalate' && (run.nodeStates[nodeId].reworkCount ?? 0) < limit) {
+        const routeNode = run.graph.nodes.find(node => node.id === nodeId);
+        const limit = routeNode.maxReworks;
+        const patch = run.graph.id === 'verification' ? Number(/^0\.1\.(\d+)$/.exec(run.graph.version)?.[1]) : NaN;
+        const allowsEarlyEscalation = routeNode.allowEarlyEscalation === true || (Number.isInteger(patch) && patch >= 13);
+        if (independentReview(run) && outcome === 'escalate' && !allowsEarlyEscalation && (run.nodeStates[nodeId].reworkCount ?? 0) < limit) {
           throw new Error('Review escalation requires eight rounds');
+        }
+        if (outcome === 'rework-code' && !routeNode.outcomes?.includes('rework-code')) {
+          throw new Error('rework-code outcome is not supported by this graph version');
         }
         if (outcome === 'rework' && run.nodeStates[nodeId].reworkCount >= limit) throw new Error('Escalate after ' + (limit + 1) + ' review rounds');
         break;
@@ -391,13 +404,13 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       }
       if (Object.hasOwn(readinessArtifacts, nodeId))
         checkAcceptanceSubmission(run, nodeId, readinessArtifacts[nodeId], payloads[readinessArtifacts[nodeId]]);
-      if (['0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(run.graph.version) && nodeId === 'inspect-spike')
+      if (['0.1.13', '0.1.14', '0.1.15', '0.1.16', '0.1.17'].includes(run.graph.version) && nodeId === 'inspect-spike')
         checkPreparedSpike(payloads.spike_plan, read('assess-spike-readiness', 'spike_readiness'), run.graph.version);
       if (payloads.spike_return_receipt) checkReceivedSpike(run, nodeId, payloads.spike_return_receipt, actor.id);
-      if (['0.1.11', '0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(run.graph.version) && payloads.implementation_pr) checkLeadHandoff(payloads.implementation_pr, actor.id);
+      if (['0.1.11', '0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16', '0.1.17'].includes(run.graph.version) && payloads.implementation_pr) checkLeadHandoff(payloads.implementation_pr, actor.id);
       if (payloads.spike_conclusion) {
         const spike = read('inspect-spike', 'spike_plan'), result = payloads.spike_conclusion;
-        if (['0.1.15', '0.1.16'].includes(run.graph.version)) checkSpikeExecution(result, spike);
+        if (['0.1.15', '0.1.16', '0.1.17'].includes(run.graph.version)) checkSpikeExecution(result, spike);
         if (!spike?.required || !result.executionId || !result.assignee) throw new Error('Spike requires an independent execution against the PE plan');
         await services.confirmDeveloperExecutions({ nodeId, actor, assignments: [
           { id: spike.id, executionId: result.executionId, assignee: result.assignee }
@@ -407,7 +420,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       if (payloads.completion_ledger?.done.some(row => !row.executionId?.trim())) throw new Error('Completed tickets require an execution reference');
     }
     for (const [kind, payload] of Object.entries(payloads)) checkVerificationEvidence(run, kind, payload, latestPayload);
-    if (run.graph.id === 'bug-fast-lane' && run.graph.version === '0.1.1') {
+    if (run.graph.id === 'bug-fast-lane' && ['0.1.1', '0.1.2'].includes(run.graph.version)) {
       const red = read('defect-red-check', 'red_test_commit');
       const proof = payloads.defect_fix_proof;
       if (proof && (!red || proof.redCommit !== red.redCommit || stableJson(proof.testPaths) !== stableJson(red.testPaths))) {
@@ -574,7 +587,11 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       if(!plan) throw new Error('Backlog routing requires an admission plan');
       checkAdmissionRoute(plan,run.mode,outcome);
     }
-    if(nodeId==='requirements-gate' && run.graph.id==='requirements-baseline' && ['0.1.2','0.1.3','0.1.4'].includes(run.graph.version) && outcome==='accept') {
+    if (nodeId === 'egm-route' && run.graph.id === 'requirements-baseline' && outcome === 'pass') {
+      const review = latestPayload(run, 'challenge-requirements', 'egm_report');
+      if (!review || !egmConverged(review)) throw new Error('EGM report must converge before passing egm-route');
+    }
+    if(nodeId==='requirements-gate' && run.graph.id==='requirements-baseline' && ['0.1.2','0.1.3','0.1.4','0.1.5'].includes(run.graph.version) && outcome==='accept') {
       const manifest=validateApprovalManifest(latestPayload(run,'prepare-g2','approval_manifest'));
       const review=latestPayload(run,'challenge-requirements','egm_report');
       if(!review || manifest.egmReportRef!==review.id) throw new Error('G2 must reference the current EGM report');
@@ -692,16 +709,16 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
           if (implementationCouncil(run.graph) && node.id === publisher) await verifyPublished(run, payload, false);
           checkAcceptanceSubmission(run, node.id, kind, payload);
           if (kind === 'review_handoff_receipt') checkReviewHandoff(run, node.id, payload, attempt.actor.id);
-          if (run.graph.id === 'implementation' && ['0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(run.graph.version) && kind === 'spike_plan')
+          if (run.graph.id === 'implementation' && ['0.1.13', '0.1.14', '0.1.15', '0.1.16', '0.1.17'].includes(run.graph.version) && kind === 'spike_plan')
             checkPreparedSpike(payload, latestPayload(run, 'assess-spike-readiness', 'spike_readiness'), run.graph.version);
-          if (run.graph.id === 'implementation' && ['0.1.15', '0.1.16'].includes(run.graph.version) && kind === 'spike_conclusion')
+          if (run.graph.id === 'implementation' && ['0.1.15', '0.1.16', '0.1.17'].includes(run.graph.version) && kind === 'spike_conclusion')
             checkSpikeExecution(payload, latestPayload(run, 'inspect-spike', 'spike_plan'));
           if (kind === 'spike_return_receipt') checkReceivedSpike(run, node.id, payload, attempt.actor.id);
           if (designHandoff(run) && kind === 'technical_specs') checkDesignBasis(payload.specs);
           if (designHandoff(run) && kind === 'implementation_egm') {
             checkDesignReadback(payload, latestPayload(run, 'draft-technical-design', 'technical_specs').specs);
           }
-          if (leadImplementation(run) && ['0.1.11', '0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16'].includes(run.graph.version) && kind === 'implementation_pr') checkLeadHandoff(payload, attempt.actor.id);
+          if (leadImplementation(run) && ['0.1.11', '0.1.12', '0.1.13', '0.1.14', '0.1.15', '0.1.16', '0.1.17'].includes(run.graph.version) && kind === 'implementation_pr') checkLeadHandoff(payload, attempt.actor.id);
           if (run.graph.id === 'verification' && pinnedTechnicalRun(run)) checkVerificationEvidence(run, kind, payload, latestPayload);
           if (kind === 'retro_report' && retrospective(run)) checkRetroPrinciples(run, payload);
           validatedSubjectRefs.push({id:payload.id ?? payload.artifactId,version:payload.version,kind});
@@ -1038,9 +1055,9 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       return verified;
     }
     // The standalone path is a rare exception to the contract pins of verification: it exists only
-    // for verification@0.1.12 with exactly the admission this host rebuilt, empty pins and nothing else.
+    // for verification@0.1.12 or 0.1.13 with exactly the admission this host rebuilt, empty pins and nothing else.
     requireGroomingCapability(await groomingCapabilities(), STANDALONE_MAINTENANCE.capability);
-    if (destination !== 'verification' || graphVersion !== '0.1.12') throw new Error('Standalone maintenance requires verification@0.1.12');
+    if (destination !== 'verification' || !['0.1.12', '0.1.13'].includes(graphVersion)) throw new Error('Standalone maintenance requires verification@0.1.12 or 0.1.13');
     checkStandaloneMaintenanceAdmission(carried, standalone);
     validateStandaloneVerificationInputs(input);
     const scenarios = input.verification_scope?.expectedScenarios ?? [];
@@ -1358,9 +1375,9 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       const target = { graph };
       if (automatedMerge(target)) request.mode = automationMode(args.mode, await projectConfig(args));
       if (pinnedTechnicalRun(target)) {
-        // A standalone maintenance admission stands in for the pins of verification@0.1.12 only. It is proven
+        // A standalone maintenance admission stands in for the pins of verification@0.1.12 or 0.1.13 only. It is proven
         // against the maintenance run and the trusted observations before the run starts (checkDownstreamStart).
-        if (args.input?.standalone_maintenance_admission !== undefined && args.graphId === 'verification' && graph.version === '0.1.12')
+        if (args.input?.standalone_maintenance_admission !== undefined && args.graphId === 'verification' && ['0.1.12', '0.1.13'].includes(graph.version))
           validateStandaloneVerificationInputs(args.input);
         else validateTechnicalInputs(args.graphId, args.input);
         if (args.graphId === 'implementation') {
@@ -1425,6 +1442,41 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
         return engine.submitNode({runId,nodeId,actor,output,artifacts,...rest,expectedRunDigest});
       }
       const productMethods={};
+      const callerArtifacts = artifacts;
+      if (nodeId === 'request-merge' && run.graph.id === 'verification' && node.produces?.includes('verification_decision') &&
+          !artifacts.some(item => item.kind === 'verification_decision')) {
+        const g5State = run.nodeStates.g5;
+        const g5Outcome = g5State?.outcome;
+        if (['accept', 'hold', 'rework'].includes(g5Outcome)) {
+          const decisionId = g5State.decisionId || `${run.id}:g5`;
+          const decidedAt = g5State.completedAt || g5State.decidedAt || new Date().toISOString();
+          const decidedBy = g5State.actor?.id || actor?.id || 'system';
+          const manifestArt = run.nodeStates['verify-head']?.artifacts?.find(item => item.kind === 'verification_manifest');
+          const prHead = run.input?.pr_head;
+          const candidateArt = run.input?.implementation_candidate;
+          const candidateRefs = Array.isArray(candidateArt) && candidateArt.length
+            ? candidateArt
+            : candidateArt?.id ? [candidateArt]
+            : prHead?.headSha ? [{ artifactId: `${prHead.repository}#${prHead.pullNumber}`, version: prHead.headSha }]
+            : manifestArt ? [{ artifactId: manifestArt.id, version: manifestArt.version }]
+            : [];
+          if (candidateRefs.length) {
+            const derived = {
+              id: `vd-${decisionId}`,
+              version: manifestArt?.version || prHead?.headSha || '1',
+              decisionId,
+              candidateRefs,
+              outcome: g5Outcome,
+              decidedAt,
+              decidedBy,
+              ...(manifestArt ? { manifestRef: { artifactId: manifestArt.id, version: manifestArt.version } } : {}),
+              ...(prHead?.repository && Number.isSafeInteger(prHead.pullNumber) && prHead.headSha ? { prHead } : {}),
+            };
+            artifacts = [...artifacts, { kind: 'verification_decision', id: derived.id, version: derived.version }];
+            payloads = { ...payloads, verification_decision: derived };
+          }
+        }
+      }
       for(const kind of node.produces??[]) if(validators[kind]&&!artifacts.some(item=>item.kind===kind)) throw new Error(`Task ${nodeId} must submit its ${kind} artifact through the ADLC wrapper`);
       for(const artifact of artifacts) {
         if(!validators[artifact.kind]) continue;
@@ -1473,7 +1525,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
         return submitted;
       }
       const groomingChecked = await checkDownstreamTransition(run, nodeId, { action: 'submit', actor, payloads: productMethods });
-      if (requiresGuardrails(node)) checkGuardrails(rest.evidence, artifacts, node.role, principleIds);
+      if (requiresGuardrails(node)) checkGuardrails(rest.evidence, callerArtifacts, node.role, principleIds);
       const submissionReview = run.graph.hostAdmission?.reviewedNodeId === nodeId
         ? await inspectSmallChangeSubmission(run, artifacts, services?.inspectSmallChange)
         : undefined;

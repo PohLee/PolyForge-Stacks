@@ -606,7 +606,8 @@ test('native hook ownership rules keep matcher-scoped and unrelated handlers', t
     assert.equal(installed.hooks[event].length, 4);
     assert.deepEqual(installed.hooks[prompt][0], scoped);
     const report = inspectHookRegistration(project, harness, none);
-    assert.deepEqual(report.managed.map(use => use.event), [event, prompt]);
+    const expectedManaged = harness === 'gemini' ? [event, prompt] : [event, prompt, 'PreToolUse', 'Stop'];
+    assert.deepEqual(report.managed.map(use => use.event), expectedManaged);
     assert.equal(report.scoped.length, 3);
     apply([harness], [harness]);
     assert.deepEqual(read(relative), installed);

@@ -1,0 +1,62 @@
+name: Check PR verification evidence
+on:
+  workflow_call:
+    inputs:
+      head_sha:
+        type: string
+        required: false
+        default: ''
+      evidence_path:
+        type: string
+        required: false
+        default: '.polyforge/evidence/pr-verification.json'
+      run_id:
+        type: string
+        required: false
+        default: ''
+  workflow_dispatch:
+    inputs:
+      head_sha:
+        type: string
+        required: false
+        default: ''
+      evidence_path:
+        type: string
+        required: false
+        default: '.polyforge/evidence/pr-verification.json'
+      run_id:
+        type: string
+        required: false
+        default: ''
+permissions:
+  contents: read
+jobs:
+  verify-evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: validator
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify PR head commit carries valid verification evidence
+        env:
+          INPUT_HEAD_SHA: ${{ inputs.head_sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVIDENCE_PATH: ${{ inputs.evidence_path }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          HEAD_SHA="${INPUT_HEAD_SHA:-${PR_HEAD_SHA:-$(git -C candidate rev-parse HEAD)}}"
+          if [ -n "$RUN_ID" ]; then
+            node validator/scripts/check-pr-evidence.mjs --project candidate --commit "$HEAD_SHA" --evidence "$EVIDENCE_PATH" --run-id "$RUN_ID"
+          else
+            node validator/scripts/check-pr-evidence.mjs --project candidate --commit "$HEAD_SHA" --evidence "$EVIDENCE_PATH"
+          fi

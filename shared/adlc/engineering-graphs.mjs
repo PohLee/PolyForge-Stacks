@@ -34,6 +34,12 @@ const smallChangePilot = {
     edge('pilot-acceptance', 'small-change-complete', 'accept')]
 };
 
+const smallChangeAssisted = {
+  ...smallChangePilot,
+  version: '0.2.2',
+  description: 'Scoped small-change flow supporting manual, assisted, and explicitly approved autonomous modes with committed diff verification and standard-flow fallback.'
+};
+
 export const engineeringGraphs = [
   {
     id: 'implementation', version: '0.1.7', start: 'classify-implementation', inputContracts: ['architecture-context', 'triage-handoff-optional', 'technical-design-context-optional'],
@@ -96,5 +102,6 @@ export const engineeringGraphs = [
       edge('acceptance-gate', 'verification-rework', 'rework'), edge('acceptance-gate', 'verification-human', 'human')
     ]
   },
-  smallChangePilot
+  smallChangePilot,
+  smallChangeAssisted
 ];

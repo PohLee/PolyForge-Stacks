@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
 // This module also runs as a standalone project hook. The installer copies project-path.mjs beside it
@@ -9,6 +9,22 @@ import { runStorage } from '../runtime/project-path.mjs';
 
 const project = import.meta.main ? realpathSync.native(path.resolve(import.meta.dirname, '../..')) : undefined;
 const runPattern = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const stripBom = (text) => (typeof text === 'string' ? text.replace(/^\uFEFF/, '') : text);
+const enforcementModes = new Set(['warn', 'block', 'off']);
+const readOnlyTools = new Set([
+  'Read', 'Grep', 'Glob', 'LS', 'WebSearch', 'WebFetch', 'TodoRead', 'TodoWrite',
+  'NotebookRead', 'TaskList', 'TaskGet', 'AskUserQuestion',
+  'view_file', 'list_dir', 'find_by_name', 'grep_search', 'read_file',
+]);
+const editTools = new Set([
+  'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'apply_patch',
+  'edit_file', 'write_file', 'create_file', 'replace_file_content',
+  'multi_replace_file_content', 'write_to_file',
+]);
+const shellTools = new Set(['Bash', 'bash', 'shell', 'execute', 'run_command', 'Terminal']);
+const exemptDirPattern = /^(?:\.polyforge|\.agents|\.claude|\.codex|\.gemini|\.opencode|docs)\//;
+const gitCommitPattern = /(?:^|[;&|(\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*git\b(?:\s+(?:-C|-c)\s+\S+|\s+--?[A-Za-z0-9-]+(?:=\S+)?)*\s+commit\b/;
+const ghPrCreatePattern = /(?:^|[;&|(\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*gh\b[^\n;&|]*\bpr\s+create\b/;
 
 // Leave time for the launcher and the harness to read the result.
 const inspectionBudgetMs = 12_000;
@@ -24,8 +40,8 @@ function readRun(file) {
   }
 }
 
-function activeRuns(deadline) {
-  const storage = runStorage(project);
+function activeRuns(deadline, proj = project) {
+  const storage = runStorage(proj);
   const candidates = [];
   const skipped = [];
   for (const name of storage.entries('runs')) {
@@ -36,15 +52,15 @@ function activeRuns(deadline) {
     try {
       const data = readRun(storage.locate('runs', name));
       if (data === null) continue;
-      const { checksum, ...state } = JSON.parse(data);
+      const { checksum, ...state } = JSON.parse(stripBom(data));
       if (state.schemaVersion !== 1 || state.runId !== runId || !Array.isArray(state.active) ||
           checksum !== createHash('sha256').update(JSON.stringify(state)).digest('hex')) {
         skipped.push(runId);
         continue;
       }
-      const sameProject = state.project === project || (process.platform === 'win32' &&
+      const sameProject = state.project === proj || (process.platform === 'win32' &&
         typeof state.project === 'string' && path.isAbsolute(state.project) &&
-        path.relative(project, state.project) === '' && realpathSync.native(state.project) === project);
+        path.relative(proj, state.project) === '' && realpathSync.native(state.project) === proj);
       if (sameProject && state.graphId !== 'pr-juries' && !state.childOf && !state.handoff && state.active.length) candidates.push(runId);
     } catch {
       skipped.push(runId);
@@ -53,18 +69,277 @@ function activeRuns(deadline) {
   return { candidates: candidates.sort(), skipped };
 }
 
-function projectLock() {
-  const file = path.join(project, '.agents/polyforge/stack.lock.json');
-  const lock = JSON.parse(readFileSync(file, 'utf8'));
+function projectLock(proj = project) {
+  const file = path.join(proj, '.agents/polyforge/stack.lock.json');
+  const lock = JSON.parse(stripBom(readFileSync(file, 'utf8')));
   if (!/^[0-9a-f]{64}$/.test(lock.release) || !['project', 'global'].includes(lock.scope))
     throw new Error('Invalid PolyForge project lock');
   return lock;
 }
 
-function projectDispatcher() {
-  const lock = projectLock();
-  const base = lock.scope === 'global' ? path.join(homedir(), '.polyforge') : path.join(project, '.agents/polyforge');
+function projectDispatcher(proj = project) {
+  const lock = projectLock(proj);
+  const base = lock.scope === 'global' ? path.join(homedir(), '.polyforge') : path.join(proj, '.agents/polyforge');
   return path.join(base, 'releases', lock.release, 'bin/polyforge.mjs');
+}
+
+export function readEnforcementMode(proj = project, env = process.env) {
+  const fromEnv = env?.POLYFORGE_ENFORCEMENT_MODE;
+  if (typeof fromEnv === 'string' && enforcementModes.has(fromEnv)) return fromEnv;
+  if (proj) {
+    try {
+      const raw = readRun(path.join(proj, '.agents/polyforge/routing.json'));
+      if (raw !== null) {
+        const parsed = JSON.parse(stripBom(raw));
+        if (typeof parsed?.enforcementMode === 'string' && enforcementModes.has(parsed.enforcementMode))
+          return parsed.enforcementMode;
+      }
+    } catch {
+      // Ignore unreadable routing.json and fall back to default mode.
+    }
+  }
+  return 'warn';
+}
+
+function hasProjectLock(proj) {
+  try {
+    return readRun(path.join(proj, '.agents/polyforge/stack.lock.json')) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function appendHookEvent(proj, event) {
+  if (!proj) return;
+  try {
+    const storage = runStorage(proj, { create: true });
+    const file = path.join(storage.primary, 'hook-events.jsonl');
+    if (process.permission && !process.permission.has('fs.write', file)) return;
+    mkdirSync(path.dirname(file), { recursive: true });
+    appendFileSync(file, JSON.stringify({ ts: new Date().toISOString(), ...event }) + '\n', 'utf8');
+  } catch {
+    // Audit logging is best-effort and must never fail under read-only or permission modes.
+  }
+}
+
+function readValidRunState(proj, runId) {
+  if (!runPattern.test(runId)) return null;
+  try {
+    const storage = runStorage(proj);
+    const raw = readRun(storage.locate('runs', runId + '.json'));
+    if (raw === null) return null;
+    const { checksum, ...state } = JSON.parse(stripBom(raw));
+    if (state.schemaVersion !== 1 || state.runId !== runId || !Array.isArray(state.active) ||
+        checksum !== createHash('sha256').update(JSON.stringify(state)).digest('hex')) return null;
+    if (!sameConfirmationProject(proj, state.project)) return null;
+    return state;
+  } catch {
+    return null;
+  }
+}
+
+export function hasActiveExemption(proj = project) {
+  if (!proj) return null;
+  try {
+    const storage = runStorage(proj);
+    const now = Date.now();
+    for (const name of storage.entries('exemptions').sort()) {
+      if (!name.endsWith('.json')) continue;
+      try {
+        const raw = readRun(storage.locate('exemptions', name));
+        if (raw === null) continue;
+        const entry = JSON.parse(stripBom(raw));
+        if (!entry || typeof entry !== 'object') continue;
+        if (!sameConfirmationProject(proj, entry.project)) continue;
+        if (typeof entry.reason !== 'string' || !entry.reason.trim()) continue;
+        if (entry.expiresAt !== undefined) {
+          const expires = Date.parse(entry.expiresAt);
+          if (!Number.isFinite(expires) || expires <= now) continue;
+        }
+        return { file: name, reason: entry.reason.trim(), expiresAt: entry.expiresAt };
+      } catch {
+        continue;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function isExemptPath(filePath, proj) {
+  if (typeof filePath !== 'string' || !filePath.trim()) return false;
+  let rel = filePath.trim();
+  if (proj && path.isAbsolute(rel)) rel = path.relative(proj, rel);
+  rel = rel.replaceAll('\\', '/').replace(/^\.\//, '');
+  if (rel.startsWith('../')) return false;
+  return exemptDirPattern.test(rel) || /\.md$/i.test(rel);
+}
+
+function extractEditPaths(toolName, toolInput) {
+  const paths = [];
+  if (toolInput && typeof toolInput === 'object') {
+    for (const key of ['file_path', 'path', 'filePath', 'notebook_path', 'TargetFile']) {
+      if (typeof toolInput[key] === 'string' && toolInput[key].trim()) paths.push(toolInput[key].trim());
+    }
+    if (Array.isArray(toolInput.files)) {
+      for (const item of toolInput.files) {
+        if (typeof item === 'string' && item.trim()) paths.push(item.trim());
+        else if (item && typeof item === 'object') {
+          const p = item.file_path ?? item.path ?? item.filePath;
+          if (typeof p === 'string' && p.trim()) paths.push(p.trim());
+        }
+      }
+    }
+  }
+  if (toolName === 'apply_patch') {
+    const patch = typeof toolInput === 'string' ? toolInput
+      : typeof toolInput?.patch === 'string' ? toolInput.patch
+        : typeof toolInput?.input === 'string' ? toolInput.input : '';
+    for (const match of patch.matchAll(/^\*\*\* (?:Update|Add|Delete) File:\s*(.+)$|^\*\*\* Move to:\s*(.+)$/gm)) {
+      const target = (match[1] ?? match[2] ?? '').trim();
+      if (target) paths.push(target);
+    }
+  }
+  return paths;
+}
+
+export function classifyPreToolUse(input, proj = project) {
+  const toolName = String(input?.tool_name ?? input?.toolName ?? '').trim();
+  if (!toolName || readOnlyTools.has(toolName)) return null;
+  const toolInput = input?.tool_input ?? input?.toolInput ?? {};
+  if (editTools.has(toolName)) {
+    const targets = extractEditPaths(toolName, toolInput);
+    if (!targets.length) return { kind: 'source-edit', target: toolName };
+    const nonExempt = targets.filter(target => !isExemptPath(target, proj));
+    if (!nonExempt.length) return null;
+    return { kind: 'source-edit', target: nonExempt[0] };
+  }
+  if (shellTools.has(toolName)) {
+    const rawCommand = toolInput?.command ?? toolInput?.CommandLine ?? toolInput?.cmd ?? '';
+    const command = Array.isArray(rawCommand) ? rawCommand.join(' ') : String(rawCommand);
+    if (gitCommitPattern.test(command)) return { kind: 'git-commit', target: 'git commit' };
+    if (ghPrCreatePattern.test(command)) return { kind: 'pr-create', target: 'gh pr create' };
+    return null;
+  }
+  return null;
+}
+
+function findActiveRunStates(proj, env, deadline) {
+  const explicit = env?.POLYFORGE_RUN_ID;
+  if (explicit) {
+    if (!runPattern.test(explicit)) return [];
+    const state = readValidRunState(proj, explicit);
+    return state && !state.handoff && state.active.length ? [state] : [];
+  }
+  const scan = activeRuns(deadline, proj);
+  return scan.candidates.map(runId => readValidRunState(proj, runId)).filter(Boolean);
+}
+
+export function handlePreToolUse(input, proj = project, opts = {}) {
+  const env = opts.env ?? process.env;
+  const activeHarness = opts.harness ?? harness;
+  if (env.PAPERCLIP_RUN_ID || env.PAPERCLIP_TASK_ID || input?.agent_id || input?.agentId) return null;
+  if (!proj || !hasProjectLock(proj)) return null;
+  const mode = readEnforcementMode(proj, env);
+  if (mode === 'off') return null;
+  const classification = classifyPreToolUse(input, proj);
+  if (!classification) return null;
+  const deadline = performance.now() + inspectionBudgetMs;
+  const active = findActiveRunStates(proj, env, deadline);
+  if (active.length > 0) return null;
+  const exemption = hasActiveExemption(proj);
+  if (exemption) {
+    appendHookEvent(proj, {
+      event: 'PreToolUse',
+      harness: activeHarness,
+      mode,
+      action: 'exempt',
+      kind: classification.kind,
+      target: classification.target,
+      reason: exemption.reason,
+    });
+    return null;
+  }
+  const message =
+    `PolyForge (${mode}): No active workflow run for ${classification.kind} (${classification.target}). ` +
+    'Start one with: polyforge quick-start --request "<summary>" --project . ' +
+    '(or polyforge start --stack adlc --graph request-triage --mode manual --inputs <file>). ' +
+    'For a small documented change, record an exemption with: polyforge exempt --reason "<why>" --project .';
+  appendHookEvent(proj, {
+    event: 'PreToolUse',
+    harness: activeHarness,
+    mode,
+    action: mode === 'block' ? 'deny' : 'warn',
+    kind: classification.kind,
+    target: classification.target,
+  });
+  if (mode === 'block') {
+    return {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: message,
+      },
+    };
+  }
+  return {
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      additionalContext: message,
+    },
+  };
+}
+
+function isAtHumanGate(proj, state, deadline) {
+  if (state.handoff) return true;
+  try {
+    const confirmations = currentConfirmations(proj, state.runId);
+    if (confirmations.some(item => item.status === 'awaiting-confirmation')) return true;
+  } catch {
+    // Continue to hook check or fallback.
+  }
+  try {
+    const hook = inspect(projectDispatcher(proj), 'hook', state.runId, deadline);
+    if (Array.isArray(hook?.routes) && hook.routes.length > 0 &&
+        hook.routes.every(route => route.action === 'wait-human')) return true;
+  } catch {
+    // When no release is installed or hook inspection is unavailable, rely on local checkpoint and confirmation state.
+  }
+  return false;
+}
+
+export function handleStop(input, proj = project, opts = {}) {
+  const env = opts.env ?? process.env;
+  const activeHarness = opts.harness ?? harness;
+  if (env.PAPERCLIP_RUN_ID || env.PAPERCLIP_TASK_ID || input?.agent_id || input?.agentId) return null;
+  if (input?.stop_hook_active === true) return null;
+  if (!proj || !hasProjectLock(proj)) return null;
+  const mode = readEnforcementMode(proj, env);
+  if (mode === 'off') return null;
+  const deadline = performance.now() + inspectionBudgetMs;
+  const active = findActiveRunStates(proj, env, deadline);
+  if (!active.length) return null;
+  const pending = active.find(state => state.active.length > 0 && !isAtHumanGate(proj, state, deadline));
+  if (!pending) return null;
+  const message =
+    `PolyForge (${mode}): Active run ${pending.runId} still has pending step(s): ${pending.active.join(', ')}. ` +
+    `Refresh with: polyforge hook --run ${pending.runId} and read: polyforge next --run ${pending.runId} before stopping.`;
+  appendHookEvent(proj, {
+    event: 'Stop',
+    harness: activeHarness,
+    mode,
+    action: mode === 'block' ? 'block' : 'warn',
+    runId: pending.runId,
+    active: pending.active,
+  });
+  if (mode === 'block') return { decision: 'block', reason: message };
+  return {
+    hookSpecificOutput: {
+      hookEventName: 'Stop',
+      additionalContext: message,
+    },
+  };
 }
 
 function inspect(dispatcher, command, runId, deadline, selector = '--run') {
@@ -75,7 +350,7 @@ function inspect(dispatcher, command, runId, deadline, selector = '--run') {
   });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(result.stderr?.trim() || `PolyForge ${command} failed`);
-  return JSON.parse(result.stdout);
+  return JSON.parse(stripBom(result.stdout));
 }
 
 function inspectActiveRuns(candidates, skipped, inspectRun, deadline) {
@@ -165,7 +440,7 @@ function lookupConfirmation(project, code, { listing = false, runId = process.en
   if (!/^[0-9a-f]{20}$/.test(code)) throw new Error('Invalid confirmation code');
   const bytes = readRun(storage.locate('confirmations', code + '.pending'));
   if (bytes === null) return null;
-  const proposal = JSON.parse(bytes);
+  const proposal = JSON.parse(stripBom(bytes));
   const digest = createHash('sha256').update(bytes).digest('hex');
   if (digest.slice(0, 20) !== code || typeof proposal.runId !== 'string' ||
       !runPattern.test(proposal.runId) || !sameConfirmationProject(project, proposal.project))
@@ -174,8 +449,9 @@ function lookupConfirmation(project, code, { listing = false, runId = process.en
     if (listing) return null;
     throw new Error('Confirmation does not match this project or run');
   }
-  const state = JSON.parse(readRun(storage.locate('runs', proposal.runId + '.json')));
-  const message = JSON.parse(proposal.message);
+  const rawState = readRun(storage.locate('runs', proposal.runId + '.json'));
+  const state = rawState === null ? null : JSON.parse(stripBom(rawState));
+  const message = JSON.parse(stripBom(proposal.message));
   // A personal start confirms its observed claims before the run exists.
   if (state === null && message?.purpose === 'polyforge-harness-attestation-v1' && message.nodeId === 'start' &&
       message.runId === proposal.runId && message.revision === 0 && message.project === proposal.project)
@@ -201,7 +477,7 @@ function readExplanation(storage, code, digest) {
   try {
     const bytes = readRun(storage.locate('confirmations', code + '.brief.json'));
     if (bytes === null) return null;
-    const data = JSON.parse(bytes);
+    const data = JSON.parse(stripBom(bytes));
     if (data.version !== 1 || data.code !== code || data.digest !== digest ||
         ![data.title, data.summary, data.details].every(value => typeof value === 'string' && value.trim())) return null;
     return { title: data.title, summary: data.summary, details: data.details };
@@ -283,7 +559,7 @@ export function readConfirmation(state, digest, { recorded = false } = {}) {
     legacy = readRun(path.join(legacyReceiptDirectory(), digest));
   } catch (error) {
     if (!isPermissionError(error)) throw error;
-    const lock = JSON.parse(readRun(path.join(state.project, '.agents/polyforge/stack.lock.json')));
+    const lock = JSON.parse(stripBom(readRun(path.join(state.project, '.agents/polyforge/stack.lock.json'))));
     if (lock?.harnessConfirmations && !lock.projectConfirmationReceipts)
       throw new ConfirmationReceiptError('The active legacy hook uses the home confirmation store. Grant read access to check this proposal.');
     const code = digest.slice(0, 20);
@@ -327,9 +603,20 @@ export function juriesPrompt(text) {
 }
 
 function runHook() {
-  const input = JSON.parse(readFileSync(0, 'utf8'));
+  const rawInput = stripBom(readFileSync(0, 'utf8'));
+  const input = JSON.parse(rawInput);
   const event = input?.hook_event_name ?? (harness === 'copilot' && input?.sessionId
     ? (typeof input.prompt === 'string' ? 'UserPromptSubmit' : 'SessionStart') : null);
+  if (event === 'PreToolUse') {
+    const response = handlePreToolUse(input, project, { harness });
+    if (response) console.log(JSON.stringify(response));
+    return;
+  }
+  if (event === 'Stop') {
+    const response = handleStop(input, project, { harness });
+    if (response) console.log(JSON.stringify(response));
+    return;
+  }
   if ((['codex', 'claude', 'copilot', 'opencode'].includes(harness) && event === 'UserPromptSubmit') ||
       (harness === 'gemini' && event === 'BeforeAgent')) {
     if (process.env.PAPERCLIP_RUN_ID || process.env.PAPERCLIP_TASK_ID || input.agent_id || input.agentId) return;
