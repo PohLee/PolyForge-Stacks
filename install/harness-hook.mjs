@@ -217,7 +217,7 @@ function extractEditPaths(toolName, toolInput) {
 }
 
 // PowerShell also ends a string at typographic double quotes, so those are rejected too.
-const workflowCommand = /^polyforge (?:quick-start|start|hook|next|status|list|confirmations|confirm|decline|import-baseline)(?: (?:[a-zA-Z0-9_./:@+=,-]+|"[^"\u201c\u201d\u201e\x60$!%\\\r\n]*"))+$/;
+const workflowCommand = /^polyforge (?:quick-start|start|hook|next|status|list|confirmations|confirm-apply|confirm|decline|import-baseline)(?: (?:[a-zA-Z0-9_./:@+=,-]+|"[^"\u201c\u201d\u201e\x60$!%\\\r\n]*"))+$/;
 
 function launchesWorkflow(command, proj) {
   if (workflowCommand.test(command)) return true;

@@ -8,9 +8,9 @@ The host derives the route from the delivery run. The caller never names it.
 
 | Route | Delivery run | What the host also checks |
 | --- | --- | --- |
-| `verification` | `verification@0.1.9`–`0.1.12` carrying a `grooming_handoff` whose destination is `verification` | Product and technical `contract_pins`, and the `contract_merge_receipt` digest when present |
+| `verification` | `verification@0.1.9`–`0.1.13` carrying a `grooming_handoff` whose destination is `verification` | Product and technical `contract_pins`, and the `contract_merge_receipt` digest when present |
 | `maintenance-contracted` | The same run carrying the `maintenance_admission_receipt` rebuilt from an admitted `maintenance-change` run | The signed PE admission of the exact contract, the same contract pins |
-| `maintenance-standalone` | `verification@0.1.12` with `standalone_maintenance_admission` and empty pins | The signed PE admission, one finding and one delivery member. Receipts keep the original `standalone-maintenance-merge-receipt` subject |
+| `maintenance-standalone` | `verification@0.1.12` or `0.1.13` with `standalone_maintenance_admission` and empty pins | The signed PE admission, one finding and one delivery member. Receipts keep the original `standalone-maintenance-merge-receipt` subject |
 | any other destination | none | **Hold.** `request-triage`, `bug-fast-lane`, `architecture-improvement`, `technical-design` and `implementation` have no merge request that Portable can read, and a bound PR cannot start a verification run without the handoff for `verification`. A closure for such a finding fails with `grooming_delivery_route_unproven`. `grooming inspect --run <grooming-run>` lists each unit's `deliveryRoutes` with `provable: false` and the hold |
 
 Every route repeats the checks at record time, not at the time the run was started:

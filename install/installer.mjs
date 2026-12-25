@@ -1156,7 +1156,7 @@ export async function main(args) {
   if (old) checkManaged(old, ownerRoot);
   const newPersonalProject = out.scope === 'project' && !old && !Object.hasOwn(process.env, 'POLYFORGE_AUTHORITY');
   const nativeHooks = !out['no-hooks'] && (out.hooks || old?.nativeHooks?.length || newPersonalProject)
-    ? [...new Set(harnesses)] : [];
+    ? [...new Set(harnesses.length ? harnesses : ['codex'])] : [];
   const hookWrites = out.scope === 'project'
     ? hookConfigWrites(project, old?.nativeHooks ?? [], nativeHooks, assertFile) : [];
   const b = bundle(stacks);

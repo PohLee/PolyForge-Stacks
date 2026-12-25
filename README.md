@@ -48,12 +48,13 @@ flowchart LR
 ## Key Capabilities
 
 ### End-to-End Agentic ADLC & Creative Workflows
-Two composable stacks ship **49 workflows (92 versioned graphs)**, **78 domain methods/skills**, and **24 distinct virtual roles**:
+Two composable stacks ship **49 workflows (92 versioned graphs)**, **79 domain methods/skills**, and **24 distinct virtual roles**:
 
 - **`adlc` (Engineering & Product Factory):** Request triage (`G1`), product discovery, requirements baselines (`G2`), multi-model product councils, system architecture, technical design (`G4`), design-drift reconciliation, implementation, small-change & bug fast lanes, verification and merge approval (`G5`), code delivery, release management, production monitoring, competitive intelligence, and retro-correct guardrails.
 - **`adlc-creative` (Design & Brand Studio):** Creative intake, brand foundation & naming, logo & identity kits, brand guidelines, concept sprints, product design discovery, UI candidate sprints & prototype experiments, SaaS/web design & website delivery, product UX, SEO migration, AI search & conversion optimization, `G3` visual contracts, design-system evolution, minor UI changes, and independent creative assurance (`interface-critique`, `interface-technical-audit`, `interface-adaptation-hardening`, `implementation-design-documentation`).
 
 ### Built-In Governance & Verification
+- **Test and CI governance:** ADLC authors and reviewers apply [test-ci-governance](shared/adlc/skills/test-ci-governance.md) to justify permanent coverage, select affected domains, budget PR checks and preserve full nightly and release verification.
 - **Optional code memory:** Engineering agents can trace callers and inspect the impact of a working-tree diff through a connected local MCP adapter. See [ADLC code memory setup](docs/install.md#optional-code-memory-for-adlc).
 - **Contracted Workflow Engine:** Deterministic step progression (`start` -> `next` -> `submit` -> `review` -> `decide`), versioned artifacts, child workflow composition (`child-start` / `child-collect`), and schema-validated terminal outputs.
 - **Cryptographic Authority & Evidence Attestation:** Ed25519 signatures bind starts, supervisor reviews, gate decisions, and external-fact attestations to exact artifact versions, content digests, and checkpoint revisions.
@@ -138,13 +139,13 @@ To distribute a self-contained archive, run this from the Stacks checkout. The `
 npm pack
 ```
 
-This produces `polyforge-stacks-1.4.0.tgz` in the repository root.
+This produces `polyforge-stacks-1.5.0.tgz` in the repository root.
 
 #### Initialize a Project
 Run against your target Git repository (replace placeholder paths with absolute paths):
 
 ```sh
-npx --package=/path/to/polyforge-stacks-1.4.0.tgz polyforge init \
+npx --package=/path/to/polyforge-stacks-1.5.0.tgz polyforge init \
   --scope project \
   --stacks adlc,adlc-creative \
   --project /path/to/your-project
@@ -153,7 +154,7 @@ npx --package=/path/to/polyforge-stacks-1.4.0.tgz polyforge init \
 Add `--harnesses` to generate client-specific skill/command entries alongside the default shared `.agents/skills/polyforge/SKILL.md`:
 
 ```sh
-npx --package=/path/to/polyforge-stacks-1.4.0.tgz polyforge init \
+npx --package=/path/to/polyforge-stacks-1.5.0.tgz polyforge init \
   --scope project \
   --stacks adlc,adlc-creative \
   --harnesses claude,opencode,gemini,copilot \
@@ -170,7 +171,7 @@ npx --package=/path/to/polyforge-stacks-1.4.0.tgz polyforge init \
 Install once under `~/.polyforge/` and link selected harness entries globally:
 
 ```sh
-npx --package=/path/to/polyforge-stacks-1.4.0.tgz polyforge init \
+npx --package=/path/to/polyforge-stacks-1.5.0.tgz polyforge init \
   --scope global \
   --stacks adlc,adlc-creative \
   --harnesses codex,claude

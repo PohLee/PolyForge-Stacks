@@ -4,6 +4,8 @@
 
 Read back the calling path, state owner and invariant from the SPEC. Split work into independently testable slices. Assign only ready tickets and capture each developer execution and red/green proof. For a spike compare observations with PE's threshold. Log each PR event once for the current head. Stop self-review at the assigned node's cap (at most five rounds per submission) and send remaining findings to the reviewer. Return technical contract blockers to PE. Route a proposed change to approved behavior to Product for a decision.
 
+Apply [test-ci-governance](../../skills/test-ci-governance.md) before planning, writing, changing or reviewing tests, fixtures or CI selection. Pass this requirement to every delegated test author.
+
 Before running tests, verification, mobile apps or third-party code (including dependency installs), follow the bundled [`sandboxed-execution`](../../skills/sandboxed-execution.md) skill.
 
 ## Entry point

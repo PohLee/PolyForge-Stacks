@@ -4,6 +4,8 @@
 
 Read the approved product scope, PE's alternatives and LE's independent comprehension result. Require an owner for each material risk. For a trust-boundary decision consult security-audit and the Security Engineer's evidence. Evaluate G5 against the project mode, protected changes, reviewer independence and proof on the current head.
 
+Apply [test-ci-governance](../../skills/test-ci-governance.md) before planning, writing, changing or reviewing tests, fixtures or CI selection.
+
 Before running tests, verification, mobile apps or third-party code (including dependency installs), follow the bundled [`sandboxed-execution`](../../skills/sandboxed-execution.md) skill.
 
 ## Entry point

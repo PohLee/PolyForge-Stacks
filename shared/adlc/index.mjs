@@ -48,7 +48,7 @@ for (const role of ['product-owner', 'cpo', 'product-manager']) roleSkills[role]
 for (const role of ['internal-product-analyst', 'external-product-analyst']) roleSkills[role].push('target-product-workflow');
 roleSkills['product-manager'].push('to-spec');
 for (const role of ['cto-caio', 'principal-engineer']) roleSkills[role].push('backlog-github-projects', 'backlog-jira');
-for (const role of ['cto-caio', 'principal-engineer', 'lead-engineer', 'qa-engineer', 'security-engineer']) roleSkills[role].push('engineering-principles');
+for (const role of ['cto-caio', 'principal-engineer', 'lead-engineer', 'qa-engineer', 'security-engineer']) roleSkills[role].push('engineering-principles', 'test-ci-governance');
 for (const role of ['principal-engineer', 'lead-engineer']) roleSkills[role].push('codebase-grooming');
 for (const role of ['cto-caio', 'principal-engineer', 'security-engineer']) roleSkills[role].push('security-audit');
 for (const skillsForRole of Object.values(roleSkills)) skillsForRole.push('technical-writing', 'temporary-agent-snapshot', 'sandboxed-execution');

@@ -155,7 +155,7 @@ test('classifyPreToolUse allows read-only and documentation operations and gates
   assert.equal(classifyPreToolUse({ tool_name: 'Write', tool_input: { file_path: 'polyforge-inputs/request.json' } }, project), null);
   assert.equal(classifyPreToolUse({ tool_name: 'Write', tool_input: { file_path: 'polyforge-inputs/run.mjs' } }, project)?.kind, 'source-edit');
   assert.equal(classifyPreToolUse({ tool_name: 'Write', tool_input: { file_path: 'polyforge-inputs/nested/request.json' } }, project)?.kind, 'source-edit');
-  for (const command of ['polyforge confirm ABC123 --project .', 'polyforge decline ABC123 --project .', 'polyforge import-baseline --commit abc123'])
+  for (const command of ['polyforge confirm ABC123 --project .', 'polyforge confirm-apply --run r1 --code ABC123', 'polyforge decline ABC123 --project .', 'polyforge import-baseline --commit abc123'])
     assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command } }, project), null, command);
   assert.equal(classifyPreToolUse({ tool_name: 'PowerShell', tool_input: { command: 'git commit -m x' } }, project)?.kind, 'git-commit');
   assert.equal(classifyPreToolUse({ tool_name: 'PowerShell', tool_input: { command: 'Set-Content a.js 1' } }, project)?.kind, 'shell-command');
