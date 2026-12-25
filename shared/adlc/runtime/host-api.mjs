@@ -1,3 +1,4 @@
+import { checkVerificationDecision, validateIncidentBrief } from '../lifecycle-evidence.mjs';
 import { validateAdmissionPlan, checkAdmissionRoute } from '../admission.mjs';
 import { arenaFeedback, paperclipArenaSource, validateArenaRubric } from '../arena.mjs';
 import { createHash } from 'node:crypto';
@@ -24,7 +25,7 @@ import { productCouncilRoles } from '../target-workflow-graphs.mjs';
 
 import {
   assertCurrentPull, assessImplementationRisk, reviewPasses, samePins,
-  technicalValidators, technicalVersions, validateTechnicalInputs, validateStandaloneVerificationInputs, checkModernizeBasis, checkCompatibilityProof,
+  verificationFlowPolicy, technicalValidators, technicalVersions, validateTechnicalInputs, validateStandaloneVerificationInputs, checkModernizeBasis, checkCompatibilityProof,
   checkDesignBasis, checkDesignReadback, checkLeadHandoff, checkSpikeRoute, checkSpikeReadinessRoute, checkPreparedSpike, checkSpikeExecution, checkSpikeReturn
 } from './technical-workflow.mjs';
 import { checkQaApprovalSubjects, checkQaRoute, checkReviewAuthors, checkVerificationEvidence, compatibilityReview, independentReview } from './verification-evidence.mjs';
@@ -328,8 +329,7 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       case 'review-route': {
         const routeNode = run.graph.nodes.find(node => node.id === nodeId);
         const limit = routeNode.maxReworks;
-        const patch = run.graph.id === 'verification' ? Number(/^0\.1\.(\d+)$/.exec(run.graph.version)?.[1]) : NaN;
-        const allowsEarlyEscalation = routeNode.allowEarlyEscalation === true || (Number.isInteger(patch) && patch >= 13);
+        const allowsEarlyEscalation = verificationFlowPolicy(run.graph)?.allowEarlyEscalation === true;
         if (independentReview(run) && outcome === 'escalate' && !allowsEarlyEscalation && (run.nodeStates[nodeId].reworkCount ?? 0) < limit) {
           throw new Error('Review escalation requires eight rounds');
         }
@@ -534,6 +534,8 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       const context = read('prepare-g5', 'merge_context');
       const verification = read('verify-head', 'verification_manifest');
       const decisionId = run.nodeStates.g5.attempts.at(-1)?.decisionId;
+      if (run.graph.nodes.find(node => node.id === nodeId)?.produces?.includes('verification_decision'))
+        checkVerificationDecision(payloads.verification_decision, { decisionId, manifest: verification, prHead: pr });
       if (independentReview(run)) checkQaApprovalSubjects(run, 'g5', run.nodeStates.g5.attempts.at(-1)?.evidence, verification);
       if (request.runId !== run.id || request.decisionId !== decisionId || request.repository !== pr.repository ||
         request.pullNumber !== pr.pullNumber || request.headSha !== pr.headSha ||
@@ -1366,7 +1368,10 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
       if (args.packVersion && args.packVersion !== pack.version) throw new Error('Select the ADLC host adapter for the requested pack version');
       const actor=await trustedActor(args.actor,{operation:'startRun',graphId:args.graphId});
       const { admission: _callerAdmission, ...request } = args;
-      request.graphVersion ??= targetEntryVersion(pack, args.graphId, args.input);
+      const intake = ['request-triage', 'product-discovery'].includes(args.graphId);
+      const floor = intake && args.input?.projectId && (await projectConfig(args)).intakeReviewRisk;
+      const verifiedIntakeRisk = floor ? { floor } : undefined;
+      request.graphVersion ??= targetEntryVersion(pack, args.graphId, args.input, { verifiedIntakeRisk });
       const graph = pack.graphs.find(item => item.id === args.graphId &&
         (request.graphVersion === undefined || item.version === request.graphVersion));
       if (!graph) throw new Error('Graph not found in pinned Pack');
@@ -1412,6 +1417,15 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
         }
       }
       if (args.graphId === 'external-intel-rerank') validateIntelTrigger(args.input?.intel_trigger);
+      if (args.graphId === 'incident-intake') {
+        const brief = validateIncidentBrief(args.input?.incident_brief);
+        const source = await engine.getRun(brief.sourceRunId);
+        const producer = brief.sourceGraph === 'release-observation' ? 'release-incident-handoff' : 'record-incident';
+        if (source?.status !== 'completed' || source.packId !== 'adlc' || source.graph.id !== brief.sourceGraph ||
+            !sameProject(source.input, args.input) || source.input.paperclipCompanyId !== args.input.paperclipCompanyId ||
+            stableJson(latestPayload(source, producer, 'incident_brief')) !== stableJson(brief))
+          throw new Error('Incident intake needs the current brief from a completed source run in this project');
+      }
       if (isGroomingGraph(args.graphId)) {
         await checkGroomingStart({ ...request, graphId: args.graphId }, actor);
         const started = await engine.startRun({ ...request, actor });
@@ -1426,7 +1440,13 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
         return started;
       }
       if (actor.kind !== 'human' || !actor.roles.includes('human-owner')) throw new Error('Small-change admission requires a human owner');
-      const admission = await assessSmallChangeAdmission(request, services?.inspectSmallChange);
+      const mode = request.mode ?? 'manual';
+      if (!(graph.hostAdmission?.modes ?? ['manual']).includes(mode))
+        throw new Error('Small-change graph does not support this mode');
+      const autonomousApproved = mode === 'autonomous' && (await projectConfig(args)).allowFullAuto === true;
+      if (mode === 'autonomous' && !autonomousApproved)
+        throw new Error('Autonomous small-change requires explicit owner start and project authorization');
+      const admission = await assessSmallChangeAdmission(request, services?.inspectSmallChange, { autonomousApproved });
       return engine.startRun({ ...request, actor, admission });
     },
     async submitNode({runId,nodeId,actor,output={},artifacts=[],payloads={},submissionReview: _callerReview,...rest}) {
@@ -1441,41 +1461,33 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
         if(artifacts.length||Object.keys(payloads).length) throw new Error('Automatic ADLC join/end nodes do not accept artifact payloads');
         return engine.submitNode({runId,nodeId,actor,output,artifacts,...rest,expectedRunDigest});
       }
+      if (node.produces?.includes('incident_brief') && payloads.incident_brief &&
+          (payloads.incident_brief.sourceRunId !== run.id || payloads.incident_brief.sourceGraph !== run.graph.id))
+        throw new Error('Incident brief must bind the producing run and graph');
       const productMethods={};
       const callerArtifacts = artifacts;
-      if (nodeId === 'request-merge' && run.graph.id === 'verification' && node.produces?.includes('verification_decision') &&
-          !artifacts.some(item => item.kind === 'verification_decision')) {
-        const g5State = run.nodeStates.g5;
-        const g5Outcome = g5State?.outcome;
-        if (['accept', 'hold', 'rework'].includes(g5Outcome)) {
-          const decisionId = g5State.decisionId || `${run.id}:g5`;
-          const decidedAt = g5State.completedAt || g5State.decidedAt || new Date().toISOString();
-          const decidedBy = g5State.actor?.id || actor?.id || 'system';
-          const manifestArt = run.nodeStates['verify-head']?.artifacts?.find(item => item.kind === 'verification_manifest');
-          const prHead = run.input?.pr_head;
-          const candidateArt = run.input?.implementation_candidate;
-          const candidateRefs = Array.isArray(candidateArt) && candidateArt.length
-            ? candidateArt
-            : candidateArt?.id ? [candidateArt]
-            : prHead?.headSha ? [{ artifactId: `${prHead.repository}#${prHead.pullNumber}`, version: prHead.headSha }]
-            : manifestArt ? [{ artifactId: manifestArt.id, version: manifestArt.version }]
-            : [];
-          if (candidateRefs.length) {
-            const derived = {
-              id: `vd-${decisionId}`,
-              version: manifestArt?.version || prHead?.headSha || '1',
-              decisionId,
-              candidateRefs,
-              outcome: g5Outcome,
-              decidedAt,
-              decidedBy,
-              ...(manifestArt ? { manifestRef: { artifactId: manifestArt.id, version: manifestArt.version } } : {}),
-              ...(prHead?.repository && Number.isSafeInteger(prHead.pullNumber) && prHead.headSha ? { prHead } : {}),
-            };
-            artifacts = [...artifacts, { kind: 'verification_decision', id: derived.id, version: derived.version }];
-            payloads = { ...payloads, verification_decision: derived };
-          }
-        }
+      if (nodeId === 'request-merge' && run.graph.id === 'verification' && node.produces?.includes('verification_decision')) {
+        const decisionId = run.nodeStates.g5?.attempts.at(-1)?.decisionId;
+        const g5 = (await engine.listDecisions({ runId: run.id })).find(row => row.id === decisionId && row.outcome === 'accept');
+        const manifest = latestPayload(run, 'verify-head', 'verification_manifest');
+        const { repository, pullNumber, headSha } = run.input.pr_head ?? {};
+        const context = latestPayload(run, 'prepare-g5', 'merge_context');
+        if (run.nodeStates.g5?.outcome !== 'accept' || !g5?.at || !g5?.actor?.id || !manifest)
+          throw new Error('Current G5 approval is required to publish a verification decision');
+        const derived = {
+          id: 'vd-' + g5.id, version: manifest.version, decisionId: g5.id, outcome: 'accept',
+          decidedAt: g5.at, decidedBy: g5.actor.id, prHead: { repository, pullNumber, headSha },
+          candidateRefs: [{ artifactId: 'pr:' + repository + '#' + pullNumber, version: headSha }],
+          manifestRef: { artifactId: manifest.id, version: manifest.version },
+          riskLevel: context?.riskLevel, neverAutoMerge: context?.neverAutoMerge,
+        };
+        if (payloads.verification_decision && stableJson(payloads.verification_decision) !== stableJson(derived))
+          throw new Error('Verification decision must match current G5 approval');
+        artifacts = [...artifacts.filter(item => item.kind !== 'verification_decision'), {
+          kind: 'verification_decision', id: derived.id, version: derived.version,
+          digest: createHash('sha256').update(stableJson(derived)).digest('hex'),
+        }];
+        payloads = { ...payloads, verification_decision: derived };
       }
       for(const kind of node.produces??[]) if(validators[kind]&&!artifacts.some(item=>item.kind===kind)) throw new Error(`Task ${nodeId} must submit its ${kind} artifact through the ADLC wrapper`);
       for(const artifact of artifacts) {

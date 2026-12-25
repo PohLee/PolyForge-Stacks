@@ -56,8 +56,8 @@ test('every task role and supervisor maps to a documented blueprint', () => {
     if (node.review) {
       assert.ok(ids.has(node.review.supervisorRole), `${graph.id}/${node.id} has unknown supervisor`);
       const expectedMax = graph.id === 'small-change' ? 1
-        : (graph.id === 'request-triage' && graph.version === '0.2.3') ? 2
-        : (graph.id === 'product-discovery' && graph.version === '0.2.4' && node.id !== 'synthesize-discovery') ? 2
+        : (graph.id === 'request-triage' && graph.version === '0.2.3') ? 1
+        : (graph.id === 'product-discovery' && graph.version === '0.2.4' && node.id !== 'synthesize-discovery') ? 1
         : 5;
       assert.equal(node.review.maxSelfReviews, expectedMax, `${graph.id}@${graph.version}/${node.id}`);
     }
@@ -120,7 +120,7 @@ test('Markdown decision models expose the standard modes and the isolated pilot 
     assert.ok(matches[0].requiredEvidence.length > 0);
   }
   assert.deepEqual(standardRules.filter(rule => rule.mode === 'manual' && !rule.requiresHuman).map(rule => rule.type),
-    ['product-council-disposition']);
+    ['requirements-egm-routing', 'product-council-disposition', 'small-change-admitted-review']);
   const [pilot, extra] = pack.decisionRules.filter(rule => rule.type === pilotType);
   assert.equal(extra, undefined);
   assert.deepEqual([pilot.mode, pilot.allowedKinds, pilot.allowedRoles, pilot.requiresHuman],
@@ -197,8 +197,8 @@ test('important artifact tasks self review and hand off to an independent review
       continue;
     }
     const expectedMax = graph.id === 'small-change' ? 1
-      : (graph.id === 'request-triage' && graph.version === '0.2.3') ? 2
-      : (graph.id === 'product-discovery' && graph.version === '0.2.4' && node.id !== 'synthesize-discovery') ? 2
+      : (graph.id === 'request-triage' && graph.version === '0.2.3') ? 1
+      : (graph.id === 'product-discovery' && graph.version === '0.2.4' && node.id !== 'synthesize-discovery') ? 1
       : 5;
     assert.equal(node.review?.maxSelfReviews, expectedMax, `${graph.id}/${node.id} has the wrong self-review limit`);
     assert.ok(node.review.supervisorRole !== node.role, `${graph.id}/${node.id} lacks independent reviewer role`);

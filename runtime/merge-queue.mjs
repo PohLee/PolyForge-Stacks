@@ -181,3 +181,22 @@ export function advanceQueue(project, completedPrNumber) {
     return { queue: state.queue, head, promoted };
   });
 }
+
+export function verificationQueueBlock(project, pull) {
+  const { head, position } = inspectQueue(project, pull.pullNumber);
+  if (!head || (position === 0 && head.headSha === pull.headSha)) return null;
+  return { nextPullNumber: head.prNumber, reason: position === 0 ? 'head-changed' : 'not-queue-head' };
+}
+
+export function refreshQueueHead(project, previous, headSha) {
+  return withQueueLock(project, storage => {
+    const state = readQueueState(storage);
+    const head = state.queue[0];
+    if (!head) return;
+    if (head.prNumber !== previous.pullNumber || ![previous.headSha, headSha].includes(head.headSha))
+      throw Error('Verification queue head changed during PR refresh');
+    if (head.headSha === headSha) return;
+    head.headSha = headSha;
+    writeQueueState(storage, state);
+  });
+}

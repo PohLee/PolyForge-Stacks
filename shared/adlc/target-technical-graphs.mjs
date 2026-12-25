@@ -450,6 +450,7 @@ const escalatedVerify = receiveEscalation(compatibilityVerify, '0.1.12', ['pr_he
 const directReworkVerify = {
   ...escalatedVerify,
   version: '0.1.13',
+  maxRunResets: 12,
   description: 'G-T3 evidence-based PR assurance with direct code-rework exit, early escalation, and verification_decision producer for release-process.',
   nodes: escalatedVerify.nodes.map(node => {
     if (node.id === 'review-head') {

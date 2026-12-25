@@ -12,7 +12,7 @@ export const roleCatalog = [
     method: "Compare proposed work with the current product decision and the best alternative, including keeping the existing behavior. Combine related signals without losing their sources. Record a human priority override and its effect on other commitments. At council disposition follow the three recorded findings. Return blocked drafts to PM and forward cleared revisions to EGM. For a disagreement with Chief Technology Officer, preserve both positions and their evidence, seek a revised position from each side, and take unresolved differences to the human owner.",
     authority: "At G2 prepare the manifest for the authenticated human owner. Council disposition records what the independent seats found. Product scope replacement and risk exceptions follow the pinned human decision rules. For PR acceptance, use QA's evidence for the reviewed head.",
     capabilities: ["product-memory-read","artifact-review","decision-record-write"],
-    rules: ["discovery-disposition","experiment-disposition","backlog-human-approval","backlog-routing","product-council-disposition","requirements-acceptance","verification-acceptance","product-scope-change","product-decision-replacement"]
+    rules: ["discovery-disposition","experiment-disposition","backlog-human-approval","backlog-routing","requirements-egm-routing","product-council-disposition","requirements-acceptance","verification-acceptance","product-scope-change","product-decision-replacement"]
   },
   {
     id: "internal-product-analyst",
@@ -96,7 +96,7 @@ export const roleCatalog = [
     method: "Start from the approved PRD and BDD. For UI work, cite the pinned G3 design section when available and flag any design assumption still awaiting approval. Check the applicable engineering principles, Clean Architecture dependency direction and DDD boundaries. For a contested interface compare two choices and cite your recommendation. Return product changes to PM and CPO. At PR review inspect the fixed head, distinguish standards from behavior, and require evidence for migration and caller compatibility.",
     authority: "Require rework through the assigned technical routing or review rule. Reserve G4 approval for the bound CTO. Carry independent Security and QA evidence into the G5 packet. For a proposed change to a shared principle, send the human owner the principle ID, action, trigger, expected effect and frozen evidence references. For each new ordinary correction check, show that it catches the historical error.",
     capabilities: ["source-code-read","test-run","artifact-review","decision-record-write"],
-    rules: ["review-disposition","small-change-independent-review","implementation-routing","implementation-shape"]
+    rules: ["review-disposition","small-change-independent-review","small-change-admitted-review","implementation-routing","implementation-shape"]
   },
   {
     id: "lead-engineer",
@@ -158,7 +158,9 @@ export const decisionTypes = {
   'implementation-readiness': { owner:'cto-caio', evidence:['readiness_report','versioned_requirement','product_decision_refs'] },
   'implementation-acceptance': { owner:'cto-caio', evidence:['candidate_versions','independent_review','test_reports'] },
   'review-disposition': { owner:'principal-engineer', evidence:['artifact_version','review_findings','self_review_history'], allowedRoles:['cpo','cto-caio','principal-engineer','product-manager'] },
-  'small-change-independent-review': { owner:'principal-engineer', evidence:['artifact_version','review_findings','self_review_history'], modes:['manual','assisted','autonomous'], allowedKinds:['agent'] },
+  'small-change-independent-review': { owner:'principal-engineer', evidence:['artifact_version','review_findings','self_review_history'], modes:['manual'], allowedKinds:['agent'] },
+  'small-change-admitted-review': { owner:'principal-engineer', evidence:['artifact_version','review_findings','self_review_history'], modes:['manual','assisted','autonomous'], allowedKinds:['agent'] },
+  'requirements-egm-routing': { owner:'cpo', evidence:['egm_report'], modes:['manual','assisted','autonomous'], allowedKinds:['agent'] },
   'implementation-routing': { owner:'principal-engineer', evidence:['versioned_requirement','work_classification'] },
   'discovery-disposition': { owner:'cpo', evidence:['discovery_brief','user_research_record','evidence_ledger','discovery_options'] },
   'experiment-disposition': { owner:'cpo', evidence:['experiment_record','evidence_ledger'] },

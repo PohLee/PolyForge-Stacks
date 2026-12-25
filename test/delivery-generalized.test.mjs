@@ -16,8 +16,8 @@ test('driverPolicy covers all supported workflow versions and keeps enabled scop
     ['bug-fast-lane', '0.1.2', false, false, true, 'implementation-gate'],
     ['requirements-baseline', '0.1.4', false, false, false, 'requirements-gate'],
     ['requirements-baseline', '0.1.5', false, false, false, 'requirements-gate'],
-    ['small-change', '0.2.1', false, false, false, 'acceptance-gate'],
-    ['small-change', '0.2.2', false, false, false, 'acceptance-gate'],
+    ['small-change', '0.2.1', false, false, false, 'pilot-acceptance'],
+    ['small-change', '0.2.2', false, false, false, 'pilot-acceptance'],
   ];
 
   for (const [graphId, graphVersion, isImpl, ticketDag, ciProbe, acceptanceGate] of supported) {

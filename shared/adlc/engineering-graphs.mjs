@@ -37,6 +37,10 @@ const smallChangePilot = {
 const smallChangeAssisted = {
   ...smallChangePilot,
   version: '0.2.2',
+  hostAdmission: { ...smallChangePilot.hostAdmission, modes: ['manual', 'assisted', 'autonomous'] },
+  nodes: smallChangePilot.nodes.map(node => node.id === 'change-and-check'
+    ? { ...node, review: { ...node.review, decisionType: 'small-change-admitted-review' } }
+    : node),
   description: 'Scoped small-change flow supporting manual, assisted, and explicitly approved autonomous modes with committed diff verification and standard-flow fallback.'
 };
 

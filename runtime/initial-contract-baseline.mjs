@@ -88,7 +88,7 @@ export function verifyReadinessInventory(project, snapshot) {
 
 export function contractGit(project) {
   return (args, input) => execFileSync('git', ['--no-replace-objects', '--literal-pathspecs', ...args], {
-    cwd: project, input, windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'],
+    cwd: project, input, windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'],
   });
 }
 

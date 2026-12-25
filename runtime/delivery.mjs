@@ -9,6 +9,7 @@ import { basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hook, readCheckpoint, checkpointState } from './engine.mjs';
 import { driverPolicy, commit, paths, reusable, metrics, repair } from './delivery-policy.mjs';
+import { verificationQueueBlock } from './merge-queue.mjs';
 
 const digest = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 
@@ -203,6 +204,9 @@ export async function driveWorkflow(state, view, options = {}) {
     if (outcome?.status === 'ended') {
       return { runId: nextState?.runId, status: 'ended', reason: outcome.reason ?? 'ended', steps, state: nextState, view: nextView };
     }
+    if (outcome?.status === 'waiting-worker') {
+      return { runId: nextState?.runId, status: 'stopped', reason: 'waiting-worker', steps, state: nextState, view: nextView };
+    }
     if (['failed', 'error'].includes(outcome?.status)) {
       return { runId: nextState?.runId, status: 'error', reason: outcome.error ?? outcome.reason ?? 'step-failed', steps, state: nextState, view: nextView };
     }
@@ -233,6 +237,10 @@ export async function coordinate(state, view, send, opts = {}) {
     : { workMs: 0, reviewMs: 0, decisionMs: 0, reworkMs: 0, idleMs: 0 };
   const result = { runId: state.runId, action: view.action, metrics: stateMetrics, jobs, waits };
   if (view.action !== 'inspect') return result;
+  if (state.graphId === 'verification' && state.inputs?.pr_head?.pullNumber) {
+    const queue = verificationQueueBlock(state.project, state.inputs.pr_head);
+    if (queue) return { ...result, action: 'wait-merge-queue', queue };
+  }
   async function enqueue(phase, data) {
     const job = { project: state.project, runId: state.runId, revision: state.revision, phase, ...data };
     // Parallel seat submissions advance the revision without changing other seats' work.
@@ -304,6 +312,8 @@ export async function delivery({ runs }, opts, read = inspect, send = dispatch) 
   const ticks = Number(opts.ticks ?? 1);
   if (!Number.isInteger(ticks) || ticks < 1 || ticks > 720 || (!opts.apply && ticks > 1)) throw Error('Expected 1-720 apply ticks');
   const project = resolve(opts.project ?? '.');
+  const generic = opts.generic === 'yes' || opts.generic === true;
+  if (opts.generic !== undefined && !generic) throw Error('Expected --generic yes');
   let results;
   for (let i = 0; i < ticks; i++) {
     if (i) await delay(5000);
@@ -320,11 +330,27 @@ export async function delivery({ runs }, opts, read = inspect, send = dispatch) 
           const priorPolicy = driverPolicy(prior.state);
           const accepted = priorPolicy
             ? prior.state.completed?.[priorPolicy.acceptanceGate]?.outcome === priorPolicy.acceptanceOutcome
-            : opts.generic === true && prior.view?.action === 'ended';
-          return prior.view?.action !== 'ended' || (!priorPolicy && opts.generic !== true) || !accepted;
+            : generic && prior.view?.action === 'ended';
+          return prior.view?.action !== 'ended' || (!priorPolicy && !generic) || !accepted;
         });
         if (upstream.length) return { runId, action: 'wait-dependency', upstream };
-        return await coordinate(state, view, opts.apply === 'yes' ? send : null, { generic: opts.generic === true });
+        const policy = driverPolicy(state);
+        const apply = opts.apply === 'yes';
+        if (apply && generic && !policy?.ticketDag) {
+          const steps = [];
+          const driven = await driveWorkflow(state, view, {
+            async runNode({ step, state, view }) {
+              const coordinated = await coordinate(state, { ...view, routes: [step] }, send, { generic });
+              steps.push(...coordinated.jobs);
+              if (!coordinated.jobs.length || coordinated.jobs.some(job => job.status !== 'done'))
+                return { status: 'waiting-worker' };
+              const next = await read({ project, runId });
+              return next.state.revision === state.revision ? { status: 'waiting-worker' } : next;
+            },
+          });
+          return { runId, action: driven.reason, status: driven.status, jobs: steps };
+        }
+        return await coordinate(state, view, apply ? send : null, { generic });
       } catch (error) { return { runId, action: 'error', error: error.message }; }
     }));
     if (!results.some(r => r.action === 'inspect' && r.jobs.length)) break;

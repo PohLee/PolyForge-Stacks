@@ -18,8 +18,8 @@ const assign = (cls, types) => Object.fromEntries(types.map(type => [type, cls])
 
 export const decisionTypeClasses = Object.freeze({
   ...assign('internal-process', [
-    'backlog-routing', 'product-council-disposition', 'competitive-watch-routing', 'graph-routing', 'request-triage',
-    'review-disposition', 'small-change-independent-review', 'scheduling-plan-approval', 'scheduling-amendment',
+    'backlog-routing', 'requirements-egm-routing', 'product-council-disposition', 'competitive-watch-routing', 'graph-routing', 'request-triage',
+    'review-disposition', 'small-change-independent-review', 'small-change-admitted-review', 'scheduling-plan-approval', 'scheduling-amendment',
     'finding-disposition', 'technical-routing', 'escalation-receipt-review', 'spike-readiness-review',
     'spike-return-receipt-review', 'grooming-host-route', 'maintenance-host-route', 'creative-routing',
     'ui-prototype-route', 'brand-evidence-disposition', 'concept-count', 'concept-set-status'

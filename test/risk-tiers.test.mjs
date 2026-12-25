@@ -76,7 +76,7 @@ test('request-triage@0.2.3 and product-discovery@0.2.4 lower maxSelfReviews with
     assert.equal(node.review.maxSelfReviews, 5);
   }
   for (const node of newTriage.nodes.filter(item => item.review)) {
-    assert.equal(node.review.maxSelfReviews, 2);
+    assert.equal(node.review.maxSelfReviews, 1);
   }
 
   const oldDiscovery = findGraph('product-discovery', '0.2.3');
@@ -87,7 +87,7 @@ test('request-triage@0.2.3 and product-discovery@0.2.4 lower maxSelfReviews with
   }
   assert.equal(newDiscovery.nodes.find(node => node.id === 'synthesize-discovery').review.maxSelfReviews, 5);
   for (const id of ['frame-discovery', 'internal-research', 'external-research', 'grill-discovery', 'prepare-admission', 'apply-backlog']) {
-    assert.equal(newDiscovery.nodes.find(node => node.id === id).review.maxSelfReviews, 2, id);
+    assert.equal(newDiscovery.nodes.find(node => node.id === id).review.maxSelfReviews, 1, id);
   }
 });
 
@@ -137,7 +137,7 @@ test('small-change@0.2.2 enables assisted and guarded autonomous mode while keep
   assert.equal((await assessSmallChangeAdmission(
     makeRequest({ graphVersion: '0.2.2', mode: 'autonomous' }, { autonomous_approval: { decisionId: 'dec-auto-1' } }),
     inspect
-  )).outcome, 'eligible');
+  )).outcome, 'standard');
   assert.equal((await assessSmallChangeAdmission(
     makeRequest({ graphVersion: '0.2.2', mode: 'autonomous' }),
     inspect,

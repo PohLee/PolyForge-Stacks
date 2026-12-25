@@ -330,3 +330,46 @@ test('scripts/check-pr-evidence.mjs exits 0 on valid evidence and 1 on failure',
     rmSync(project, { recursive: true, force: true });
   }
 });
+
+test('PR gate requires accepted G5, matching PR coordinates, and current blocking reviews', t => {
+  const project = makeProject();
+  t.after(() => rmSync(project, { recursive: true, force: true }));
+  const headSha = 'c'.repeat(40);
+  const repository = 'org/repo', number = 12;
+  const manifest = { ...passingManifest(headSha), id: 'manifest', version: '1' };
+  const verificationDecision = {
+    id: 'verified', version: '1', decisionId: 'g5-1', outcome: 'accept', decidedAt: '2026-12-25T01:00:00Z',
+    decidedBy: 'owner', prHead: { repository, pullNumber: number, headSha },
+    candidateRefs: [{ artifactId: 'pr:org/repo#12', version: headSha }],
+    manifestRef: { artifactId: manifest.id, version: manifest.version },
+  };
+  const review = { status: 'completed', dimensions: ['security', 'performance', 'logic', 'data-migration', 'tests', 'api-maintainability'], findings: [] };
+  const prReviews = { headSha, reviews: Object.fromEntries(
+    ['interrogate', 'deep-review', 'edge-cases', 'security-review', 'council'].map(name => [name, review])) };
+  const evidencePath = path.join(project, 'reviewed.json');
+  const bundle = { graphId: 'verification', runId: 'verify-12', commitSha: headSha,
+    verificationManifest: manifest, verificationDecision, prReviews };
+  const verify = (evidence, pullNumber = number) => {
+    writeFileSync(evidencePath, JSON.stringify(evidence));
+    return verifyPrEvidence({ commitSha: headSha, evidencePath, pullRequest: { repository, number: pullNumber } });
+  };
+  const passing = verify(bundle);
+  assert.equal(passing.ok, true, passing.errors.join('; '));
+  assert.equal(verify(bundle, 13).ok, false);
+  assert.equal(verify({ ...bundle, verificationDecision: undefined }).ok, false);
+  assert.equal(verify({ ...bundle, prReviews: { ...prReviews, headSha: 'd'.repeat(40) } }).ok, false);
+});
+
+test('adoption resolves numeric merged PRs to their exact heads', t => {
+  const project = makeProject();
+  t.after(() => rmSync(project, { recursive: true, force: true }));
+  const sha = 'e'.repeat(40);
+  writeCheckpoint(project, 'verified', { schemaVersion: 1, project, runId: 'verified', graphId: 'verification',
+    inputs: { pr_head: { pullNumber: 12, headSha: sha } },
+    artifacts: { verification_manifest: { value: passingManifest(sha) } } });
+  const report = computeAdoptionMetric({ project, mergedPrs: ['12', '13'],
+    observeMergedPr: number => ({ merged: number === 12, headSha: sha }) });
+  assert.equal(report.verified, 1);
+  assert.equal(report.details[0].prNumber, 12);
+  assert.equal(report.details[0].commitSha, sha);
+});

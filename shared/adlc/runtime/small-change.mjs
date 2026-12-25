@@ -26,9 +26,7 @@ function scopeIssue(request, options = {}) {
   const scope = input.pilot_scope;
   const allowNonManual = options.allowNonManual === true
     || isNonManualSmallChangeVersion(request.graphVersion);
-  const autonomousApproved = options.autonomousApproved === true
-    || (typeof input.autonomous_approval?.decisionId === 'string'
-      && input.autonomous_approval.decisionId.trim().length > 0);
+  const autonomousApproved = options.autonomousApproved === true;
   const modeAllowed = mode === 'manual'
     || (allowNonManual && mode === 'assisted')
     || (allowNonManual && mode === 'autonomous' && autonomousApproved);

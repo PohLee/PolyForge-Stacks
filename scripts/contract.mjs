@@ -30,7 +30,7 @@ export function validate(packs, map = mapping) {
       output: p.graphs.flatMap(g=>g.nodes.map(n=>n.outputContract).filter(Boolean)),
       decision: p.graphs.flatMap(g=>g.nodes.map(n=>n.decisionContract?.type).filter(Boolean)) };
     for (const type of Object.keys(used)) exact([...new Set(used[type])],contracts[type],type+' validator');
-    fields(p, 'id version schemaVersion compatibility organization dashboard handoffContracts productMethodContracts productMethodDecisionContracts graphs roles skills decisionRules productSeats technicalSeats graphStartRoles policyDocuments policyDocumentDigests runtimeRequirements optionalExternalMethods methodReferences policies release brandMethods', p.id);
+    fields(p, 'id version schemaVersion compatibility organization dashboard handoffContracts incomingHandoffs productMethodContracts productMethodDecisionContracts graphs roles skills decisionRules productSeats technicalSeats graphStartRoles policyDocuments policyDocumentDigests runtimeRequirements optionalExternalMethods methodReferences policies release brandMethods', p.id);
     const { release, ...body } = p;
     requireThat(release.digest === 'sha256:' + hash(body), 'Stale release digest ' + p.id);
     exact(p.graphs.map(key), Object.entries(workflows).flatMap(([id,w]) => w.versions.map(v => id+'@'+v)), 'workflow in ' + p.id);
@@ -47,7 +47,7 @@ export function validate(packs, map = mapping) {
       requireThat(hash(text) === p.policyDocumentDigests[id], 'Stale policy ' + id);
     for (const g of p.graphs) {
       const where = p.id + '/' + key(g);
-      fields(g, 'id version start inputContracts description nodes edges compatibility deliveryContract hostAdmission requiredRunInputs evidenceInputSource workflowContract visualCandidatePolicy', where);
+      fields(g, 'id version start inputContracts description nodes edges compatibility deliveryContract maxRunResets hostAdmission requiredRunInputs evidenceInputSource workflowContract visualCandidatePolicy', where);
       const parentPins = historicalWorkflowDependencies.filter(pin => pin.parentPackId === p.id && pin.parentGraphId === g.id && pin.parentGraphVersion === g.version);
       requireThat(parentPins.every(pin => pin.parentGraphDigest === 'sha256:' + hash(g)), 'Unresolved child ' + where);
       const w = workflows[g.id];

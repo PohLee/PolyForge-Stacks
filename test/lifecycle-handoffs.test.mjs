@@ -54,7 +54,7 @@ test('rework targets tighten on bug-fast-lane@0.1.2 and implementation@0.1.17 wh
   assert.equal(findNode(findGraph('implementation', '0.1.17'), 'implementation-gate').reworkTarget, 'build-tickets');
   assert.equal(previousContractedEntry.implementation['0.1.17'], '0.1.16');
   assert.equal(targetEntryVersion(pack, 'implementation', { contract_merge_receipt: {} }, { portable: true }), '0.1.17');
-  assert.equal(targetEntryVersion(pack, 'implementation', { contract_merge_receipt: {} }, { portable: false }), '0.1.15');
+  assert.equal(targetEntryVersion(pack, 'implementation', { contract_merge_receipt: {} }, { portable: false }), '0.1.17');
 });
 
 test('requirements-baseline@0.1.5 inserts automated egm-route after challenge-requirements', () => {
@@ -70,7 +70,7 @@ test('requirements-baseline@0.1.5 inserts automated egm-route after challenge-re
   assert.deepEqual(egmRoute.outcomes, ['pass', 'rework', 'escalate']);
   assert.ok(next.edges.some(edge => edge.from === 'challenge-requirements' && edge.to === 'egm-route'));
   assert.ok(next.edges.some(edge => edge.from === 'egm-route' && edge.to === 'prepare-g2' && edge.when === 'pass'));
-  assert.ok(next.edges.some(edge => edge.from === 'egm-route' && edge.to === 'requirements-gate' && edge.when === 'escalate'));
+  assert.ok(next.edges.some(edge => edge.from === 'egm-route' && edge.to === 'prepare-g2' && edge.when === 'escalate'));
 
   assert.equal(previousContractedEntry['requirements-baseline']['0.1.5'], '0.1.4');
   assert.equal(targetEntryVersion(pack, 'requirements-baseline', {}), '0.1.5');

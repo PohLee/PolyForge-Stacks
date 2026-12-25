@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import {
   judgeVerificationManifest,
@@ -6,6 +5,10 @@ import {
 } from '../shared/adlc/product-method-contracts.mjs';
 import { runStorage } from './project-path.mjs';
 import { isRunId } from './run-id.mjs';
+import { verifyRunState } from './run-files.mjs';
+import { isGitObjectId } from '../shared/adlc-creative-team/contracts/git-object-id.mjs';
+import { validateVerificationDecision } from '../shared/adlc/lifecycle-evidence.mjs';
+import { reviewPasses, technicalValidators } from '../shared/adlc/runtime/technical-workflow.mjs';
 
 function stripBom(text) {
   return text.replace(/^\uFEFF/, '');
@@ -15,16 +18,9 @@ function readJsonFile(filePath) {
   return JSON.parse(stripBom(readFileSync(filePath, 'utf8')));
 }
 
-function verifyChecksumIfPresent(state) {
-  if (!Object.hasOwn(state, 'checksum')) return true;
-  if (typeof state.checksum !== 'string') return false;
-  const { checksum, ...body } = state;
-  return checksum === createHash('sha256').update(JSON.stringify(body)).digest('hex');
-}
-
 function normalizeCommitSha(value) {
-  if (typeof value !== 'string' || !value.trim()) return null;
-  return value.trim();
+  const sha = typeof value === 'string' ? value.trim() : null;
+  return isGitObjectId(sha) ? sha : null;
 }
 
 function evaluateManifest(manifest, expectedCommitSha) {
@@ -70,7 +66,7 @@ function evaluateManifest(manifest, expectedCommitSha) {
   return { manifestValid, judgmentStatus, gaps, errors, commitMatched };
 }
 
-function verifyEvidenceFile({ evidencePath, commitSha, runId }) {
+function verifyEvidenceFile({ evidencePath, commitSha, runId, pullRequest }) {
   const errors = [];
   const checks = {
     source: 'evidence-file',
@@ -107,7 +103,7 @@ function verifyEvidenceFile({ evidencePath, commitSha, runId }) {
     ? evidence.runId.trim()
     : (runId ?? null);
 
-  if (runId && evidence.runId && evidence.runId !== runId) {
+  if (runId && evidence.runId !== runId) {
     errors.push(`Evidence runId "${evidence.runId}" does not match required runId "${runId}".`);
   }
 
@@ -133,6 +129,21 @@ function verifyEvidenceFile({ evidencePath, commitSha, runId }) {
   checks.gapCount = manifestEval.gaps.length;
   if (!manifestEval.commitMatched) checks.commitMatched = false;
   errors.push(...manifestEval.errors);
+  if (pullRequest) {
+    try {
+      const decision = validateVerificationDecision(evidence.verificationDecision);
+      const manifest = evidence.verificationManifest;
+      const review = technicalValidators.pr_reviews(evidence.prReviews);
+      if (evidence.graphId !== 'verification' || !isRunId(resolvedRunId) ||
+          decision.outcome !== 'accept' || decision.prHead?.repository !== pullRequest.repository ||
+          decision.prHead.pullNumber !== pullRequest.number || decision.prHead.headSha !== commitSha ||
+          !manifest || decision.manifestRef?.artifactId !== manifest.id || decision.manifestRef?.version !== manifest.version ||
+          review?.headSha !== commitSha || !reviewPasses(review))
+        throw new Error('Current G5 approval, manifest and passing independent PR reviews must bind this exact pull request and head.');
+    } catch (error) {
+      errors.push(error.message);
+    }
+  }
 
   return {
     ok: errors.length === 0,
@@ -189,9 +200,11 @@ function evaluateCheckpoint(record, commitSha) {
   }
 
   const state = record.state;
-  checks.checksumValid = verifyChecksumIfPresent(state);
-  if (!checks.checksumValid) {
-    errors.push(`Checkpoint "${record.id}" failed checksum verification.`);
+  try {
+    verifyRunState(state, record.id);
+    checks.checksumValid = true;
+  } catch (error) {
+    return { ok: false, commitSha, runId: record.id, checks, errors: [error.message] };
   }
 
   if (state.graphId === 'verification') {
@@ -230,7 +243,7 @@ function evaluateCheckpoint(record, commitSha) {
  * Verify that an exact commit SHA carries valid, passing verification evidence.
  * Accepts either an explicit evidencePath JSON bundle or searches runStorage(project) checkpoints.
  */
-export function verifyPrEvidence({ project, commitSha, evidencePath, runId } = {}) {
+export function verifyPrEvidence({ project, commitSha, evidencePath, runId, pullRequest } = {}) {
   const normalizedSha = normalizeCommitSha(commitSha);
   if (!normalizedSha) {
     return {
@@ -247,12 +260,12 @@ export function verifyPrEvidence({ project, commitSha, evidencePath, runId } = {
         gapCount: 0,
         gaps: [],
       },
-      errors: ['Required commitSha is missing or empty.'],
+      errors: ['A full commitSha is required.'],
     };
   }
 
   if (evidencePath) {
-    return verifyEvidenceFile({ evidencePath, commitSha: normalizedSha, runId });
+    return verifyEvidenceFile({ evidencePath, commitSha: normalizedSha, runId, pullRequest });
   }
 
   if (!project) {
@@ -331,7 +344,7 @@ export function verifyPrEvidence({ project, commitSha, evidencePath, runId } = {
 
 function normalizeTargetItem(item, kind) {
   if (typeof item === 'string') {
-    return { commitSha: item.trim(), prNumber: undefined, runId: undefined, evidencePath: undefined, kind };
+    return kind === 'pr' ? { prNumber: Number(item), kind } : { commitSha: item.trim(), kind };
   }
   return {
     commitSha: item?.headSha ?? item?.commitSha ?? item?.sha ?? null,
@@ -346,7 +359,7 @@ function normalizeTargetItem(item, kind) {
  * Compute the share of merged PRs / commits carrying valid passing verification evidence.
  * When neither commits nor mergedPrs are provided, summarizes verification checkpoints in runStorage(project).
  */
-export function computeAdoptionMetric({ project, commits = [], mergedPrs = [] } = {}) {
+export function computeAdoptionMetric({ project, commits = [], mergedPrs = [], observeMergedPr } = {}) {
   let targets = [
     ...commits.map(item => normalizeTargetItem(item, 'commit')),
     ...mergedPrs.map(item => normalizeTargetItem(item, 'pr')),
@@ -366,14 +379,21 @@ export function computeAdoptionMetric({ project, commits = [], mergedPrs = [] } 
   }
 
   const details = targets.map(target => {
-    const result = verifyPrEvidence({
-      project,
-      commitSha: target.commitSha,
-      evidencePath: target.evidencePath,
-      runId: target.runId,
-    });
+    let commitSha = target.commitSha;
+    let result;
+    try {
+      if (target.kind === 'pr' && !commitSha) {
+        if (!Number.isSafeInteger(target.prNumber) || target.prNumber < 1) throw new Error('A positive PR number is required.');
+        const pull = observeMergedPr?.(target.prNumber);
+        if (!pull?.merged) throw new Error('The pull request could not be confirmed as merged.');
+        commitSha = pull.headSha;
+      }
+      result = verifyPrEvidence({ project, commitSha, evidencePath: target.evidencePath, runId: target.runId });
+    } catch (error) {
+      result = { ok: false, runId: null, errors: [error.message] };
+    }
     return {
-      commitSha: target.commitSha,
+      commitSha: commitSha ?? null,
       ...(target.prNumber !== undefined ? { prNumber: target.prNumber } : {}),
       runId: result.runId,
       ok: result.ok,

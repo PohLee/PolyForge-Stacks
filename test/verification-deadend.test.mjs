@@ -186,7 +186,7 @@ test('hosted verification@0.1.13 allows early escalation and rework-code while s
   assert.equal(escalatedByVersion.outcome, 'escalate');
 });
 
-test('hosted allowEarlyEscalation flag allows early escalation on older verification version', async () => {
+test('hosted legacy verification keeps its escalation limit even with an unknown node flag', async () => {
   const prReviews = makeReview(head, unfixedP1);
   const { run, api } = makeHostedHarness({
     graphId: 'verification',
@@ -205,8 +205,8 @@ test('hosted allowEarlyEscalation flag allows early escalation on older verifica
     },
   });
 
-  const escalated = await api.decideNode({ runId: run.id, nodeId: 'review-route', outcome: 'escalate', actor: pe });
-  assert.equal(escalated.outcome, 'escalate');
+  await assert.rejects(api.decideNode({ runId: run.id, nodeId: 'review-route', outcome: 'escalate', actor: pe }),
+    /Review escalation requires eight rounds/);
 });
 
 test('hosted requirements-baseline@0.1.5 egm-route pass requires converged egm_report', async () => {

@@ -468,6 +468,14 @@ For host-observed delivery, GitHub establishes the merged head and merge commit.
 
 ### One optional merge after clean updates
 
+### PR evidence and verification queue
+
+Use `polyforge queue enqueue --pr NUMBER --head-sha SHA --branch BRANCH` to opt a checkout into FIFO verification. Start or refresh verification for the queue head. Advance the queue with `polyforge queue advance --pr NUMBER` after that PR completes. `polyforge adoption-metric --merged-prs N,N` resolves each merged PR's head via the authenticated GitHub CLI for the project's origin.
+
+To require `polyforge/pr-evidence` in GitHub, establish an owner-controlled publishing path to the protected default branch, then set the repository variable `POLYFORGE_PR_EVIDENCE_GATE` to `enabled` and require that status. For PR N, the maintainer publishes an approved record to `.polyforge/evidence/pr-verification/N.json` on that branch. Include `runId`, `graphId`, `commitSha`, `verificationManifest`, the recorded G5 `verificationDecision` and the current `prReviews`. The workflow posts status on the exact live PR head. Dispatch it with the PR number and head SHA after publishing the record.
+
+Use `polyforge quick-start --request TEXT` for intake. Supply `--type` and `--inputs FILE` to start a specialized workflow with its required evidence. An owner-configured hosted project can set `intakeReviewRisk` to `low` to select the intake graphs with one self-review round and the existing independent review.
+
 At a qualifying manual G5 decision offer the owner a choice between the exact version and one low-risk merge after unrelated documentation updates. For the second choice run `polyforge sync-grant --run ID --expires ISO_TIMESTAMP` with an expiry within 24 hours. Include its exact `sync_grant` under `supportingEvidence` in the proposed G5 acceptance. This preview grants nothing. Present the full effect and expiry before confirming. An ordinary acceptance has no grant. Withdraw the additional permission with `polyforge revoke-sync --run ORIGINAL_ID`.
 
 Every eligible step must be a proven clean two-parent merge of main. Automatic delegation is limited to non-overlapping changes to README.md, CHANGELOG.md or Markdown under docs. All checks, QA and independent review run again. The CTO must be independent of the author. A repair, changed policy or scope, exception, release or increased risk is outside this grant. The Portable output is a merge request. Only a verified receipt establishes delivery.

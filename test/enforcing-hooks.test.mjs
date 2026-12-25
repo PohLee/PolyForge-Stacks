@@ -76,7 +76,11 @@ function installStandaloneHook(project) {
 test('detectHarnesses detects project markers and honors POLYFORGE_DETECT_HARNESSES override', (t) => {
   const project = freshTemp('polyforge-detect-');
   t.after(() => fs.rmSync(project, { recursive: true, force: true }));
-  assert.deepEqual(detectHarnesses(project, {}), []);
+  const home = path.join(project, 'home');
+  const config = { HOME: home };
+  assert.deepEqual(detectHarnesses(project, config), []);
+  fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+  assert.deepEqual(detectHarnesses(project, config), ['claude']);
   fs.mkdirSync(path.join(project, '.claude'));
   fs.mkdirSync(path.join(project, '.github', 'hooks'), { recursive: true });
   assert.deepEqual(detectHarnesses(project, {}), ['claude', 'copilot']);
@@ -136,22 +140,22 @@ test('readEnforcementMode reads routing.json (with BOM) and env override', (t) =
   assert.equal(readEnforcementMode(defaultProject, {}), 'warn');
 });
 
-test('classifyPreToolUse allows read-only, docs, markdown, and metadata paths and catches source edits, commits, and PR creation', (t) => {
+test('classifyPreToolUse allows read-only and documentation operations and gates control files and shell commands', (t) => {
   const project = setupProject(t);
   assert.equal(classifyPreToolUse({ tool_name: 'Read', tool_input: { file_path: 'src/app.js' } }, project), null);
   assert.equal(classifyPreToolUse({ tool_name: 'Grep', tool_input: { pattern: 'foo' } }, project), null);
   assert.equal(classifyPreToolUse({ tool_name: 'Edit', tool_input: { file_path: path.join(project, 'docs/notes.md') } }, project), null);
   assert.equal(classifyPreToolUse({ tool_name: 'Write', tool_input: { file_path: path.join(project, 'README.md') } }, project), null);
-  assert.equal(classifyPreToolUse({ tool_name: 'Edit', tool_input: { file_path: '.agents/polyforge/routing.json' } }, project), null);
-  assert.equal(classifyPreToolUse({ tool_name: 'Edit', tool_input: { file_path: '.polyforge/local/tmp.json' } }, project), null);
-  assert.equal(classifyPreToolUse({ tool_name: 'Edit', tool_input: { file_path: '.claude/settings.json' } }, project), null);
-  assert.equal(classifyPreToolUse({ tool_name: 'Edit', tool_input: { file_path: '.codex/hooks.json' } }, project), null);
-  assert.equal(classifyPreToolUse({ tool_name: 'Edit', tool_input: { file_path: '.gemini/settings.json' } }, project), null);
-  assert.equal(classifyPreToolUse({ tool_name: 'Edit', tool_input: { file_path: '.opencode/plugins/polyforge.js' } }, project), null);
+  assert.equal(classifyPreToolUse({ tool_name: 'Edit', tool_input: { file_path: '.agents/polyforge/routing.json' } }, project)?.kind, 'source-edit');
+  assert.equal(classifyPreToolUse({ tool_name: 'Edit', tool_input: { file_path: '.polyforge/local/tmp.json' } }, project)?.kind, 'source-edit');
+  assert.equal(classifyPreToolUse({ tool_name: 'Edit', tool_input: { file_path: '.claude/settings.json' } }, project)?.kind, 'source-edit');
+  assert.equal(classifyPreToolUse({ tool_name: 'Edit', tool_input: { file_path: '.codex/hooks.json' } }, project)?.kind, 'source-edit');
+  assert.equal(classifyPreToolUse({ tool_name: 'Edit', tool_input: { file_path: '.gemini/settings.json' } }, project)?.kind, 'source-edit');
+  assert.equal(classifyPreToolUse({ tool_name: 'Edit', tool_input: { file_path: '.opencode/plugins/polyforge.js' } }, project)?.kind, 'source-edit');
   assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command: 'git status' } }, project), null);
   assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command: 'git diff HEAD' } }, project), null);
-  assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command: 'node --test test/install.test.mjs' } }, project), null);
-  assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command: 'echo "do not git commit yet"' } }, project), null);
+  assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command: 'node --test test/install.test.mjs' } }, project)?.kind, 'shell-command');
+  assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command: 'echo "do not git commit yet"' } }, project)?.kind, 'shell-command');
 
   assert.deepEqual(
     classifyPreToolUse({ tool_name: 'Edit', tool_input: { file_path: 'src/index.js' } }, project),
@@ -245,11 +249,10 @@ test('Stop warns/blocks on active steps, avoids infinite loops, and skips pendin
   assert.equal(handleStop({ ...stopInput, agent_id: 'child' }, project, { env: {} }), null);
   assert.equal(handleStop(stopInput, project, { env: { POLYFORGE_ENFORCEMENT_MODE: 'off' } }), null);
 
-  // Warn mode returns additionalContext.
+  // Warn mode displays a system message without blocking.
   const warn = handleStop(stopInput, project, { env: {}, harness: 'codex' });
-  assert.equal(warn.hookSpecificOutput.hookEventName, 'Stop');
-  assert.match(warn.hookSpecificOutput.additionalContext, /active-run/);
-  assert.match(warn.hookSpecificOutput.additionalContext, /polyforge next --run active-run/);
+  assert.match(warn.systemMessage, /active-run/);
+  assert.match(warn.systemMessage, /polyforge next --run active-run/);
 
   // Block mode returns decision: 'block'.
   const block = handleStop(stopInput, project, { env: { POLYFORGE_ENFORCEMENT_MODE: 'block' }, harness: 'codex' });

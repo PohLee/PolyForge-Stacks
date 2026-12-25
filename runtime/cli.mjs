@@ -44,7 +44,7 @@ import {
 } from './engine.mjs';
 
 const usage = `PolyForge portable runtime
-  quick-start [--request TEXT] [--type bug|feature|small-change|verification|requirements] [--mode manual|assisted|autonomous] [--project DIR] [--run ID] [--dry-run yes]
+  quick-start [--request TEXT] [--type bug|feature|small-change|verification|requirements] [--mode manual|assisted|autonomous] [--inputs FILE] [--project DIR] [--run ID] [--dry-run yes]
   exempt --reason TEXT [--project DIR] [--ttl-minutes N]
   verify-pr --commit SHA [--evidence FILE] [--run ID] [--project DIR]
   adoption-metric [--commits SHA,SHA] [--merged-prs N,N] [--data FILE] [--project DIR]
@@ -71,7 +71,7 @@ const usage = `PolyForge portable runtime
   preview-decision|preview-attestation --run ID --data FILE [--project DIR]
   sign-start --stack ID --mode MODE --run ID --graph ID --version VERSION --inputs FILE --data FILE --key FILE --key-id ID
   submit|review|decide --run ID --data FILE [--project DIR]
-  delivery --data FILE [--project DIR] [--apply yes] [--ticks N]
+  delivery --data FILE [--project DIR] [--apply yes] [--ticks N] [--generic yes]
   schedule preview [--run ID] [--policy FILE] [--project DIR]
   schedule request|checkpoint|resume --run ID --data FILE [--project DIR]
   schedule propose --run ID --data FILE [--project DIR]   (data: policy, pools, projectConfig, deliveryLimits)
@@ -105,7 +105,7 @@ const quickStartRoutes = {
 };
 
 const commandUsage = {
-  'quick-start': 'Usage: polyforge quick-start [--request TEXT] [--type bug|feature|small-change|verification|requirements] [--mode manual|assisted|autonomous] [--project DIR] [--run ID] [--dry-run yes]',
+  'quick-start': 'Usage: polyforge quick-start [--request TEXT] [--type bug|feature|small-change|verification|requirements] [--mode manual|assisted|autonomous] [--inputs FILE] [--project DIR] [--run ID] [--dry-run yes]',
   exempt: 'Usage: polyforge exempt --reason TEXT [--project DIR] [--ttl-minutes N]',
   'verify-pr': 'Usage: polyforge verify-pr --commit SHA [--evidence FILE] [--run ID] [--project DIR]',
   'adoption-metric': 'Usage: polyforge adoption-metric [--commits SHA,SHA] [--merged-prs N,N] [--data FILE] [--project DIR]',
@@ -142,7 +142,7 @@ const commandUsage = {
   submit: 'Usage: polyforge submit --run ID --data FILE [--project DIR]',
   review: 'Usage: polyforge review --run ID --data FILE [--project DIR]',
   decide: 'Usage: polyforge decide --run ID --data FILE [--project DIR]',
-  delivery: 'Usage: polyforge delivery --data FILE [--project DIR] [--apply yes] [--ticks N]',
+  delivery: 'Usage: polyforge delivery --data FILE [--project DIR] [--apply yes] [--ticks N] [--generic yes]',
   schedule: 'Usage: polyforge schedule preview|request|checkpoint|resume|propose|dispatch|enable|plan|confirm-start|confirm-exit|confirm-never-started|reconcile [options]',
   grooming: 'Usage: polyforge grooming offers|activation-template|offer-answer|ledger|due|dispatch-due|lint-ci|record|pe-receipt|inspect|sync|check|capabilities [options]',
 };
@@ -188,9 +188,9 @@ try {
   const common = { project: opts.project, runId: opts.run };
   let result;
   if (command === 'quick-start') {
-    if (Object.keys(opts).some(k => !['request', 'type', 'project', 'mode', 'dry-run', 'run'].includes(k)))
+    if (Object.keys(opts).some(k => !['request', 'type', 'project', 'mode', 'dry-run', 'run', 'inputs'].includes(k)))
       throw new Error(commandUsage['quick-start']);
-    if (!opts.request && !opts.type) throw new Error('quick-start requires --request or --type');
+    if (!opts.request && !opts.type && !opts.inputs) throw new Error('quick-start requires --request, --type or --inputs');
     if (opts['dry-run'] && !['yes', 'no'].includes(opts['dry-run']))
       throw new Error('--dry-run must be yes or no');
     const selectedType = opts.type ?? inferQuickStartType(opts.request);
@@ -203,10 +203,13 @@ try {
     const route = quickStartRoutes[selectedType];
     const requestText = (opts.request ?? `Quick-start ${selectedType} workflow`).trim();
     const requestHash = createHash('sha256').update(requestText, 'utf8').digest('hex');
-    const inputs = {
+    const graphId = opts.inputs ? route.recommendedGraph : route.entryGraph;
+    const supplied = opts.inputs ? readJson(opts.inputs === '-' ? 0 : opts.inputs) : null;
+    const inputs = supplied ?? {
       [route.inputKey]: {
         id: route.idPrefix + requestHash.slice(0, 12),
         version: requestHash,
+        text: requestText,
       },
     };
     const dryRun = opts['dry-run'] === 'yes';
@@ -216,7 +219,7 @@ try {
         type: selectedType,
         stack: 'adlc',
         recommendedGraph: route.recommendedGraph,
-        graph: route.entryGraph,
+        graph: graphId,
         mode,
         project,
         inputs,
@@ -227,11 +230,12 @@ try {
       const requestFile = path.join(storage.primary, 'requests', requestHash.slice(0, 12) + '.txt');
       mkdirSync(path.dirname(requestFile), { recursive: true });
       writeFileSync(requestFile, requestText + '\n', 'utf8');
+      inputs.requestFile = requestFile;
       const started = start({
         project,
         runId: opts.run,
         stack: 'adlc',
-        graphId: route.entryGraph,
+        graphId,
         mode,
         inputs,
       });
@@ -297,10 +301,15 @@ try {
     const mergedPrs = opts['merged-prs'] !== undefined
       ? opts['merged-prs'].split(',').map(s => s.trim()).filter(Boolean)
       : payload.mergedPrs;
-    result = await computeAdoptionMetric({
-      project: projectPath(opts.project),
-      commits,
-      mergedPrs,
+    const project = projectPath(opts.project);
+    const [{ gitFacts }, { createGhRepositoryAdapter }] = await Promise.all([
+      import('./git-facts.mjs'), import('./repository-adapter.mjs'),
+    ]);
+    result = computeAdoptionMetric({
+      project, commits, mergedPrs,
+      observeMergedPr: pullNumber => createGhRepositoryAdapter(project).pull({
+        repository: gitFacts(project).repository(), pullNumber,
+      }),
     });
   } else if (command === 'queue') {
     if (!['enqueue', 'dequeue', 'inspect', 'advance'].includes(scheduleCommand))
@@ -337,8 +346,8 @@ try {
     const ids = normalTicketIds(readJson(opts.plan));
     result = checkBatch(readJson(opts.data), ids, opts.locale);
   } else if (command === 'delivery') {
-    if (!opts.data || Object.keys(opts).some(k => !['data','project','apply','ticks'].includes(k)) ||
-        (opts.apply && opts.apply !== 'yes')) throw Error('Expected delivery --data FILE [--project DIR] [--apply yes] [--ticks N]');
+    if (!opts.data || Object.keys(opts).some(k => !['data','project','apply','ticks','generic'].includes(k)) ||
+        (opts.apply && opts.apply !== 'yes')) throw Error('Expected delivery --data FILE [--project DIR] [--apply yes] [--ticks N] [--generic yes]');
     result = await delivery(readJson(opts.data), opts);
   } else if (command === 'schedule') {
     if (['enable', 'plan', 'confirm-start', 'confirm-exit', 'confirm-never-started', 'reconcile'].includes(scheduleCommand)) {

@@ -6,7 +6,7 @@
    {
     "id": "adlc",
     "version": "1.1.0",
-    "releaseDigest": "sha256:2140b607948bdf85288f75cb1383e6d0cd25f0d9cb075d0a232320f506e90176",
+    "releaseDigest": "sha256:8c274a56651498db0cc4031ee3d75b9de90a32e3c9e863867bd5e7d3e0455ca9",
     "graphVersions": 65
    },
    {
@@ -20,8 +20,8 @@
  "summary": {
   "total": 6384,
   "counts": {
-   "equivalent": 4864,
-   "expected-removal": 1374,
+   "equivalent": 4868,
+   "expected-removal": 1370,
    "expected-tightening": 146,
    "defect": 0,
    "unknown": 0
@@ -787,7 +787,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 850,
+   "count": 852,
    "decisionTypes": [
     "backlog-routing",
     "brand-evidence-disposition",
@@ -800,8 +800,10 @@
     "maintenance-host-route",
     "product-council-disposition",
     "request-triage",
+    "requirements-egm-routing",
     "review-disposition",
     "scheduling-plan-approval",
+    "small-change-admitted-review",
     "spike-readiness-review",
     "spike-return-receipt-review",
     "technical-routing",
@@ -823,7 +825,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 4,
+   "count": 2,
    "decisionTypes": [
     "small-change-independent-review"
    ]
@@ -843,7 +845,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 850,
+   "count": 852,
    "decisionTypes": [
     "backlog-routing",
     "brand-evidence-disposition",
@@ -856,8 +858,10 @@
     "maintenance-host-route",
     "product-council-disposition",
     "request-triage",
+    "requirements-egm-routing",
     "review-disposition",
     "scheduling-plan-approval",
+    "small-change-admitted-review",
     "spike-readiness-review",
     "spike-return-receipt-review",
     "technical-routing",
@@ -879,7 +883,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 4,
+   "count": 2,
    "decisionTypes": [
     "small-change-independent-review"
    ]
@@ -899,7 +903,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 850,
+   "count": 852,
    "decisionTypes": [
     "backlog-routing",
     "brand-evidence-disposition",
@@ -912,8 +916,10 @@
     "maintenance-host-route",
     "product-council-disposition",
     "request-triage",
+    "requirements-egm-routing",
     "review-disposition",
     "scheduling-plan-approval",
+    "small-change-admitted-review",
     "spike-readiness-review",
     "spike-return-receipt-review",
     "technical-routing",
@@ -935,7 +941,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 4,
+   "count": 2,
    "decisionTypes": [
     "small-change-independent-review"
    ]
@@ -955,7 +961,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 850,
+   "count": 852,
    "decisionTypes": [
     "backlog-routing",
     "brand-evidence-disposition",
@@ -968,8 +974,10 @@
     "maintenance-host-route",
     "product-council-disposition",
     "request-triage",
+    "requirements-egm-routing",
     "review-disposition",
     "scheduling-plan-approval",
+    "small-change-admitted-review",
     "spike-readiness-review",
     "spike-return-receipt-review",
     "technical-routing",
@@ -991,7 +999,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 4,
+   "count": 2,
    "decisionTypes": [
     "small-change-independent-review"
    ]
@@ -1011,13 +1019,15 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 254,
+   "count": 256,
    "decisionTypes": [
     "escalation-receipt-review",
     "grooming-host-route",
     "maintenance-host-route",
     "product-council-disposition",
+    "requirements-egm-routing",
     "scheduling-plan-approval",
+    "small-change-admitted-review",
     "small-change-independent-review",
     "spike-readiness-review",
     "spike-return-receipt-review",
@@ -1039,13 +1049,15 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 254,
+   "count": 256,
    "decisionTypes": [
     "escalation-receipt-review",
     "grooming-host-route",
     "maintenance-host-route",
     "product-council-disposition",
+    "requirements-egm-routing",
     "scheduling-plan-approval",
+    "small-change-admitted-review",
     "small-change-independent-review",
     "spike-readiness-review",
     "spike-return-receipt-review",
@@ -1443,7 +1455,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 600,
+   "count": 598,
    "decisionTypes": [
     "backlog-routing",
     "brand-evidence-disposition",
@@ -1471,7 +1483,7 @@
    "ruleBasis": null,
    "affectedUsers": null,
    "migration": null,
-   "count": 600,
+   "count": 598,
    "decisionTypes": [
     "backlog-routing",
     "brand-evidence-disposition",

@@ -5,7 +5,7 @@
    {
     "id": "adlc",
     "version": "1.1.0",
-    "releaseDigest": "sha256:2140b607948bdf85288f75cb1383e6d0cd25f0d9cb075d0a232320f506e90176",
+    "releaseDigest": "sha256:8c274a56651498db0cc4031ee3d75b9de90a32e3c9e863867bd5e7d3e0455ca9",
     "graphVersions": 65
    },
    {
@@ -18,13 +18,13 @@
  },
  "counts": {
   "rows": 1596,
-  "decisionTypes": 60,
+  "decisionTypes": 62,
   "byMode": {
    "manual": {
     "nodes": 532,
-    "portableHarnessHuman": 388,
-    "portableSignedHuman": 388,
-    "graphHuman": 388,
+    "portableHarnessHuman": 387,
+    "portableSignedHuman": 387,
+    "graphHuman": 387,
     "unresolved": 0
    },
    "assisted": {
@@ -32,14 +32,14 @@
     "portableHarnessHuman": 52,
     "portableSignedHuman": 52,
     "graphHuman": 52,
-    "unresolved": 2
+    "unresolved": 1
    },
    "autonomous": {
     "nodes": 532,
     "portableHarnessHuman": 29,
     "portableSignedHuman": 29,
     "graphHuman": 29,
-    "unresolved": 2
+    "unresolved": 1
    }
   }
  },
@@ -1014,9 +1014,9 @@
  {"pack":"adlc","graph":"requirements-baseline","version":"0.1.5","node":"draft-requirements","kind":"review","decisionType":"review-disposition","role":"cpo","mode":"assisted","decisionClass":"internal-process","stage":null,"ruleCount":1,"requiresHuman":false,"portable":{"harness":"decide","signed":"decide"},"graphRoute":"agent","owner":"agent"},
  {"pack":"adlc","graph":"requirements-baseline","version":"0.1.5","node":"draft-requirements","kind":"review","decisionType":"review-disposition","role":"cpo","mode":"autonomous","decisionClass":"internal-process","stage":null,"ruleCount":1,"requiresHuman":false,"portable":{"harness":"decide","signed":"decide"},"graphRoute":"agent","owner":"agent"},
  {"pack":"adlc","graph":"requirements-baseline","version":"0.1.5","node":"draft-requirements","kind":"review","decisionType":"review-disposition","role":"cpo","mode":"manual","decisionClass":"internal-process","stage":null,"ruleCount":1,"requiresHuman":true,"portable":{"harness":"wait-human","signed":"wait-human"},"graphRoute":"human","owner":"human-owner"},
- {"pack":"adlc","graph":"requirements-baseline","version":"0.1.5","node":"egm-route","kind":"decision","decisionType":"backlog-routing","role":"cpo","mode":"assisted","decisionClass":"internal-process","stage":null,"ruleCount":1,"requiresHuman":false,"portable":{"harness":"decide","signed":"decide"},"graphRoute":"agent","owner":"agent"},
- {"pack":"adlc","graph":"requirements-baseline","version":"0.1.5","node":"egm-route","kind":"decision","decisionType":"backlog-routing","role":"cpo","mode":"autonomous","decisionClass":"internal-process","stage":null,"ruleCount":1,"requiresHuman":false,"portable":{"harness":"decide","signed":"decide"},"graphRoute":"agent","owner":"agent"},
- {"pack":"adlc","graph":"requirements-baseline","version":"0.1.5","node":"egm-route","kind":"decision","decisionType":"backlog-routing","role":"cpo","mode":"manual","decisionClass":"internal-process","stage":null,"ruleCount":1,"requiresHuman":true,"portable":{"harness":"wait-human","signed":"wait-human"},"graphRoute":"human","owner":"human-owner"},
+ {"pack":"adlc","graph":"requirements-baseline","version":"0.1.5","node":"egm-route","kind":"decision","decisionType":"requirements-egm-routing","role":"cpo","mode":"assisted","decisionClass":"internal-process","stage":null,"ruleCount":1,"requiresHuman":false,"portable":{"harness":"decide","signed":"decide"},"graphRoute":"agent","owner":"agent"},
+ {"pack":"adlc","graph":"requirements-baseline","version":"0.1.5","node":"egm-route","kind":"decision","decisionType":"requirements-egm-routing","role":"cpo","mode":"autonomous","decisionClass":"internal-process","stage":null,"ruleCount":1,"requiresHuman":false,"portable":{"harness":"decide","signed":"decide"},"graphRoute":"agent","owner":"agent"},
+ {"pack":"adlc","graph":"requirements-baseline","version":"0.1.5","node":"egm-route","kind":"decision","decisionType":"requirements-egm-routing","role":"cpo","mode":"manual","decisionClass":"internal-process","stage":null,"ruleCount":1,"requiresHuman":false,"portable":{"harness":"decide","signed":"decide"},"graphRoute":"agent","owner":"agent"},
  {"pack":"adlc","graph":"requirements-baseline","version":"0.1.5","node":"product-council-route","kind":"decision","decisionType":"product-council-disposition","role":"cpo","mode":"assisted","decisionClass":"internal-process","stage":null,"ruleCount":1,"requiresHuman":false,"portable":{"harness":"decide","signed":"decide"},"graphRoute":"agent","owner":"agent"},
  {"pack":"adlc","graph":"requirements-baseline","version":"0.1.5","node":"product-council-route","kind":"decision","decisionType":"product-council-disposition","role":"cpo","mode":"autonomous","decisionClass":"internal-process","stage":null,"ruleCount":1,"requiresHuman":false,"portable":{"harness":"decide","signed":"decide"},"graphRoute":"agent","owner":"agent"},
  {"pack":"adlc","graph":"requirements-baseline","version":"0.1.5","node":"product-council-route","kind":"decision","decisionType":"product-council-disposition","role":"cpo","mode":"manual","decisionClass":"internal-process","stage":null,"ruleCount":1,"requiresHuman":false,"portable":{"harness":"decide","signed":"decide"},"graphRoute":"agent","owner":"agent"},
@@ -1077,9 +1077,9 @@
  {"pack":"adlc","graph":"small-change","version":"0.2.1","node":"pilot-acceptance","kind":"decision","decisionType":"implementation-acceptance","role":"cto-caio","mode":"assisted","decisionClass":"g5-delivery","stage":"G5","ruleCount":1,"requiresHuman":true,"portable":{"harness":"wait-human","signed":"wait-human"},"graphRoute":"human","owner":"human-owner"},
  {"pack":"adlc","graph":"small-change","version":"0.2.1","node":"pilot-acceptance","kind":"decision","decisionType":"implementation-acceptance","role":"cto-caio","mode":"autonomous","decisionClass":"g5-delivery","stage":"G5","ruleCount":1,"requiresHuman":false,"portable":{"harness":"decide","signed":"decide"},"graphRoute":"agent","owner":"agent"},
  {"pack":"adlc","graph":"small-change","version":"0.2.1","node":"pilot-acceptance","kind":"decision","decisionType":"implementation-acceptance","role":"cto-caio","mode":"manual","decisionClass":"g5-delivery","stage":"G5","ruleCount":1,"requiresHuman":true,"portable":{"harness":"wait-human","signed":"wait-human"},"graphRoute":"human","owner":"human-owner"},
- {"pack":"adlc","graph":"small-change","version":"0.2.2","node":"change-and-check","kind":"review","decisionType":"small-change-independent-review","role":"principal-engineer","mode":"assisted","decisionClass":"internal-process","stage":null,"ruleCount":0,"requiresHuman":false,"portable":{"harness":"wait-rule","signed":"wait-rule"},"graphRoute":"blocked","owner":"unresolved"},
- {"pack":"adlc","graph":"small-change","version":"0.2.2","node":"change-and-check","kind":"review","decisionType":"small-change-independent-review","role":"principal-engineer","mode":"autonomous","decisionClass":"internal-process","stage":null,"ruleCount":0,"requiresHuman":false,"portable":{"harness":"wait-rule","signed":"wait-rule"},"graphRoute":"blocked","owner":"unresolved"},
- {"pack":"adlc","graph":"small-change","version":"0.2.2","node":"change-and-check","kind":"review","decisionType":"small-change-independent-review","role":"principal-engineer","mode":"manual","decisionClass":"internal-process","stage":null,"ruleCount":1,"requiresHuman":false,"portable":{"harness":"decide","signed":"decide"},"graphRoute":"agent","owner":"agent"},
+ {"pack":"adlc","graph":"small-change","version":"0.2.2","node":"change-and-check","kind":"review","decisionType":"small-change-admitted-review","role":"principal-engineer","mode":"assisted","decisionClass":"internal-process","stage":null,"ruleCount":1,"requiresHuman":false,"portable":{"harness":"decide","signed":"decide"},"graphRoute":"agent","owner":"agent"},
+ {"pack":"adlc","graph":"small-change","version":"0.2.2","node":"change-and-check","kind":"review","decisionType":"small-change-admitted-review","role":"principal-engineer","mode":"autonomous","decisionClass":"internal-process","stage":null,"ruleCount":1,"requiresHuman":false,"portable":{"harness":"decide","signed":"decide"},"graphRoute":"agent","owner":"agent"},
+ {"pack":"adlc","graph":"small-change","version":"0.2.2","node":"change-and-check","kind":"review","decisionType":"small-change-admitted-review","role":"principal-engineer","mode":"manual","decisionClass":"internal-process","stage":null,"ruleCount":1,"requiresHuman":false,"portable":{"harness":"decide","signed":"decide"},"graphRoute":"agent","owner":"agent"},
  {"pack":"adlc","graph":"small-change","version":"0.2.2","node":"pilot-acceptance","kind":"decision","decisionType":"implementation-acceptance","role":"cto-caio","mode":"assisted","decisionClass":"g5-delivery","stage":"G5","ruleCount":1,"requiresHuman":true,"portable":{"harness":"wait-human","signed":"wait-human"},"graphRoute":"human","owner":"human-owner"},
  {"pack":"adlc","graph":"small-change","version":"0.2.2","node":"pilot-acceptance","kind":"decision","decisionType":"implementation-acceptance","role":"cto-caio","mode":"autonomous","decisionClass":"g5-delivery","stage":"G5","ruleCount":1,"requiresHuman":false,"portable":{"harness":"decide","signed":"decide"},"graphRoute":"agent","owner":"agent"},
  {"pack":"adlc","graph":"small-change","version":"0.2.2","node":"pilot-acceptance","kind":"decision","decisionType":"implementation-acceptance","role":"cto-caio","mode":"manual","decisionClass":"g5-delivery","stage":"G5","ruleCount":1,"requiresHuman":true,"portable":{"harness":"wait-human","signed":"wait-human"},"graphRoute":"human","owner":"human-owner"},

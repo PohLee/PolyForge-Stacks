@@ -231,6 +231,7 @@ export const lifecycleGraphs = [
   },
   {
     id: 'incident-intake', version: '0.1.0', start: 'triage-incident',
+    requiredRunInputs: ['incident_brief'],
     description: 'Consume a sourced incident brief from release observation or production monitoring and route it to bug fast-lane, request triage, watch, or closure.',
     nodes: [
       task('triage-incident', 'qa-engineer', 'cto-caio',

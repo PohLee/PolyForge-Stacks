@@ -6,7 +6,7 @@ import {
   assessDeterministicRisk, judgeVerificationManifest, validateCompletionLedger, validateReturnRequest,
   validateReviewFindings, validateVerificationManifest
 } from '../product-method-contracts.mjs';
-import { validateVerificationDecision } from '../evidence-contracts.mjs';
+import { validateIncidentBrief, validateVerificationDecision } from '../lifecycle-evidence.mjs';
 
 const nonempty = value => typeof value === 'string' && Boolean(value.trim());
 const dimensions = ['security', 'performance', 'logic', 'data-migration', 'tests', 'api-maintainability'];
@@ -277,6 +277,7 @@ export const technicalValidators = {
   implementation_merge_request: payload => payload,
   implementation_merge_observation: payload => payload,
   verification_decision: validateVerificationDecision,
+  incident_brief: validateIncidentBrief,
 };
 
 // Registration still selects an exact trusted graph. Later patches inherit

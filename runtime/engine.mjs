@@ -16,6 +16,7 @@ import { normalizePolicy } from '../shared/adlc/scheduling/index.mjs';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { evaluateAdmission, evaluateSubmission } from '../shared/adlc/runtime/small-change.mjs';
+import { verificationQueueBlock } from './merge-queue.mjs';
 import { validateWorkflowInput, childInputs, mappedChildInputs, mappedOutputs } from './composition.mjs';
 import { checkSeat } from './seats.mjs';
 import { discoverReviewCatalog, normalizeReviewCatalog, reviewTarget } from './review-catalog.mjs';
@@ -446,13 +447,17 @@ export function start({
   if (runId === undefined) runId = randomUUID();
   if (!isRunId(runId)) fail('Invalid run ID');
   const { definition, digest } = loadDefinition(releaseRoot, stack);
-  const target = targetEntryVersion(definition, graphId, inputs, { portable: true });
+  const target = targetEntryVersion(definition, graphId, inputs);
   if (graphVersion && target) {
     let compatible = target;
     while (compatible && compatible !== graphVersion) compatible = previousContractedEntry[graphId]?.[compatible];
     if (!compatible) fail('Explicit graph version conflicts with the contracted entry version for these inputs');
   }
   const graph = graphFor(definition, graphId, graphVersion || target);
+  if (graph.id === 'verification' && Number.isSafeInteger(inputs.pr_head?.pullNumber)) {
+    const block = verificationQueueBlock(project, inputs.pr_head);
+    if (block) fail('Verification waits for the queued PR #' + block.nextPullNumber + ' (' + block.reason + ')');
+  }
   if (graph.id === prJuries && !requestedPrReview) fail('Start the PR review with juries-start --pr NUMBER');
   const usesInitialBaseline = Object.hasOwn(inputs, 'initial_contract_baseline');
   const usesLocalRevision = Object.hasOwn(inputs, 'local_contract_revision');
@@ -590,7 +595,10 @@ export function start({
   if (graph.hostAdmission) {
     if (!attestor?.roles.includes('evidence-attestor'))
       fail('Small change requires attested checkout inspection');
-    state.admission = evaluateAdmission({ input: inputs, mode }, attestation.claims.checkout);
+    if (!(graph.hostAdmission.modes ?? ['manual']).includes(mode))
+      fail('Small-change graph does not support this mode');
+    state.admission = evaluateAdmission({ input: inputs, mode, graphVersion: graph.version }, attestation.claims.checkout,
+      { autonomousApproved: !harnessStart && !hostStart && attestor.roles.includes('human-owner') });
     if (state.admission.outcome !== 'eligible')
       fail(state.admission.reason + '. Use ' + graph.hostAdmission.standardGraphId);
   }
@@ -757,8 +765,17 @@ export function status(opts) {
   return isolatedBrief(state) ?? state;
 }
 
+function queuedVerification(state) {
+  const pull = state.inputs?.pr_head;
+  return state.graphId === 'verification' && Number.isSafeInteger(pull?.pullNumber)
+    ? verificationQueueBlock(state.project, pull)
+    : null;
+}
+
 export function next(opts) {
   const state = workflowStatus(opts);
+  const queue = state.active.length && queuedVerification(state);
+  if (queue) return { ...state, instructions: [], action: 'wait-merge-queue', queue };
   const brief = isolatedBrief(state);
   if (brief) return brief;
   if (state.handoff) return { ...state, instructions: [] };
@@ -894,6 +911,9 @@ export function hook(opts, { brief = false, target } = {}) {
       : !s.active.length
         ? 'ended'
         : 'inspect';
+  const queue = action === 'inspect' && queuedVerification(s);
+  if (queue) return { action: 'wait-merge-queue', dispatch: false, routes: [], queue,
+    runId: s.runId, graphId: s.graphId, version: s.graphVersion, revision: s.revision, active: s.active, ends: s.ends };
   let baselineError;
   if (action === 'inspect') {
     try { checkLocalImplementationContract(s, opts.releaseRoot); }
@@ -960,6 +980,8 @@ function retainLegacySubmissionAttestation(state, nodeId) {
 
 export function submit(opts, payload) {
   return mutation(opts, 'submit', (c) => {
+    const queue = queuedVerification(c.state);
+    if (queue) fail('Verification waits for the queued PR #' + queue.nextPullNumber + ' (' + queue.reason + ')');
     const n = current(c, payload.nodeId, 'task');
     c.submittedNode = n.id;
     if (n.id === 'request-merge') {

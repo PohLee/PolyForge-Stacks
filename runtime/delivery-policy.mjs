@@ -47,7 +47,7 @@ const SMALL_CHANGE_POLICY = Object.freeze({
   ticketDag: false,
   repairTracking: false,
   ciProbe: false,
-  acceptanceGate: 'acceptance-gate',
+  acceptanceGate: 'pilot-acceptance',
   acceptanceOutcome: 'accept',
   freshSessionPerNode: true,
 });

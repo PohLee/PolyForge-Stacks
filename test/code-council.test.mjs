@@ -53,7 +53,7 @@ function gitHub() {
   } };
 }
 test('only new contracted implementation runs fan out after independent review and join before acceptance', () => {
-  assert.equal(targetEntryVersion(pack,'implementation',{contract_merge_receipt:{}}),'0.1.15');
+  assert.equal(targetEntryVersion(pack,'implementation',{contract_merge_receipt:{}}),'0.1.17');
   assert.equal(targetEntryVersion(pack,'implementation',{contract_merge_receipt:{}},{portable:true}),'0.1.17');
   const outgoing = (g, id) => g.edges.filter(e => e.from === id).map(e => e.to);
   const prior = pack.graphs.find(g => g.id === graph.id && g.version === '0.1.13');

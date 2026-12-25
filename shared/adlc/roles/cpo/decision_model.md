@@ -180,6 +180,47 @@ Use the decision type and mode of the pinned node. The JSON below defines the ru
       }
     },
     {
+      "type": "requirements-egm-routing",
+      "requiredEvidence": [
+        "egm_report"
+      ],
+      "modes": {
+        "manual": {
+          "allowedRoles": [
+            "cpo"
+          ],
+          "allowedKinds": [
+            "agent"
+          ],
+          "requiresHuman": false,
+          "continueWhen": "The current EGM report supports pass, rework or escalation to the owner at G2.",
+          "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient."
+        },
+        "assisted": {
+          "allowedRoles": [
+            "cpo"
+          ],
+          "allowedKinds": [
+            "agent"
+          ],
+          "requiresHuman": false,
+          "continueWhen": "The current EGM report supports pass, rework or escalation to the owner at G2.",
+          "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient."
+        },
+        "autonomous": {
+          "allowedRoles": [
+            "cpo"
+          ],
+          "allowedKinds": [
+            "agent"
+          ],
+          "requiresHuman": false,
+          "continueWhen": "The current EGM report supports pass, rework or escalation to the owner at G2.",
+          "escalateWhen": "Required evidence is missing, P0/P1 risk is unresolved without permitted acceptance, or actor authority is insufficient."
+        }
+      }
+    },
+    {
       "type": "product-council-disposition",
       "requiredEvidence": [
         "product_council_opinion"

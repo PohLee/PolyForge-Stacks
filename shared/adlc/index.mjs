@@ -99,31 +99,7 @@ const decisionRules = Object.values(roles).flatMap(role => role.decisionModel.ru
   }))
 ));
 
-export const pack = {
-  id: 'adlc', version: packVersion, schemaVersion: 1,
-  compatibility: {
-    coreRange: '>=0.8.12 <0.9.0',
-    contracts: { graph: 1, decision: 1, evidence: 1 },
-    requiredCapabilities: { 'company-control': '>=1.0.0 <2.0.0', 'cross-pack-plans': '>=1.0.0 <2.0.0', 'cross-pack-handoff': '>=1.0.0 <2.0.0', 'workflow-composition': '^1.0.0' },
-    optionalCapabilities: { 'delivery-scheduling': '^1.0.0', 'temporary-agents': '>=1.0.0 <2.0.0', 'temporary-agent-snapshot': '>=1.0.0 <2.0.0', 'shadow-review-execution': '>=1.0.0 <2.0.0', 'verified-release-event': '>=1.0.0 <2.0.0', 'dashboard-read-model': '>=1.0.0 <2.0.0' }
-  },
-  organization: { executiveRole: 'ceo', roleScope: 'company', packRolesNamespace: 'adlc' },
-  dashboard: {
-    title: 'Development lifecycle', description: 'Versioned product and delivery work with review and release evidence.',
-    metrics: [
-      { id: 'active-runs', label: 'Active workflows', source: 'runs.active' },
-      { id: 'pending-decisions', label: 'Decisions awaiting authority', source: 'decisions.pending' },
-      { id: 'unresolved-reviews', label: 'Unresolved severe reviews', source: 'reviews.severeOpen' }
-    ],
-    views: [
-      { id: 'delivery', label: 'Delivery work', kind: 'run-list', graphIds: ['request-triage', 'product-discovery', 'product-experiment', 'requirements-baseline', 'technical-design', 'implementation', 'implementation-continue', 'bug-fast-lane', 'architecture-improvement', 'retro-correct', 'small-change', 'verification', 'design-drift', 'system-architecture', 'code-delivery', 'system-architecture-workflow', 'architecture-review-composed', 'code-delivery-workflow', 'maintenance-change'] },
-      { id: 'grooming', label: 'Codebase grooming', kind: 'run-list', graphIds: ['codebase-grooming', 'maintenance-change'] },
-      { id: 'product-learning', label: 'Product learning', kind: 'run-list', graphIds: ['product-experiment', 'competitive-watch', 'external-intel-rerank'] },
-      { id: 'release', label: 'Release and observation', kind: 'run-list', graphIds: ['release-process', 'release-observation', 'production-monitoring', 'incident-intake'] },
-      { id: 'decisions', label: 'Product decisions and history', kind: 'decision-history' }
-    ]
-  },
-  handoffContracts: [
+const handoffContracts = [
     {
       contract: 'verification-to-release-process',
       version: '1',
@@ -168,8 +144,45 @@ export const pack = {
       artifact: 'incident_brief',
       validator: 'validateIncidentBrief',
       module: '@polyforge/stacks/adlc'
-    }
-  ],
+    },
+    ...[
+      ['incident-to-bug-fast-lane', 'bug-fast-lane', '0.1.2', 'triage-bug', 'bug_fast_lane_handoff'],
+      ['incident-to-request-triage', 'request-triage', '0.2.2', 'assess-request', 'request_triage_handoff'],
+    ].map(([contract, targetGraphId, targetVersion, targetNode, requiredStatus]) => ({
+      contract, version: '1', sourceGraphId: 'incident-intake', sourceVersion: '0.1.0',
+      sourceNode: 'triage-incident', eventArtifactKind: 'incident_triage', artifact: 'incident_triage',
+      targetPackId: 'adlc', targetGraphId, targetVersion, targetNode, requiredStatus,
+    })),
+];
+
+export const pack = {
+  id: 'adlc', version: packVersion, schemaVersion: 1,
+  compatibility: {
+    coreRange: '>=0.8.12 <0.9.0',
+    contracts: { graph: 1, decision: 1, evidence: 1 },
+    requiredCapabilities: { 'company-control': '>=1.0.0 <2.0.0', 'cross-pack-plans': '>=1.0.0 <2.0.0', 'cross-pack-handoff': '>=1.0.0 <2.0.0', 'workflow-composition': '^1.0.0' },
+    optionalCapabilities: { 'delivery-scheduling': '^1.0.0', 'temporary-agents': '>=1.0.0 <2.0.0', 'temporary-agent-snapshot': '>=1.0.0 <2.0.0', 'shadow-review-execution': '>=1.0.0 <2.0.0', 'verified-release-event': '>=1.0.0 <2.0.0', 'dashboard-read-model': '>=1.0.0 <2.0.0' }
+  },
+  organization: { executiveRole: 'ceo', roleScope: 'company', packRolesNamespace: 'adlc' },
+  dashboard: {
+    title: 'Development lifecycle', description: 'Versioned product and delivery work with review and release evidence.',
+    metrics: [
+      { id: 'active-runs', label: 'Active workflows', source: 'runs.active' },
+      { id: 'pending-decisions', label: 'Decisions awaiting authority', source: 'decisions.pending' },
+      { id: 'unresolved-reviews', label: 'Unresolved severe reviews', source: 'reviews.severeOpen' }
+    ],
+    views: [
+      { id: 'delivery', label: 'Delivery work', kind: 'run-list', graphIds: ['request-triage', 'product-discovery', 'product-experiment', 'requirements-baseline', 'technical-design', 'implementation', 'implementation-continue', 'bug-fast-lane', 'architecture-improvement', 'retro-correct', 'small-change', 'verification', 'design-drift', 'system-architecture', 'code-delivery', 'system-architecture-workflow', 'architecture-review-composed', 'code-delivery-workflow', 'maintenance-change'] },
+      { id: 'grooming', label: 'Codebase grooming', kind: 'run-list', graphIds: ['codebase-grooming', 'maintenance-change'] },
+      { id: 'product-learning', label: 'Product learning', kind: 'run-list', graphIds: ['product-experiment', 'competitive-watch', 'external-intel-rerank'] },
+      { id: 'release', label: 'Release and observation', kind: 'run-list', graphIds: ['release-process', 'release-observation', 'production-monitoring', 'incident-intake'] },
+      { id: 'decisions', label: 'Product decisions and history', kind: 'decision-history' }
+    ]
+  },
+  handoffContracts,
+  incomingHandoffs: handoffContracts.map(({ contract, version, sourceGraphId, sourceVersion, targetGraphId, targetVersion }) => ({
+    contract, contractVersion: version, sourcePackId: 'adlc', sourceGraphId, sourceVersion, targetGraphId, targetVersion,
+  })),
   productMethodContracts: [
     ['request_brief', 'validateRequestBrief'], ['evidence_ledger', 'validateEvidenceLedger'],
     ['experiment_record', 'validateExperimentRecord'], ['requirements_handoff', 'validateRequirementsHandoff'],
@@ -305,7 +318,7 @@ export {
   contractPathFence, checkContractPathFence, adlcProjectConfigSchema, assessDeterministicRisk, reviewTierForRisk, metricDefinitions, validateSeatDeclaration,
   resolveSeatOrder, checkSeatConstraints
 } from './product-method-contracts.mjs';
-export { validateVerificationDecision, validateIncidentBrief } from './evidence-contracts.mjs';
+export { validateVerificationDecision, validateIncidentBrief } from './lifecycle-evidence.mjs';
 export { effectivePriority, dedupeKey, routeIssue, grillSla, validateIntelTrigger, validateLegalSignal } from './backlog.mjs';
 export { jiraBacklogPlan, jiraSourceLabel, jiraDedupeJql, jiraSourceEventMatches } from './backlog.mjs';
 export { jiraPriorityName, jiraPriorityLevel } from './backlog.mjs';

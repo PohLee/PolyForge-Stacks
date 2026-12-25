@@ -22,7 +22,7 @@ const editTools = new Set([
   'multi_replace_file_content', 'write_to_file',
 ]);
 const shellTools = new Set(['Bash', 'bash', 'shell', 'execute', 'run_command', 'Terminal']);
-const exemptDirPattern = /^(?:\.polyforge|\.agents|\.claude|\.codex|\.gemini|\.opencode|docs)\//;
+const protectedPath = /(?:^|\/)(?:\.polyforge|\.agents|\.claude|\.codex|\.gemini|\.opencode|\.github|\.git)(?:\/|$)/i;
 const gitCommitPattern = /(?:^|[;&|(\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*git\b(?:\s+(?:-C|-c)\s+\S+|\s+--?[A-Za-z0-9-]+(?:=\S+)?)*\s+commit\b/;
 const ghPrCreatePattern = /(?:^|[;&|(\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*gh\b[^\n;&|]*\bpr\s+create\b/;
 
@@ -169,11 +169,23 @@ export function hasActiveExemption(proj = project) {
 
 function isExemptPath(filePath, proj) {
   if (typeof filePath !== 'string' || !filePath.trim()) return false;
-  let rel = filePath.trim();
-  if (proj && path.isAbsolute(rel)) rel = path.relative(proj, rel);
-  rel = rel.replaceAll('\\', '/').replace(/^\.\//, '');
-  if (rel.startsWith('../')) return false;
-  return exemptDirPattern.test(rel) || /\.md$/i.test(rel);
+  if (!proj) return false;
+  let target = path.resolve(proj, filePath.trim());
+  const missing = [];
+  while (true) {
+    try {
+      target = path.join(realpathSync.native(target), ...missing);
+      break;
+    } catch (error) {
+      const parent = path.dirname(target);
+      if (error.code !== 'ENOENT' || parent === target) return false;
+      missing.unshift(path.basename(target));
+      target = parent;
+    }
+  }
+  const rel = path.relative(realpathSync.native(proj), target).replaceAll('\\', '/');
+  if (!rel || rel === '..' || rel.startsWith('../') || path.isAbsolute(rel) || protectedPath.test(rel)) return false;
+  return rel.startsWith('docs/') || /\.md$/i.test(rel);
 }
 
 function extractEditPaths(toolName, toolInput) {
@@ -204,6 +216,19 @@ function extractEditPaths(toolName, toolInput) {
   return paths;
 }
 
+const workflowCommand = /^polyforge (?:quick-start|start|hook|next|status|list)(?: (?:[a-zA-Z0-9_./:@+=,-]+|"[^"\x60$!%\\\r\n]*"))+$/;
+
+function launchesWorkflow(command, proj) {
+  if (workflowCommand.test(command)) return true;
+  const match = /^node(?:\.exe)? (?:"([^"\x60$!%\r\n]+)"|([a-zA-Z0-9_./:\\-]+)) (.+)$/.exec(command);
+  if (!match || !proj || !workflowCommand.test('polyforge ' + match[3])) return false;
+  try {
+    return realpathSync.native(path.resolve(proj, match[1] ?? match[2])) === realpathSync.native(projectDispatcher(proj));
+  } catch {
+    return false;
+  }
+}
+
 export function classifyPreToolUse(input, proj = project) {
   const toolName = String(input?.tool_name ?? input?.toolName ?? '').trim();
   if (!toolName || readOnlyTools.has(toolName)) return null;
@@ -220,7 +245,11 @@ export function classifyPreToolUse(input, proj = project) {
     const command = Array.isArray(rawCommand) ? rawCommand.join(' ') : String(rawCommand);
     if (gitCommitPattern.test(command)) return { kind: 'git-commit', target: 'git commit' };
     if (ghPrCreatePattern.test(command)) return { kind: 'pr-create', target: 'gh pr create' };
-    return null;
+    // Only recognize simple commands here. A shell expression can execute arbitrary code.
+    if (launchesWorkflow(command, proj)) return null;
+    if (/^[a-zA-Z0-9_./:@+=, -]+$/.test(command) && /^git (?:status|diff|log|show|rev-parse)(?: |$)/.test(command)
+        && !/(?:^|\s)(?:--output|--ext-diff|--textconv)(?:[=\s]|$)/.test(command)) return null;
+    return { kind: 'shell-command', target: toolName };
   }
   return null;
 }
@@ -265,7 +294,7 @@ export function handlePreToolUse(input, proj = project, opts = {}) {
     `PolyForge (${mode}): No active workflow run for ${classification.kind} (${classification.target}). ` +
     'Start one with: polyforge quick-start --request "<summary>" --project . ' +
     '(or polyforge start --stack adlc --graph request-triage --mode manual --inputs <file>). ' +
-    'For a small documented change, record an exemption with: polyforge exempt --reason "<why>" --project .';
+    'For a small documented change, ask the project owner to record an exemption outside the harness.';
   appendHookEvent(proj, {
     event: 'PreToolUse',
     harness: activeHarness,
@@ -300,9 +329,10 @@ function isAtHumanGate(proj, state, deadline) {
     // Continue to hook check or fallback.
   }
   try {
-    const hook = inspect(projectDispatcher(proj), 'hook', state.runId, deadline);
-    if (Array.isArray(hook?.routes) && hook.routes.length > 0 &&
-        hook.routes.every(route => route.action === 'wait-human')) return true;
+    const hook = inspect(projectDispatcher(proj), 'hook', state.runId, deadline, '--run', proj);
+    const humanWaits = new Set(['wait-human', 'wait-juries-start', 'wait-confirmation', 'wait-seat', 'wait-merge-queue']);
+    if (humanWaits.has(hook?.action) ||
+        (hook?.routes?.length && hook.routes.every(route => humanWaits.has(route.action)))) return true;
   } catch {
     // When no release is installed or hook inspection is unavailable, rely on local checkpoint and confirmation state.
   }
@@ -334,19 +364,14 @@ export function handleStop(input, proj = project, opts = {}) {
     active: pending.active,
   });
   if (mode === 'block') return { decision: 'block', reason: message };
-  return {
-    hookSpecificOutput: {
-      hookEventName: 'Stop',
-      additionalContext: message,
-    },
-  };
+  return { systemMessage: message };
 }
 
-function inspect(dispatcher, command, runId, deadline, selector = '--run') {
+function inspect(dispatcher, command, runId, deadline, selector = '--run', proj = project) {
   const remaining = timeLeft(deadline);
   if (remaining <= 0) throw new Error('PolyForge hook inspection timed out');
-  const result = spawnSync(process.execPath, [dispatcher, command, selector, runId, '--project', project], {
-    cwd: project, encoding: 'utf8', timeout: Math.min(inspectionTimeoutMs, remaining), killSignal: 'SIGKILL', windowsHide: true,
+  const result = spawnSync(process.execPath, [dispatcher, command, selector, runId, '--project', proj], {
+    cwd: proj, encoding: 'utf8', timeout: Math.min(inspectionTimeoutMs, remaining), killSignal: 'SIGKILL', windowsHide: true,
   });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(result.stderr?.trim() || `PolyForge ${command} failed`);

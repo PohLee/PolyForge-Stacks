@@ -20,6 +20,10 @@ function parseArgs(argv) {
       options.commitSha = argv[++i];
     } else if (arg === '--evidence') {
       options.evidencePath = argv[++i];
+    } else if (arg === '--repository') {
+      options.repository = argv[++i];
+    } else if (arg === '--pr') {
+      options.pr = Number(argv[++i]);
     } else if (arg === '--run-id') {
       options.runId = argv[++i];
     } else {
@@ -61,11 +65,16 @@ try {
     process.exit(1);
   }
 
+  if ((options.repository !== undefined || options.pr !== undefined) &&
+      (!/^[\w.-]+\/[\w.-]+$/.test(options.repository ?? '') ||
+       !Number.isSafeInteger(options.pr) || options.pr < 1 || !options.evidencePath))
+    throw new Error('A trusted evidence file, repository and positive PR number are all required.');
   const result = verifyPrEvidence({
     project: options.project,
     commitSha: options.commitSha,
     evidencePath: options.evidencePath,
     runId: options.runId,
+    ...(options.repository && { pullRequest: { repository: options.repository, number: options.pr } }),
   });
   console.log(JSON.stringify(result, null, 2));
   process.exit(result.ok ? 0 : 1);

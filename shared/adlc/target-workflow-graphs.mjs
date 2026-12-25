@@ -1,5 +1,5 @@
 import { lifecycleGraphs } from './lifecycle-graphs.mjs';
-import { validateSeatDeclaration } from './product-method-contracts.mjs';
+import { reviewTierForRisk, validateSeatDeclaration } from './product-method-contracts.mjs';
 
 const task = (id, role, purpose, produces, requiredInputs = []) =>
   ({ id, type: 'task', role, purpose, produces, requiredInputs, decisionTraceRequired: true,
@@ -172,8 +172,9 @@ const lowerSelfReviewCap = (graph, version, maxSelfReviews = 2, skipNodeIds = []
       : node
   )
 });
-const requestTriageLowRisk = lowerSelfReviewCap(requestTriage, '0.2.3', 2);
-const productDiscoveryLowRisk = lowerSelfReviewCap(productDiscovery, '0.2.4', 2, ['synthesize-discovery']);
+const lowRiskCap = reviewTierForRisk({ floor: 'low' }).maxSelfReviews;
+const requestTriageLowRisk = lowerSelfReviewCap(requestTriage, '0.2.3', lowRiskCap);
+const productDiscoveryLowRisk = lowerSelfReviewCap(productDiscovery, '0.2.4', lowRiskCap, ['synthesize-discovery']);
 
 const automatedEgmRequirements = {
   ...councilRequirements,
@@ -181,7 +182,7 @@ const automatedEgmRequirements = {
   description: 'PM synthesizes sourced PRD and BDD. Three independent product council reviews and an automated EGM routing gate precede exact-revision human G2 approval.',
   nodes: [
     ...councilRequirements.nodes,
-    decide('egm-route', 'cpo', 'backlog-routing', ['pass', 'rework', 'escalate'], 'challenge-requirements', 'egm_report', {
+    decide('egm-route', 'cpo', 'requirements-egm-routing', ['pass', 'rework', 'escalate'], 'challenge-requirements', 'egm_report', {
       requiredInputs: ['egm_report', 'readiness_report'],
       reworkTarget: 'draft-requirements',
       maxReworks: 2
@@ -191,7 +192,7 @@ const automatedEgmRequirements = {
     ...councilRequirements.edges.filter(link => !(link.from === 'challenge-requirements' && link.to === 'prepare-g2')),
     edge('challenge-requirements', 'egm-route'),
     edge('egm-route', 'prepare-g2', 'pass'),
-    edge('egm-route', 'requirements-gate', 'escalate')
+    edge('egm-route', 'prepare-g2', 'escalate')
   ]
 };
 

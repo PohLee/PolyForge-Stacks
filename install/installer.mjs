@@ -232,9 +232,17 @@ export function detectHarnesses(project, env = process.env) {
   if (typeof override === 'string' && override.trim()) {
     return [...new Set(list(override))];
   }
-  return Object.entries(harnessMarkers)
-    .filter(([, marker]) => exists(path.join(project, marker)))
-    .map(([name]) => name);
+  const detected = Object.entries(harnessMarkers).filter(([, marker]) => exists(path.join(project, marker)));
+  if (detected.length) return detected.map(([name]) => name);
+  const home = env.USERPROFILE || env.HOME || os.homedir();
+  const globalMarkers = {
+    codex: env.CODEX_HOME || path.join(home, '.codex'),
+    claude: env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'),
+    gemini: path.join(home, '.gemini'),
+    opencode: path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'opencode'),
+    copilot: path.join(home, '.copilot'),
+  };
+  return Object.keys(globalMarkers).filter(name => exists(globalMarkers[name]));
 }
 function list(value) {
   return (value || '')
@@ -1014,6 +1022,16 @@ export async function main(args) {
   if (out.scope === 'project' && old?.scope === 'global') base = path.join(home, '.polyforge');
   if (command === 'doctor') {
     const adoption = out.adoption ? adoptionReport(project, old, base) : undefined;
+    const harnessSkills = old && out.scope === 'project'
+      ? Object.fromEntries((old.harnesses ?? []).map(harness => {
+        const file = projectHarnessPaths[harness];
+        const target = path.join(project, file);
+        assertFile(target);
+        return [harness, !exists(target) ? 'missing'
+          : digest(fs.readFileSync(target)) === old.managed?.[file] ? 'verified' : 'changed'];
+      }))
+      : undefined;
+    if (harnessSkills && Object.values(harnessSkills).some(status => status !== 'verified')) process.exitCode = 1;
     console.log(
       json({
         scope: out.scope,
@@ -1024,7 +1042,8 @@ export async function main(args) {
         harnesses: old?.harnesses,
         nativeHooks: old?.nativeHooks ?? [],
         unfinished: exists(path.join(transactionBase, 'transaction.json')),
-        discovery: 'Not verified',
+        discovery: 'Checked managed entries on disk',
+        harnessSkills,
         adoption,
       }),
     );
@@ -1131,13 +1150,13 @@ export async function main(args) {
       : null;
   const harnesses = out.harnesses
     ? list(out.harnesses)
-    : old?.harnesses || (detectedHarnesses ? (detectedHarnesses.length ? detectedHarnesses : ['codex']) : []);
+    : old?.harnesses || detectedHarnesses || [];
   if (harnesses.some((h) => !harnessPaths[h])) throw Error('Unknown harness');
   if (out.scope === 'global' && !harnesses.length) throw Error('Global installation requires --harnesses');
   if (old) checkManaged(old, ownerRoot);
   const newPersonalProject = out.scope === 'project' && !old && !Object.hasOwn(process.env, 'POLYFORGE_AUTHORITY');
   const nativeHooks = !out['no-hooks'] && (out.hooks || old?.nativeHooks?.length || newPersonalProject)
-    ? [...new Set(harnesses.length ? harnesses : ['codex'])] : [];
+    ? [...new Set(harnesses)] : [];
   const hookWrites = out.scope === 'project'
     ? hookConfigWrites(project, old?.nativeHooks ?? [], nativeHooks, assertFile) : [];
   const b = bundle(stacks);
