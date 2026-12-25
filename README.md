@@ -139,13 +139,13 @@ To distribute a self-contained archive, run this from the Stacks checkout. The `
 npm pack
 ```
 
-This produces `polyforge-stacks-1.4.0.tgz` in the repository root.
+This produces `polyforge-stacks-1.5.0.tgz` in the repository root.
 
 #### Initialize a Project
 Run against your target Git repository (replace placeholder paths with absolute paths):
 
 ```sh
-npx --package=/path/to/polyforge-stacks-1.4.0.tgz polyforge init \
+npx --package=/path/to/polyforge-stacks-1.5.0.tgz polyforge init \
   --scope project \
   --stacks adlc,adlc-creative \
   --project /path/to/your-project
@@ -154,7 +154,7 @@ npx --package=/path/to/polyforge-stacks-1.4.0.tgz polyforge init \
 Add `--harnesses` to generate client-specific skill/command entries alongside the default shared `.agents/skills/polyforge/SKILL.md`:
 
 ```sh
-npx --package=/path/to/polyforge-stacks-1.4.0.tgz polyforge init \
+npx --package=/path/to/polyforge-stacks-1.5.0.tgz polyforge init \
   --scope project \
   --stacks adlc,adlc-creative \
   --harnesses claude,opencode,gemini,copilot \
@@ -171,7 +171,7 @@ npx --package=/path/to/polyforge-stacks-1.4.0.tgz polyforge init \
 Install once under `~/.polyforge/` and link selected harness entries globally:
 
 ```sh
-npx --package=/path/to/polyforge-stacks-1.4.0.tgz polyforge init \
+npx --package=/path/to/polyforge-stacks-1.5.0.tgz polyforge init \
   --scope global \
   --stacks adlc,adlc-creative \
   --harnesses codex,claude
