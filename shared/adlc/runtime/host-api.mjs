@@ -573,7 +573,9 @@ export function createAdlcHostApi({engine,resolveActor,runValidationDigest,servi
     if(outcome==='human') return;
     const grillSource = {
       'request-triage@0.2.2': ['triage-disposition', 'assess-request'],
-      'product-discovery@0.2.3': ['discovery-gate', 'grill-discovery']
+      'request-triage@0.2.3': ['triage-disposition', 'assess-request'],
+      'product-discovery@0.2.3': ['discovery-gate', 'grill-discovery'],
+      'product-discovery@0.2.4': ['discovery-gate', 'grill-discovery']
     }[run.graph.id + '@' + run.graph.version];
     if (grillSource?.[0] === nodeId) {
       const grill = latestPayload(run, grillSource[1], 'grill_record');

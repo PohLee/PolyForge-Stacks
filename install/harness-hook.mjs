@@ -185,7 +185,7 @@ function isExemptPath(filePath, proj) {
   }
   const rel = path.relative(realpathSync.native(proj), target).replaceAll('\\', '/');
   if (!rel || rel === '..' || rel.startsWith('../') || path.isAbsolute(rel) || protectedPath.test(rel)) return false;
-  return rel.startsWith('docs/') || /\.md$/i.test(rel);
+  return rel.startsWith('docs/') || /^polyforge-inputs\/[^/]+\.json$/i.test(rel) || /\.md$/i.test(rel);
 }
 
 function extractEditPaths(toolName, toolInput) {
@@ -216,7 +216,7 @@ function extractEditPaths(toolName, toolInput) {
   return paths;
 }
 
-const workflowCommand = /^polyforge (?:quick-start|start|hook|next|status|list)(?: (?:[a-zA-Z0-9_./:@+=,-]+|"[^"\x60$!%\\\r\n]*"))+$/;
+const workflowCommand = /^polyforge (?:quick-start|start|hook|next|status|list|confirm|decline|import-baseline)(?: (?:[a-zA-Z0-9_./:@+=,-]+|"[^"\x60$!%\\\r\n]*"))+$/;
 
 function launchesWorkflow(command, proj) {
   if (workflowCommand.test(command)) return true;
@@ -293,7 +293,7 @@ export function handlePreToolUse(input, proj = project, opts = {}) {
   const message =
     `PolyForge (${mode}): No active workflow run for ${classification.kind} (${classification.target}). ` +
     'Start one with: polyforge quick-start --request "<summary>" --project . ' +
-    '(or polyforge start --stack adlc --graph request-triage --mode manual --inputs <file>). ' +
+    '(or polyforge start --stack adlc --graph request-triage --mode manual --inputs polyforge-inputs/<name>.json). ' +
     'For a small documented change, ask the project owner to record an exemption outside the harness.';
   appendHookEvent(proj, {
     event: 'PreToolUse',

@@ -309,6 +309,9 @@ function inspect(opts) {
 
 export async function delivery({ runs }, opts, read = inspect, send = dispatch) {
   validate(runs,'runId','dependsOn');
+  if (runs.some(r => r.successOutputs !== undefined && (!Array.isArray(r.successOutputs) || !r.successOutputs.length ||
+      r.successOutputs.some(o => typeof o !== 'string' || !o.trim())))) throw Error('successOutputs must list terminal outputs');
+  const declared = new Map(runs.map(r => [r.runId, r.successOutputs]));
   const ticks = Number(opts.ticks ?? 1);
   if (!Number.isInteger(ticks) || ticks < 1 || ticks > 720 || (!opts.apply && ticks > 1)) throw Error('Expected 1-720 apply ticks');
   const project = resolve(opts.project ?? '.');
@@ -328,10 +331,12 @@ export async function delivery({ runs }, opts, read = inspect, send = dispatch) 
         const upstream = dependsOn.filter(id => {
           const prior = snapshots.get(id);
           const priorPolicy = driverPolicy(prior.state);
+          // Ending is not success. Without an acceptance gate, every terminal must be one the caller declared.
+          const ends = prior.state.ends ?? [];
           const accepted = priorPolicy
             ? prior.state.completed?.[priorPolicy.acceptanceGate]?.outcome === priorPolicy.acceptanceOutcome
-            : generic && prior.view?.action === 'ended';
-          return prior.view?.action !== 'ended' || (!priorPolicy && !generic) || !accepted;
+            : generic && ends.length > 0 && ends.every(end => declared.get(id)?.includes(end.output));
+          return prior.view?.action !== 'ended' || !accepted;
         });
         if (upstream.length) return { runId, action: 'wait-dependency', upstream };
         const policy = driverPolicy(state);
@@ -353,7 +358,7 @@ export async function delivery({ runs }, opts, read = inspect, send = dispatch) 
         return await coordinate(state, view, apply ? send : null, { generic });
       } catch (error) { return { runId, action: 'error', error: error.message }; }
     }));
-    if (!results.some(r => r.action === 'inspect' && r.jobs.length)) break;
+    if (!results.some(r => (r.action === 'inspect' && r.jobs.length) || r.action === 'waiting-worker')) break;
   }
   return results;
 }

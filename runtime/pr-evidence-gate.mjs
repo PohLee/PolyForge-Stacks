@@ -213,6 +213,9 @@ function evaluateCheckpoint(record, commitSha) {
     errors.push(`Checkpoint "${record.id}" has graphId "${state.graphId}"; expected "verification".`);
   }
 
+  if (state.completed?.g5?.outcome !== 'accept' || state.decisions?.findLast(d => d.nodeId === 'g5')?.outcome !== 'accept')
+    errors.push('Verification checkpoint lacks an accepted G5 decision.');
+
   const recordedCommit = checkpointCommitSha(state);
   if (recordedCommit === commitSha) {
     checks.commitMatched = true;

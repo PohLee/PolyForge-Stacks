@@ -632,8 +632,8 @@ function verifyDownstreamHandoff(state, graphId, { mergeStep = false, deliveredA
   const handoff = state.inputs.grooming_handoff;
   const receipt = state.inputs.maintenance_admission_receipt;
   const carried = state.inputs.standalone_maintenance_admission;
-  if (carried !== undefined && (graphId !== 'verification' || state.graphVersion !== '0.1.12' || receipt === undefined))
-    throw new Error('standalone_maintenance_admission requires verification@0.1.12 and its maintenance_admission_receipt');
+  if (carried !== undefined && (graphId !== 'verification' || !['0.1.12', '0.1.13'].includes(state.graphVersion) || receipt === undefined))
+    throw new Error('standalone_maintenance_admission requires verification@0.1.12 or 0.1.13 and its maintenance_admission_receipt');
   if (receipt === undefined) return verifyLocalHandoff(state.project, handoff, graphId);
   if (graphId !== 'verification') throw new Error('Only verification accepts a maintenance_admission_receipt');
   const capabilities = resolvePortableGroomingCapabilities(state.project, { state });
@@ -645,7 +645,7 @@ function verifyDownstreamHandoff(state, graphId, { mergeStep = false, deliveredA
   checkMaintenanceAdmissionReceipt(receipt, expected, state.inputs.pr_head);
   if (standalone) {
     requireGroomingCapability(capabilities, STANDALONE_MAINTENANCE.capability);
-    requireThat(graphId === 'verification' && state.graphVersion === '0.1.12', 'Standalone maintenance requires verification@0.1.12');
+    requireThat(graphId === 'verification' && ['0.1.12', '0.1.13'].includes(state.graphVersion), 'Standalone maintenance requires verification@0.1.12 or 0.1.13');
     checkStandaloneMaintenanceAdmission(carried, standalone);
     const pins = state.inputs.contract_pins;
     requireThat(Array.isArray(pins) && pins.length === 0 && state.inputs.contract_merge_receipt === undefined &&

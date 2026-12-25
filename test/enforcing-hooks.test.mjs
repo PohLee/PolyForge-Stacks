@@ -152,6 +152,11 @@ test('classifyPreToolUse allows read-only and documentation operations and gates
   assert.equal(classifyPreToolUse({ tool_name: 'Edit', tool_input: { file_path: '.codex/hooks.json' } }, project)?.kind, 'source-edit');
   assert.equal(classifyPreToolUse({ tool_name: 'Edit', tool_input: { file_path: '.gemini/settings.json' } }, project)?.kind, 'source-edit');
   assert.equal(classifyPreToolUse({ tool_name: 'Edit', tool_input: { file_path: '.opencode/plugins/polyforge.js' } }, project)?.kind, 'source-edit');
+  assert.equal(classifyPreToolUse({ tool_name: 'Write', tool_input: { file_path: 'polyforge-inputs/request.json' } }, project), null);
+  assert.equal(classifyPreToolUse({ tool_name: 'Write', tool_input: { file_path: 'polyforge-inputs/run.mjs' } }, project)?.kind, 'source-edit');
+  assert.equal(classifyPreToolUse({ tool_name: 'Write', tool_input: { file_path: 'polyforge-inputs/nested/request.json' } }, project)?.kind, 'source-edit');
+  for (const command of ['polyforge confirm ABC123 --project .', 'polyforge decline ABC123 --project .', 'polyforge import-baseline --commit abc123'])
+    assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command } }, project), null, command);
   assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command: 'git status' } }, project), null);
   assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command: 'git diff HEAD' } }, project), null);
   assert.equal(classifyPreToolUse({ tool_name: 'Bash', tool_input: { command: 'node --test test/install.test.mjs' } }, project)?.kind, 'shell-command');

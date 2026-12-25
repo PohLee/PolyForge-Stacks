@@ -175,6 +175,13 @@ test('quick-start supports dry-run routing and live start with BOM-prefixed rout
   assert.ok(dryPlan.inputs.source_request.id);
   assert.equal(fs.existsSync(path.join(project, '.polyforge', 'local', 'runs')), false);
 
+  fs.mkdirSync(path.join(project, 'polyforge-inputs'));
+  fs.writeFileSync(path.join(project, 'polyforge-inputs', 'pr.json'), JSON.stringify({ source_request: { id: 'pr', version: '1' } }));
+  const withInputs = runNode(runtimeCli, ['quick-start', '--request', 'Verify the PR', '--dry-run', 'yes',
+    '--inputs', 'polyforge-inputs/pr.json', '--run', 'qs-pr', '--project', project], { cwd: project, env });
+  assert.equal(withInputs.status, 0, withInputs.stderr);
+  assert.match(JSON.parse(withInputs.stdout).nextCommand, /--inputs "polyforge-inputs\/pr\.json" --run "qs-pr"$/);
+
   const live = runNode(runtimeCli, [
     'quick-start',
     '--type', 'requirements',

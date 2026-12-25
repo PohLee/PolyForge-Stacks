@@ -22,7 +22,7 @@ export const LEGACY_CLOSURE_KIND = 'standalone-maintenance-closure';
 export const DELIVERY_ROUTES = Object.freeze(['maintenance-contracted', 'maintenance-standalone', 'verification']);
 
 /** Verification versions whose request-merge node produces the merge request this module relies on. */
-export const DELIVERY_VERIFICATION_VERSIONS = Object.freeze(['0.1.9', '0.1.10', '0.1.11', '0.1.12']);
+export const DELIVERY_VERIFICATION_VERSIONS = Object.freeze(['0.1.9', '0.1.10', '0.1.11', '0.1.12', '0.1.13']);
 
 const receiptBody = receipt => { const { signature: _signature, ...body } = receipt ?? {}; return JSON.parse(stableJson(body)); };
 /** The bytes a trust-file key signs. The purpose separates every kind of signed record. */

@@ -223,7 +223,7 @@ try {
         mode,
         project,
         inputs,
-        nextCommand: `polyforge quick-start --type ${selectedType} --request ${JSON.stringify(requestText)} --mode ${mode} --project ${project}`,
+        nextCommand: `polyforge quick-start --type ${selectedType} --request ${JSON.stringify(requestText)} --mode ${mode} --project ${JSON.stringify(project)}${opts.inputs ? ` --inputs ${JSON.stringify(opts.inputs)}` : ''}${opts.run ? ` --run ${JSON.stringify(opts.run)}` : ''}`,
       };
     } else {
       const storage = runStorage(project, { create: true });
@@ -244,7 +244,7 @@ try {
         type: selectedType,
         stack: 'adlc',
         recommendedGraph: route.recommendedGraph,
-        graph: route.entryGraph,
+        graph: graphId,
         mode,
         runId: started.runId,
         requestFile,

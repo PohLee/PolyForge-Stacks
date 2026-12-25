@@ -204,6 +204,7 @@ test('verifyPrEvidence resolves verification checkpoints by pr_head.headSha and 
       schemaVersion: 1,
       runId: 'verify-pr',
       project,
+      completed: { g5: { outcome: 'accept' } }, decisions: [{ nodeId: 'g5', outcome: 'accept' }],
       graphId: 'verification',
       inputs: { pr_head: { repository: 'org/repo', pullNumber: 12, headSha: prSha } },
       artifacts: { verification_manifest: { value: passingManifest(prSha) } },
@@ -213,6 +214,7 @@ test('verifyPrEvidence resolves verification checkpoints by pr_head.headSha and 
       schemaVersion: 1,
       runId: 'verify-candidate',
       project,
+      completed: { g5: { outcome: 'accept' } }, decisions: [{ nodeId: 'g5', outcome: 'accept' }],
       graphId: 'verification',
       inputs: { candidate: { id: 'cand-1', version: candidateSha } },
       artifacts: { verification_manifest: { value: passingManifest(candidateSha) } },
@@ -253,6 +255,7 @@ test('computeAdoptionMetric computes exact ratios and handles empty inputs', () 
       schemaVersion: 1,
       runId: 'run-1',
       project,
+      completed: { g5: { outcome: 'accept' } }, decisions: [{ nodeId: 'g5', outcome: 'accept' }],
       graphId: 'verification',
       inputs: { pr_head: { repository: 'org/repo', pullNumber: 1, headSha: sha1 } },
       artifacts: { verification_manifest: { value: passingManifest(sha1) } },
@@ -365,6 +368,7 @@ test('adoption resolves numeric merged PRs to their exact heads', t => {
   t.after(() => rmSync(project, { recursive: true, force: true }));
   const sha = 'e'.repeat(40);
   writeCheckpoint(project, 'verified', { schemaVersion: 1, project, runId: 'verified', graphId: 'verification',
+      completed: { g5: { outcome: 'accept' } }, decisions: [{ nodeId: 'g5', outcome: 'accept' }],
     inputs: { pr_head: { pullNumber: 12, headSha: sha } },
     artifacts: { verification_manifest: { value: passingManifest(sha) } } });
   const report = computeAdoptionMetric({ project, mergedPrs: ['12', '13'],
@@ -372,4 +376,17 @@ test('adoption resolves numeric merged PRs to their exact heads', t => {
   assert.equal(report.verified, 1);
   assert.equal(report.details[0].prNumber, 12);
   assert.equal(report.details[0].commitSha, sha);
+});
+
+
+test('checkpoint evidence requires an accepted G5 decision', t => {
+  const project = makeProject();
+  t.after(() => rmSync(project, { recursive: true, force: true }));
+  const sha = 'f'.repeat(40);
+  const base = { schemaVersion: 1, project, runId: 'held', graphId: 'verification',
+    inputs: { pr_head: { headSha: sha } }, artifacts: { verification_manifest: { value: passingManifest(sha) } } };
+  writeCheckpoint(project, 'held', { ...base, completed: { g5: { outcome: 'hold' } }, decisions: [{ nodeId: 'g5', outcome: 'hold' }] });
+  assert.equal(verifyPrEvidence({ project, commitSha: sha, runId: 'held' }).ok, false);
+  writeCheckpoint(project, 'held', base);
+  assert.equal(verifyPrEvidence({ project, commitSha: sha, runId: 'held' }).ok, false);
 });

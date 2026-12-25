@@ -108,16 +108,16 @@ export function maintenanceToCandidate(env, { runId = 'maint', pull, contract = 
   return { m, contract, admission, candidate };
 }
 
-// ---- verification@0.1.12 -------------------------------------------------------------------
+// ---- verification --------------------------------------------------------------------------
 
 export const contractPins = [{ contractId: 'shop', section: 'product', commit: 'c'.repeat(40) }, { contractId: 'shop', section: 'technical', commit: 'd'.repeat(40) }];
 
 /**
- * Drive a real verification@0.1.12 run. Each step is signed by its trust-file key; every
+ * Drive a real verification run, on the current default version unless an older pinned one is asked for. Each step is signed by its trust-file key; every
  * observation is signed by the project evidence attestor for that exact checkpoint.
  */
 export function verificationRun(env, runId, { pull, handoff = env.handoff, receipt, scenarios = ['AC-1'], extraInputs = {},
-  startClaims = { currentContracts: true, publicationVerified: true } }) {
+  graphVersion = '0.1.13', startClaims = { currentContracts: true, publicationVerified: true } }) {
   const opts = { project: env.project, runId };
   const scope = { id: 'scope-' + runId, version: '1', expectedScenarios: scenarios, dimensions: [] };
   const inputs = { contract_pins: contractPins, pr_head: pull, verification_scope: scope,
@@ -125,7 +125,7 @@ export function verificationRun(env, runId, { pull, handoff = env.handoff, recei
   const keys = env.keys;
   const signedStart = () => {
     const attestation = { keyId: 'observer', claims: startClaims };
-    const message = engine.startSigningMessage({ project: env.project, mode: 'assisted', stack: 'adlc', runId, graphId: 'verification', graphVersion: '0.1.12', inputs, attestation });
+    const message = engine.startSigningMessage({ project: env.project, mode: 'assisted', stack: 'adlc', runId, graphId: 'verification', graphVersion, inputs, attestation });
     return { ...attestation, signature: sign(null, Buffer.from(message), keys.observer).toString('base64') };
   };
   const attest = (data, claims) => {
@@ -139,7 +139,7 @@ export function verificationRun(env, runId, { pull, handoff = env.handoff, recei
     ...(role === 'security-engineer' && { securityAudit: { mode: 'reference', referenceRevision: cloudflareAuditRevision, evidenceRef: 'audit' } }) }];
   return {
     opts, inputs, scope,
-    start: () => engine.start({ ...opts, stack: 'adlc', graphId: 'verification', graphVersion: '0.1.12', mode: 'assisted', inputs, attestation: signedStart() }),
+    start: () => engine.start({ ...opts, stack: 'adlc', graphId: 'verification', graphVersion, mode: 'assisted', inputs, attestation: signedStart() }),
     submit(nodeId, who, artifacts, { claims, evidence } = {}) {
       const data = { nodeId, actor: who, session: 'session-' + who + '-' + nodeId + '-' + runId, artifacts,
         isolationEvidence: 'fresh execution for ' + nodeId, selfReviews: selfReviewRounds(opts, nodeId, artifacts), ...(evidence && { evidence }) };
@@ -212,6 +212,11 @@ export function mergeRequest(v, pull, claims) {
   const request = { runId: v.opts.runId, decisionId: g5Decision.id, ...pull, manifest: { id: manifest.id, revisionId: manifest.version },
     contract_pins: v.inputs.contract_pins, riskLevel: context.riskLevel, neverAutoMerge: context.neverAutoMerge,
     authorAgentId: context.authorAgentId, evidenceComplete: context.evidenceComplete };
-  v.submit('request-merge', 'pe', { implementation_merge_request: art(request) }, { claims, evidence: v.guard({ id: 'merge', version: '1' }, 'principal-engineer') });
+  const verdict = state.graphVersion !== '0.1.12' && { verification_decision: art({ id: 'vd-' + g5Decision.id, version: manifest.version,
+    decisionId: g5Decision.id, outcome: 'accept', decidedAt: state.events.findLast(e => e.type === 'decision' && e.nodeId === 'g5').time, decidedBy: g5Decision.actor, riskLevel: context.riskLevel,
+    neverAutoMerge: context.neverAutoMerge, prHead: { repository: pull.repository, pullNumber: pull.pullNumber, headSha: pull.headSha },
+    candidateRefs: [{ artifactId: 'pr:' + pull.repository + '#' + pull.pullNumber, version: pull.headSha }],
+    manifestRef: { artifactId: manifest.id, version: manifest.version } }) };
+  v.submit('request-merge', 'pe', { implementation_merge_request: art(request), ...verdict }, { claims, evidence: v.guard({ id: 'merge', version: '1' }, 'principal-engineer') });
   return v.review('request-merge', 'cto');
 }

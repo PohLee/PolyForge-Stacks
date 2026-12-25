@@ -13,7 +13,7 @@ let methodRunNumber=0;
 const taskActor=node=>({id:node.role,kind:'agent',roles:[node.role],executionId:`execution-${node.id}`});
 const owner=node=>({id:`owner-${node.role}`,kind:'human',roles:['human-owner',node.role],executionId:`owner-${node.id}`});
 
-async function finishTask({engine,api,run,node,payloads={}}) {
+async function finishTask({engine,api,run,node,payloads={},output={result:node.id}}) {
   const artifacts=(node.produces??[]).map(kind=>({id:payloads[kind]?.id??`${node.id}-${kind}`,version:payloads[kind]?.version??'1',kind}));
   const worker=taskActor(node);
   const workDecision=node.decisionTraceRequired ? await engine.recordWorkDecision({
@@ -22,7 +22,7 @@ async function finishTask({engine,api,run,node,payloads={}}) {
     ruleRef:`node:${node.id}`,behaviorImpact:'none',
     evidence:[{kind:'requirement',summary:'Versioned fixture requirement',sourceRef:{kind:'run_input',key:'versioned_requirement'}}]
   }) : null;
-  await api.submitNode({runId:run.id,nodeId:node.id,actor:worker,artifacts,payloads,output:{result:node.id},decisionIds:workDecision?[workDecision.id]:[]});
+  await api.submitNode({runId:run.id,nodeId:node.id,actor:worker,artifacts,payloads,output,decisionIds:workDecision?[workDecision.id]:[]});
   if(node.review) {
     await engine.recordSelfReview({runId:run.id,nodeId:node.id,actor:worker,artifactVersion:'1',findings:[]});
     const rule=pack.decisionRules.find(item=>item.type===node.review.decisionType&&item.mode==='autonomous');
@@ -51,6 +51,21 @@ test('trusted ADLC wrapper rejects an invalid product-method payload before an a
   const invalid={id:'brief',version:'1',literalAsk:'Ship it'};
   await assert.rejects(api.submitNode({runId:run.id,nodeId:'assess-request',actor:{id:'po',kind:'agent',roles:['product-owner'],executionId:'po-1'},artifacts:[{id:'triage',version:'1',kind:'triage_report'},{id:'brief',version:'1',kind:'request_brief'},{id:'grill',version:'1',kind:'grill_record'}],payloads:{request_brief:invalid,grill_record:grill}}),/sourceRef is required/);
   assert.equal((await engine.getRun(run.id)).nodeStates['assess-request'].status,'pending');
+});
+
+test('low-risk hosted intake still routes unresolved product direction to needs-info',async()=>{
+  const engine=new GraphEngine(); await engine.registerPack(pack);
+  const api=createAdlcHostApi({engine,resolveActor:actor,runValidationDigest,services:{getProjectConfig:async()=>({automationMode:'full-auto',allowFullAuto:true,intakeReviewRisk:'low'})}});
+  const run=await startMethodRun(engine,api,'request-triage',{projectId:'p',source_request:{id:'issue-1',version:'1'}});
+  assert.equal(run.graph.version,'0.2.3');
+  const brief={id:'brief',version:'1',sourceRef:'issue-1',literalAsk:'Ship it',underlyingProblem:'Unknown',affectedUser:'Operators',desiredOutcome:'Unknown',acceptanceBoundary:'Unknown',owner:'po',mustHaves:[],hardConstraints:[],exclusions:[],unknowns:[],problemStatus:'reported'};
+  const grill={id:'grill',version:'1',itemId:'issue-1',itemVersion:'1',humanQuestions:[{suggestedAnswer:'Operators only',productDirection:true,answered:false}],factualAnswers:[],sentAt:'2026-01-01T00:00Z',asOf:'2026-01-05T00:00Z',status:'needs-info'};
+  const [node]=await engine.getReadyNodes(run.id);
+  const lookup={result:'none',sourceRef:'issue-1'};
+  await finishTask({engine,api,run,node,payloads:{request_brief:brief,grill_record:grill},output:{requestRefs:[{artifactId:'issue-1',version:'1'}],category:'enhancement',surface:'issue',
+    disposition:'needs-info',duplicateCheck:lookup,priorDecisionCheck:lookup,claimCheck:{result:'unverified',sourceRef:'issue-1'},questions:['Who is this for?']}});
+  await assert.rejects(api.decideNode({runId:run.id,nodeId:'triage-disposition',actor:owner({role:'product-owner'}),outcome:'ready',reason:'Skip the open question',
+    evidence:[{kind:'triage_report',subjectRefs:[{artifactId:'assess-request-triage_report',version:'1'}]}]}),/must route to needs-info/);
 });
 
 test('trusted ADLC wrapper exposes the declared investment-case contract without inventing a graph route',()=>{

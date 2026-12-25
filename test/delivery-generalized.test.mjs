@@ -226,3 +226,27 @@ test('delivery respects policy acceptance gates across workflows and supports ge
   assert.equal(genericResults[0].jobs[0].nodeId, 'do-work');
   assert.equal(genericResults[0].jobs[0].status, 'done');
 });
+
+test('a generic upstream releases its dependent only on a declared successful terminal', async () => {
+  const upstream = output => ({ runId }) => runId === 'D1'
+    ? { state: { runId, revision: 2, project: '.', graphId: 'product-discovery', graphVersion: '0.2.4',
+          ends: [{ nodeId: 'end', output }], completed: {}, artifacts: {} }, view: { action: 'ended', revision: 2, routes: [] } }
+    : { state: { runId, revision: 1, project: '.', graphId: 'custom', graphVersion: '1.0.0', completed: {}, artifacts: {} },
+        view: { action: 'inspect', revision: 1, routes: [{ action: 'dispatch', nodeId: 'do-work' }] } };
+  const next = async (output, successOutputs) => (await delivery(
+    { runs: [{ runId: 'D1', successOutputs }, { runId: 'B1', dependsOn: ['D1'] }] },
+    { generic: true }, upstream(output), pass))[1].action;
+  assert.equal(await next('accepted_intent', ['accepted_intent']), 'inspect');
+  assert.equal(await next('request_needs_info', ['accepted_intent']), 'wait-dependency');
+  assert.equal(await next('accepted_intent', undefined), 'wait-dependency');
+});
+
+test('generic delivery keeps ticking while a worker is still running', async () => {
+  let reads = 0;
+  await delivery({ runs: [{ runId: 'G1' }] }, { apply: 'yes', generic: true, ticks: 2 }, () => {
+    reads += 1;
+    return { state: { runId: 'G1', revision: 1, project: '.', graphId: 'custom', graphVersion: '1.0.0', completed: {}, artifacts: {} },
+      view: { action: 'inspect', revision: 1, routes: [{ action: 'dispatch', nodeId: 'do-work' }] } };
+  }, job => ({ id: job.id, status: 'running' }));
+  assert.equal(reads, 2);
+});

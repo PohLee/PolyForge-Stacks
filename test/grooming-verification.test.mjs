@@ -1,4 +1,4 @@
-// Real Portable engine runs of verification@0.1.12 carrying grooming work. Every decision is
+// Real Portable engine runs of verification carrying grooming work. Every decision is
 // signed by a trust-file key, every observation by the project evidence attestor for that exact
 // checkpoint, and every PE review receipt by a principal-engineer key. Nothing here calls the
 // domain hook directly.
@@ -46,7 +46,7 @@ test('verification without grooming work keeps its ordinary path to the merge re
   assert.deepEqual(f.ledgerOf(env.project).events, []);
 });
 
-test('a maintenance cleanup reaches verification@0.1.12 only with the receipt rebuilt from its admitted run, then G5 and the merge request', t => {
+test('a maintenance cleanup reaches verification only with the receipt rebuilt from its admitted run, then G5 and the merge request', t => {
   const env = d.deliver(t, { destination: 'maintenance-change' });
   const { m, candidate } = d.maintenanceToCandidate(env, { pull });
   const maintenance = f.readLocalRun(env.project, 'maint');
