@@ -54,6 +54,7 @@ Two composable stacks ship **49 workflows (92 versioned graphs)**, **79 domain m
 - **`adlc-creative` (Design & Brand Studio):** Creative intake, brand foundation & naming, logo & identity kits, brand guidelines, concept sprints, product design discovery, UI candidate sprints & prototype experiments, SaaS/web design & website delivery, product UX, SEO migration, AI search & conversion optimization, `G3` visual contracts, design-system evolution, minor UI changes, and independent creative assurance (`interface-critique`, `interface-technical-audit`, `interface-adaptation-hardening`, `implementation-design-documentation`).
 
 ### Built-In Governance & Verification
+- Both stacks follow the [execution guardrails](docs/running.md#execution-guardrails) for temporary files, host resources, evidence and when to stop optional testing.
 - **Test and CI governance:** ADLC authors and reviewers apply [test-ci-governance](shared/adlc/skills/test-ci-governance.md) to justify permanent coverage, select affected domains, budget PR checks and preserve full nightly and release verification.
 - **Optional code memory:** Engineering agents can trace callers and inspect the impact of a working-tree diff through a connected local MCP adapter. See [ADLC code memory setup](docs/install.md#optional-code-memory-for-adlc).
 - **Contracted Workflow Engine:** Deterministic step progression (`start` -> `next` -> `submit` -> `review` -> `decide`), versioned artifacts, child workflow composition (`child-start` / `child-collect`), and schema-validated terminal outputs.

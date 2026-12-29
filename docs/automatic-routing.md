@@ -1,5 +1,7 @@
 # Route delivery requests
 
+Follow the [execution guardrails](running.md#execution-guardrails) from the first investigation through cleanup, including work handled directly without a workflow run.
+
 Use this procedure when the user invokes PolyForge or asks for software delivery work in an initialized project. The user may say `plan`, `implement`, `execute`, `orchestrate`, or `fix` and need not name a graph. Answer questions and perform read-only investigation without creating a run unless the user asks for a workflow. Explicit user instructions take precedence over this routing guide.
 
 For an isolated typo or cosmetic edit outside assigned or governed work, make the change directly and verify the result unless project rules or the user require a workflow. Keep this exception limited to changes without behavioral, accessibility, policy or contract impact. If the scope expands, route before the additional work. A request for speed alone does not waive approvals.

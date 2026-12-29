@@ -2,6 +2,20 @@
 
 Start in the project root. Read `.agents/polyforge/index.md` and the selected stack guide. Use the **dispatcher** in the locked release, `node <release>/bin/polyforge.mjs`. The examples call this command `polyforge`. It verifies installed files and locates older runs after an update. When the project is not a Git repository, pass `--project .` to every workflow command. Never substitute a different release for a missing pin.
 
+## Execution guardrails
+
+Apply these rules to every engineering and creative task, including delegated work.
+
+1. **Clean up as you go.** Keep scratch files in a task-specific directory and track any temporary paths created elsewhere. Remove disposable frames, raw renders, rebuild copies, duplicate media, temporary browser profiles and build caches as soon as their last consumer finishes. Preserve source files, deliverables, required evidence and recovery data outside the cleanup scope. Delete only files you can verify this task created and no longer needs. Leave shared caches and files of uncertain ownership alone.
+
+2. **Limit host load and close temporary processes.** Start heavy jobs one at a time. Check available CPU, RAM, GPU memory and thermal headroom before increasing concurrency. Keep concurrency low when readings are unavailable and reduce it if the host comes under pressure. Track the processes and sessions you start. Shut down each temporary server, browser, emulator or renderer as soon as its work ends. Verify that the process and its workers have exited. Protect pre-existing and shared sessions. At handoff, identify any service the user asked to keep running.
+
+3. **Verify factual claims.** Check paths and file contents on disk. Support claims about runtime state, test results and metrics with observed output or a trusted record for the same revision and environment. Label assumptions and inferences. Mark missing or stale evidence as unverified. A planned command or a successful launch alone cannot establish a passing result.
+
+4. **Stop optional tests when the decision is clear.** Compare the same metric under comparable conditions and check the constraints that matter. For example, if two renderers deliver 150 and 20 frames per second on the same workload and both meet quality and resource limits, choose the faster one when throughput is the goal. Run another optional check only if you can name a plausible outcome that would change the decision. Preserve all required checks, acceptance criteria, evidence and approvals.
+
+**Before closing any task**, including after failure or cancellation, check the temporary files and processes you tracked. Verify cleanup and report any leftovers or shutdowns you could not confirm, with their paths or process identifiers and the reason.
+
 ## Use per-contract locks for a new baseline
 
 Version 2 is opt-in. Existing runs keep their pinned release and original baseline commit. Migrate in a separate worktree while legacy runs are active. Their checkouts still need the original manifest and lock bytes. Keep projects that publish contracts through Paperclip on the legacy format until the host supports v2.
